@@ -866,3 +866,20 @@ When read-only inspection proves the target has no Euryphos footprint, Setup now
 
 Final code/test commits: fb7c82decb64e9f78bc7f89832dc0fb0bfb9b59d (clean-inspection state reset) and e29529281f789421edfcb941a8c201808090ff8c plus 4d56f45493c27df50be747d165a8a9fc14172643 (regression and required test import). Final Setup source candidate pinned in the runbook: 4d56f45493c27df50be747d165a8a9fc14172643. Exact-head tests/vet, packaging, hybrid OpenSSH and pinned-NATS workflows must complete before the source increment is treated as validated.
 
+### 2026-12-14 independent shell first-install guard and mode validation
+
+**Finding:** Setup's full scan and approval-time rescan are necessary but not sufficient when an operator or automation invokes the downloaded remote scripts/install.sh directly. Before this change, the shell entrypoint trusted Setup and could create Euryphos/NATS identities and protected directories on a partially provisioned host.
+
+**Implemented on Server PR #190:**
+- Added scripts/first-install-guard.sh as a pinned/bootstrap deployment helper and source dependency.
+- The guard checks all corresponding Setup artifact paths: /opt/euryphos and active binaries/NATS runtime; /etc/euryphos and NATS configuration; /var/lib/euryphos, deployment manifest and /var/lib/nats; systemd service units and enablement links under /etc and /usr/lib; and Euryphos/NATS passwd and group identities.
+- The shell installer runs the read-only inventory before OS prerequisite/package changes and repeats it immediately before creating Euryphos/NATS service identities or protected application paths. It fails closed if getent is absent or the identity database returns an error other than the documented missing-key result.
+- The entrypoint validates caller-facing modes before helper downloads or host probes. Unknown modes and direct upgrade are rejected. The only route to internal upgrade is reinstall --preserve-data; reinstall --purge removes the prior state and then enters guarded clean-install mode. Upgrade/preserve-data behavior is not blocked by the first-install guard.
+- Added scripts/test-first-install-guard.sh and Go-validation workflow wiring. Isolated tests accept a clean temporary root and reject every inventoried partial path (including dangling symlinks), all four service identities, and identity-database failures. Static assertions verify both guard invocations bracket prerequisite installation and service identity creation, and validate the mode contract.
+
+Source commits: 2d9ac8516e068390e628920e8ab782b76bae7390 (guard, script, CI integration), 99462ce07a9078ac63b33b741e85f483425853d9 (fix shell variable expansion), 572893144f1bd0f3c67fcf16e082e7d1514c62e1 (guard all non-upgrade install-sequence paths), 3a86f563e02861f5f9e30910cbde77b2a1c1e6fe (mode/guard regressions) and 4124fd8396a60404f264430ea4f4cbc573673d4f (reject unknown and direct upgrade modes). The operator runbook pins 4124fd8396a60404f264430ea4f4cbc573673d4f.
+
+**Validation:** On the immediately preceding Server candidate 99462ce07a9078ac63b33b741e85f483425853d9, exact-head Go validation, Linux packaging/build/cross-compilation, OpenSSH 10.6p1 hybrid/composite interoperability, supply-chain checks and pinned-NATS Agent/certificate lifecycle integration passed (Server runs #49380354704, #49380341787 and #49380354603 respectively). That is not validation of the later mode-hardening commits. Exact-head PR workflows for 4124fd8396a60404f264430ea4f4cbc573673d4f are in progress; require a successful current-head result before calling this increment CI-validated.
+
+**Remaining blockers:** DRAFT runbook maintainer review; manual Setup workstation browser root/leaf trust, TLS 1.3 hybrid handshake, trust removal and process restart/reconnect qualification; and disposable Debian 13 systemd/SELinux-enforcing end-to-end installation, NATS/Master mTLS readiness, first-admin gate, external Agent WSS/TCP 443, interruption and reboot/recovery. P0-A and Gate 0 remain open; #22 remains before #53; Gate 1 remains blocked. Hosted CI is not host qualification; no operator execution is authorized.
+

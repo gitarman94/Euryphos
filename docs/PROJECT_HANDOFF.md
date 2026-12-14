@@ -497,3 +497,11 @@ The inspection-only journal also preserves historical InstalledAt when an alread
 
 A clean read-only inspection now also clears the Setup process's restored installed/admin-created flags, deployment identity, operation ID, plan and ExistingInstallation marker; stale UI state cannot survive a verified removal. Final source candidate 4d56f45493c27df50be747d165a8a9fc14172643; exact-head CI remains the gate for this final increment.
 
+## 2026-12-14 final installer candidate — independent shell guard
+
+Server PR #190 candidate 4124fd8396a60404f264430ea4f4cbc573673d4f now enforces clean-target validation at three boundaries: Setup plan creation, Setup approval immediately before transfer, and the remote shell installer itself. The independent shell helper rejects partial Euryphos/NATS files/directories, units/enablement links and service identities before package changes, then rechecks immediately before identity and protected-path provisioning. Unknown caller-facing actions and direct upgrade mode are rejected before helper downloads/host probes; the only internal upgrade route is reinstall --preserve-data. The explicit purge reinstall becomes a guarded clean install.
+
+The isolated shell regression is wired into Go validation. It checks clean target acceptance, all tracked partial artifacts (including dangling links), all four service identities, identity-database errors and guard ordering. On preceding source candidate 99462ce07a9078ac63b33b741e85f483425853d9, Go validation/packaging/builds/OpenSSH hybrid interoperability/supply-chain and paired pinned-NATS integration passed. Exact-head CI for 4124fd8396a60404f264430ea4f4cbc573673d4f is required before treating the newest changes as validated.
+
+The Agent runtime remains unchanged and SSH-free. P0-A/Gate 0 remain incomplete; #22 precedes #53; Gate 1 remains blocked. The runbook is DRAFT and not an execution authorization. Manual workstation browser trust/restart qualification and full disposable Debian 13/systemd/SELinux installation/readiness/recovery evidence remain mandatory.
+
