@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -348,12 +350,51 @@ func (a *setupApp) quarantineInitialInstallPlan(plan *setupPlan, reason string) 
 	return updateErr
 }
 
+
+func newInitialInstallInspectionOperation(target targetState, artifacts []string) (setupOperation, error) {
+	idBytes := make([]byte, 16)
+	if _, err := rand.Read(idBytes); err != nil {
+		return setupOperation{}, fmt.Errorf("create first-install inspection identity: %w", err)
+	}
+	now := time.Now().UTC()
+	targetRecord := setupOperationTarget{
+		Host: target.Host, Port: target.Port, Username: target.Username,
+		OS: target.OS, Version: target.Version, Architecture: target.Architecture,
+		Fingerprint: target.Fingerprint,
+	}
+	reason := "The clean-install artifact inventory could not be verified. Reconnect to the exact target and complete read-only inspection before creating a plan."
+	if len(artifacts) != 0 {
+		reason = "The clean-install artifact inventory found existing or partial Euryphos artifacts: " +
+			strings.Join(artifacts, ", ") + ". Reconnect to the exact target and complete read-only inspection before creating a plan."
+	}
+	return setupOperation{
+		ID: hex.EncodeToString(idBytes),
+		Kind: "initial_install_inspection",
+		Status: setupOperationNeedsInspection,
+		CreatedAt: now,
+		UpdatedAt: now,
+		Target: targetRecord,
+		Profile: "basic",
+		Actions: []string{
+			"Inspection-only record; no installer source was downloaded or transferred and no remote changes were started.",
+			"Reconnect to the exact SSH host, port, account and verified host-key fingerprint and complete read-only first-install inspection.",
+		},
+		Steps: []setupOperationStep{{
+			Name: "target_preflight", Status: "failed",
+			StartedAt: &now, FinishedAt: &now, Detail: reason,
+		}},
+		Events: []setupOperationEvent{{At: now, Message: reason}},
+		RequiresInspection: true,
+		LastError: reason,
+	}, nil
+}
+
 func isInitialInstallInspectionPending(operation setupOperation) bool {
-	kind := operation.Kind
+ 	kind := operation.Kind
 	if kind == "" {
 		kind = "initial_install"
 	}
-	return kind == "initial_install" && operation.RequiresInspection &&
+	return (kind == "initial_install" || kind == "initial_install_inspection") && operation.RequiresInspection &&
 		(operation.Status == setupOperationNeedsInspection || operation.Status == setupOperationInterrupted)
 }
 
