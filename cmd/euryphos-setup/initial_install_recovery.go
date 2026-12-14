@@ -45,10 +45,10 @@ add_path master_vendor_unit /usr/lib/systemd/system/euryphos.service
 add_path nats_vendor_unit /usr/lib/systemd/system/euryphos-nats.service
 add_path master_enabled_unit /etc/systemd/system/multi-user.target.wants/euryphos.service
 add_path nats_enabled_unit /etc/systemd/system/multi-user.target.wants/euryphos-nats.service
-add_identity passwd euryphos
-add_identity group euryphos
-add_identity passwd nats
-add_identity group nats
+add_identity passwd euryphos_user
+add_identity group euryphos_group
+add_identity passwd nats_user
+add_identity group nats_group
 
 if [[ -x /opt/euryphos/components/nats/v2.15.3/nats-server ]]; then
   version_output="$(/opt/euryphos/components/nats/v2.15.3/nats-server --version 2>&1)" || {
@@ -114,7 +114,7 @@ func inspectInitialInstallArtifacts(client *ssh.Client, useSudo bool) ([]string,
 		"nats_runtime": true, "config_root": true, "nats_config": true, "data_root": true,
 		"manifest": true, "nats_data": true, "master_unit": true, "nats_unit": true,
 		"master_vendor_unit": true, "nats_vendor_unit": true, "master_enabled_unit": true,
-		"nats_enabled_unit": true, "euryphos": true, "nats": true,
+		"nats_enabled_unit": true, "euryphos_user": true, "euryphos_group": true, "nats_user": true, "nats_group": true,
 	}
 	seen := make(map[string]bool)
 	artifacts := strings.Split(value, ",")
@@ -243,7 +243,7 @@ func (a *setupApp) inspectInitialInstall(w http.ResponseWriter, r *http.Request)
 	required := []string{
 		"install_root", "active_release", "master_binary", "pki_helper", "nats_runtime",
 		"config_root", "nats_config", "data_root", "manifest", "nats_data",
-		"master_unit", "nats_unit", "euryphos", "nats",
+		"master_unit", "nats_unit", "euryphos_user", "euryphos_group", "nats_user", "nats_group",
 	}
 	for _, name := range required {
 		if !containsExactString(artifacts, name) {
