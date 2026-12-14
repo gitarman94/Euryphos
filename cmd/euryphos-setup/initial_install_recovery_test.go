@@ -122,6 +122,24 @@ func TestInitialInstallRecoveryAllowsNewPlanOnlyAfterReadOnlyCleanInspection(t *
 	}
 }
 
+func TestCreatePlanRejectsTargetWithUnresolvedFirstInstallInspection(t *testing.T) {
+	fixture := &firstInstallSSHFixture{}
+	app, _, operationID := restartFirstInstallAppForRecovery(t, fixture, "192.0.2.10")
+	body := []byte(`{"profile":"basic","management_https_listen":"192.0.2.10:443"}`)
+	recorder := invokeFirstInstallHandler(app, "/api/plan", app.createPlan, body)
+	if recorder.Code != 409 || !strings.Contains(recorder.Body.String(), "interrupted first-install operation") {
+		t.Fatalf("new plan was not blocked by unresolved operation %s: HTTP %d %s", operationID, recorder.Code, recorder.Body.String())
+	}
+	if app.plan != nil {
+		t.Fatal("Setup must not create a replacement plan before the old target outcome is inspected")
+	}
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	if len(fixture.commands) != 0 {
+		t.Fatalf("plan guard must reject before any remote command: %v", fixture.commands)
+	}
+}
+
 func TestInitialInstallRecoveryKeepsPartialTargetBlocked(t *testing.T) {
 	fixture := &firstInstallSSHFixture{initialInstallArtifacts: "config_root"}
 	app, target, operationID := restartFirstInstallAppForRecovery(t, fixture, "192.0.2.10")
