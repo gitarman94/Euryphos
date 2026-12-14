@@ -84,6 +84,53 @@ func TestSetupJournalPersistsInspectionOnlyFirstInstallRecovery(t *testing.T) {
 	}
 }
 
+func TestSetupJournalAllowsCleanInspectionAfterInstalledOperationRestart(t *testing.T) {
+	configDir := t.TempDir()
+	store, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation, err := newInitialInstallInspectionOperation(journalTestPlan().Target, []string{"install_root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	installedAt := testTime()
+	operation.Status = setupOperationInstalled
+	operation.RequiresInspection = false
+	operation.LastError = ""
+	operation.InstalledAt = &installedAt
+	if err := store.upsert(operation); err != nil {
+		t.Fatalf("persist previously verified installation: %v", err)
+	}
+
+	restarted, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("restart Setup journal: %v", err)
+	}
+	items := restarted.list()
+	if len(items) != 1 || items[0].Status != setupOperationInterrupted ||
+		!items[0].RequiresInspection || items[0].InstalledAt == nil {
+		t.Fatalf("restart did not preserve historical installed state while requiring inspection: %+v", items)
+	}
+	if err := restarted.update(operation.ID, func(current *setupOperation) error {
+		current.Status = setupOperationInspectedClean
+		current.RequiresInspection = false
+		current.LastError = ""
+		return nil
+	}); err != nil {
+		t.Fatalf("persist clean inspection after installation removal: %v", err)
+	}
+	reloaded, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("reload clean inspection journal: %v", err)
+	}
+	items = reloaded.list()
+	if len(items) != 1 || items[0].Status != setupOperationInspectedClean ||
+		items[0].RequiresInspection || items[0].InstalledAt == nil {
+		t.Fatalf("clean inspection should preserve historical InstalledAt without retaining an inspection block: %+v", items)
+	}
+}
+
 func TestSetupJournalPersistsOperationAndRestrictsPermissions(t *testing.T) {
 	store, err := openSetupJournalStoreAt(t.TempDir())
 	if err != nil {
