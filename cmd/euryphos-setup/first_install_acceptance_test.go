@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gitarman94/euryphos/internal/natsconfig"
 	"github.com/gitarman94/euryphos/internal/pki"
 	"golang.org/x/crypto/ssh"
 )
@@ -37,6 +38,7 @@ type firstInstallSSHFixture struct {
 	commands            []string
 	installer            []byte
 	installerExit        uint32
+	natsConfigReceipt    string
 	natsReceipt          string
 	masterReceipt        string
 	natsRecoveryReceipt  string
@@ -70,6 +72,8 @@ func (f *firstInstallSSHFixture) execute(command string, input []byte) ([]byte, 
 		return []byte(setupManifestResponse(
 			validSetupManifestJSON, "euryphos", "600", fmt.Sprint(len(validSetupManifestJSON)),
 		)), nil, 0
+	case strings.Contains(command, setupPKICommandPath+" configure-nats"):
+		return []byte(f.natsConfigReceipt), nil, 0
 	case strings.Contains(command, setupPKICommandPath+" recover-nats-activation"):
 		return []byte(f.natsRecoveryReceipt), nil, 0
 	case strings.Contains(command, setupPKICommandPath+" recover-master-nats"):
@@ -86,6 +90,12 @@ func (f *firstInstallSSHFixture) execute(command string, input []byte) ([]byte, 
 	default:
 		return nil, []byte("unexpected fixture SSH command: "+command), 127
 	}
+}
+
+func (f *firstInstallSSHFixture) setNATSConfigReceipt(value string) {
+	f.mu.Lock()
+	f.natsConfigReceipt = value
+	f.mu.Unlock()
 }
 
 func (f *firstInstallSSHFixture) setNATSReceipt(value string) {
@@ -378,6 +388,44 @@ func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *
 		t.Fatalf("invalid Master NATS recovery receipt returned %d, want bad gateway: %s", response.Code, response.Body.String())
 	}
 
+	natsIdentityRequest := setupPKIServiceIdentityRequest{
+		Service: "nats", Purpose: pki.PurposeInternalServiceServer,
+		DeploymentID: "deployment-1", NodeID: "node-1",
+		DNSNames: []string{"nats.example.test"},
+		IPAddresses: []string{"127.0.0.1", "192.0.2.20"},
+	}
+	natsIdentity, err := setupNATSActivationIdentity(natsIdentityRequest)
+	if err != nil {
+		t.Fatalf("construct approved NATS service identity: %v", err)
+	}
+	wssListen, err := natsconfig.AgentWSSListenAddress(natsIdentity)
+	if err != nil {
+		t.Fatalf("derive expected direct WSS listen address: %v", err)
+	}
+	configReceipt, err := json.Marshal(map[string]any{
+		"ready": true,
+		"config_path": "/etc/euryphos/nats/nats.conf",
+		"listen": "127.0.0.1:4222",
+		"authentication": "mutual_tls_uri_san_mapping",
+		"websocket_listen": wssListen,
+		"websocket_url": "wss://nats.example.test",
+		"websocket_exposure": "direct_nats_tls",
+		"allowed_subjects": []string{"euryphos.v1.health.probe"},
+		"service_started": false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.setNATSConfigReceipt(string(configReceipt))
+	configRequest, err := json.Marshal(natsIdentityRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := invokeFirstInstallHandler(app, "/api/pki/configure-nats", app.configureNATS, configRequest)
+	if response.Code != http.StatusOK {
+		t.Fatalf("valid stopped NATS configuration receipt returned %d: %s", response.Code, response.Body.String())
+	}
+
 	natsRequest, err := json.Marshal(setupNATSActivationRequest{
 		Service: "nats", Purpose: pki.PurposeInternalServiceServer,
 		DeploymentID: "deployment-1", NodeID: "node-1",
@@ -431,6 +479,32 @@ func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	badMasterReceipts := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "wrong Master client leaf fingerprint",
+			body: `{"activated":true,"service":"euryphos.service","enabled":true,"active":true,"server_fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","client_fingerprint":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","messaging":"nats-mtls","probe":"mTLS_authorized_publish_subscribe"}`,
+		},
+		{
+			name: "failed Master mTLS authorization probe",
+			body: `{"activated":true,"service":"euryphos.service","enabled":true,"active":true,"server_fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","client_fingerprint":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","messaging":"nats-mtls","probe":"denied"}`,
+		},
+		{
+			name: "Master service restart failure",
+			body: `{"activated":true,"service":"euryphos.service","enabled":true,"active":false,"server_fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","client_fingerprint":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","messaging":"nats-mtls","probe":"mTLS_authorized_publish_subscribe"}`,
+		},
+	}
+	for _, test := range badMasterReceipts {
+		t.Run(test.name, func(t *testing.T) {
+			fixture.setMasterReceipt(test.body)
+			failed := invokeFirstInstallHandler(app, "/api/pki/activate-master-nats", app.activateMasterNATS, masterRequest)
+			if failed.Code != http.StatusBadGateway {
+				t.Fatalf("Master activation with %s returned %d, want bad gateway: %s", test.name, failed.Code, failed.Body.String())
+			}
+		})
 	}
 	fixture.setMasterReceipt(`{"activated":true,"service":"euryphos.service","enabled":true,"active":true,"server_fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","client_fingerprint":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","messaging":"nats-mtls","probe":"mTLS_authorized_publish_subscribe"}`)
 	response = invokeFirstInstallHandler(app, "/api/pki/activate-master-nats", app.activateMasterNATS, masterRequest)
