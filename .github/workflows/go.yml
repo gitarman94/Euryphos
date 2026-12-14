@@ -29,12 +29,13 @@ jobs:
         run: go mod tidy -diff
 
 
-      - name: Run tests
-        run: go test ./...      - name: Exercise Gate 0 collector input validation
+      - name: Exercise Gate 0 collector input validation
         run: sudo bash scripts/test-qualify-pqc-gate0-inputs.sh
 
+      - name: Run tests
+        run: go test ./...
 
-
+      - name: Run vet
       - name: Run vet
         run: go vet ./...
 
