@@ -114,6 +114,7 @@ go build -o bin/euryphos-server ./cmd/euryphos-server
 
 ### Try a disposable Server installation
 
+**Installer status:** there is not yet a complete operator-ready release/install path. The workstation Setup application is the intended remote-install workflow, but its tested operator runbook and downloadable release package are not yet available. The shell command below is only a low-level development source-build path: it installs the base Master service and NATS runtime but leaves NATS disabled/stopped. It does **not** finish the mandatory NATS service identity/configuration, NATS activation, Master mTLS activation or primary-administrator readiness gate. Do not treat its exit code as a complete Euryphos deployment or use it for Gate 0 host acceptance. Installer/Setup readiness has been promoted to the top implementation priority.
 **Reference environment:** Debian 13 with systemd. The installer performs a resource pre-flight; its starting baseline is 2 vCPU, 2 GiB RAM, 10 GB disk and 5 GB free. More capacity is recommended as device count and retained inventory grow.
 
 The following source-build path is for development and disposable testing only. It is not a production installation method. Replace the example IPv4 address with an address actually assigned to the target host, and use the exact DNS name or IP that appears in the Master HTTPS certificate SAN:
