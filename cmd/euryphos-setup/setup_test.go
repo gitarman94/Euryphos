@@ -354,6 +354,55 @@ func TestInitialInstallPlanRequiresNATSBeforeFirstAdministrator(t *testing.T) {
 	}
 }
 
+func TestSetupStatusPublishesGeneratedDeploymentIdentity(t *testing.T) {
+	app := newSetupApp("local-token")
+	manifest := &setupDeploymentManifest{
+		SchemaVersion: 1,
+		DeploymentID: "deployment-test-uuid",
+		Profile: "single-node-sqlite",
+		MasterNodeID: "master-test-uuid",
+		Nodes: []setupDeploymentNode{{
+			ID: "master-test-uuid",
+			Roles: []string{"master", "database"},
+			Components: []setupDeploymentComponent{
+				{Name: "master", State: "installed"},
+				{Name: "database", State: "active", Engine: "sqlite", Placement: "embedded"},
+			},
+		}},
+	}
+	app.deploymentManifest = manifest
+	status := app.statusSnapshot()
+	if status.DeploymentManifest == nil {
+		t.Fatal("status snapshot omitted the verified deployment manifest")
+	}
+	if status.DeploymentManifest.DeploymentID != manifest.DeploymentID || status.DeploymentManifest.MasterNodeID != manifest.MasterNodeID {
+		t.Fatalf("status deployment identity = %q/%q, want %q/%q",
+			status.DeploymentManifest.DeploymentID, status.DeploymentManifest.MasterNodeID,
+			manifest.DeploymentID, manifest.MasterNodeID)
+	}
+}
+
+func TestSetupUIDisplaysAndLocksGeneratedDeploymentIdentity(t *testing.T) {
+	page, err := os.ReadFile("ui.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(page)
+	for _, required := range []string{
+		"initial-deployment-identity",
+		"initial-deployment-identity-detail",
+		"s.deployment_manifest",
+		"deploymentInput.readOnly=true",
+		"nodeInput.readOnly=true",
+		"pki-service-deployment-id",
+		"pki-service-node-id",
+	} {
+		if !strings.Contains(content, required) {
+			t.Fatalf("Setup UI does not expose and lock the installer-generated identity: missing %q", required)
+		}
+	}
+}
+
 func TestSetupUIProvidesReadOnlyExistingDeploymentInspection(t *testing.T) {
 	page, err := os.ReadFile("ui.html")
 	if err != nil {

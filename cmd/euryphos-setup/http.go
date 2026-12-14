@@ -39,6 +39,7 @@ type setupApp struct {
 	installed      bool
 	adminCreated   bool
 	lastError      string
+	deploymentManifest *setupDeploymentManifest
 	logs           []string
 	journal        *setupJournalStore
 	renewalJournal *setupPKIRenewalJournalStore
@@ -206,6 +207,7 @@ type setupStatus struct {
 	Installing      bool             `json:"installing"`
 	Installed       bool             `json:"installed"`
 	AdminCreated    bool             `json:"admin_created"`
+	DeploymentManifest *setupDeploymentManifest `json:"deployment_manifest,omitempty"`
 	LastError       string           `json:"last_error"`
 	Logs            []string         `json:"logs"`
 	Operations      []setupOperation `json:"operations"`
@@ -911,6 +913,32 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 		})
 		return
 	}
+	// Read the installer-generated deployment/node UUIDs from the fixed-path,
+	// root-owned and validated manifest before exposing the PKI controls.
+	manifest, manifestErr := inspectRemoteDeploymentManifest(plan.targetRef.client, plan.targetRef.useSudo)
+	if manifestErr == nil {
+		master, ok := setupManifestMasterNode(manifest)
+		if !ok || manifest.Profile != "single-node-sqlite" {
+			manifestErr = errors.New("the installed manifest does not describe the supported single-node Master profile")
+		} else if _, ok := setupManifestComponent(master, "database"); !ok {
+			manifestErr = errors.New("the installed deployment manifest does not declare the embedded SQLite component")
+		}
+	}
+	if manifestErr != nil {
+		a.setError(fmt.Errorf("base installation completed, but Setup could not validate the generated deployment/node identities; do not continue to PKI or retry installation until the remote manifest is inspected: %w", manifestErr))
+		a.appendLog("The base installer completed, but manifest identity verification failed. Setup is blocking further first-run steps pending inspection.")
+		_ = a.updateOperation(plan.ID, func(op *setupOperation) error {
+			op.Status = setupOperationNeedsInspection
+			op.RequiresInspection = true
+			op.LastError = "The base installer completed, but the generated deployment manifest could not be validated."
+			return nil
+		})
+		return
+	}
+	a.mu.Lock()
+	a.deploymentManifest = &manifest
+	a.mu.Unlock()
+	a.appendLog(fmt.Sprintf("Verified generated deployment ID %s and Master node ID %s from the protected deployment manifest.", manifest.DeploymentID, manifest.MasterNodeID))
 	now := time.Now().UTC()
 	if err := a.updateOperation(plan.ID, func(op *setupOperation) error {
 		op.Status = setupOperationInstalled
@@ -1122,6 +1150,7 @@ func (a *setupApp) statusSnapshot() setupStatus {
 	defer a.mu.Unlock()
 	snapshot := setupStatus{
 		Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated,
+		DeploymentManifest: a.deploymentManifest,
 		LastError: a.lastError, Logs: append([]string(nil), a.logs...),
 		Operations: []setupOperation{}, JournalAvailable: a.journal != nil, JournalError: a.journalError, Handoff: a.handoff,
 	}

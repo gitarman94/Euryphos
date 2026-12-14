@@ -177,7 +177,7 @@ Do not proceed until the public root and intermediate chain are backed up and th
 
 ### 6.3 Issue or import internal service certificates
 
-Use the exact deployment ID and node ID recorded for the deployment. Do not invent new identifiers when creating service identities.
+After installation, Setup reads the protected manifest and displays the generated deployment ID and Master node ID in the PKI section. It pre-populates and locks the matching fields; use the displayed values and do not invent or substitute identifiers.
 
 Create/provision the following role identities using Setup's **Internal service identities** panel:
 
@@ -222,7 +222,7 @@ sudo apt-get update
 sudo apt-get install -y ca-certificates curl
 
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | \
-  bash -s -- install \
+  sudo bash -s -- install \
     --server-url https://<verified-master-fqdn> \
     --nats-url wss://<nats-ingress-fqdn>:443 \
     --nats-ca-file /etc/euryphos/broker-ca.pem \

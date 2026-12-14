@@ -132,6 +132,11 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <pre id="logs">No installer output yet.</pre>
 </section>
 <section id="pki-panel" class="hidden">
+<div id="initial-deployment-identity" class="notice good hidden">
+<h3>Verified deployment identity</h3>
+<p class="help">These identifiers were read from the root-owned, validated deployment manifest created by the installer. Setup uses them for all internal service certificates; do not edit or substitute different values.</p>
+<pre id="initial-deployment-identity-detail"></pre>
+</div>
 <h2>Master browser HTTPS certificate</h2>
 <p class="help">Create the private key on the connected Master host, export only its certificate signing request, and import the customer-signed certificate chain. Private keys and passphrases never leave the target host.</p>
 <div class="notice warn">This workflow validates and stores customer-issued Master HTTPS certificate material in protected PKI paths. The HTTPS listener remains mandatory; importing a replacement does not silently switch a running listener. Use the reviewed certificate activation/renewal workflow to stage, approve, activate, verify and retain rollback capability. No HTTP fallback exists.</div>
@@ -1739,9 +1744,23 @@ async function verifyExistingBackupOffHostCopy(operation,fileInput,destinationIn
   button.disabled=false;button.textContent="Verify downloaded copy";
  }
 }
+function renderInitialDeploymentIdentity(manifest){
+ if(!manifest||!manifest.deployment_id||!manifest.master_node_id)return;
+ const panel=document.getElementById("initial-deployment-identity");
+ const detail=document.getElementById("initial-deployment-identity-detail");
+ detail.textContent="Deployment ID: "+manifest.deployment_id+"\\nMaster node ID: "+manifest.master_node_id;
+ panel.classList.remove("hidden");
+ const deploymentInput=document.getElementById("pki-service-deployment-id");
+ const nodeInput=document.getElementById("pki-service-node-id");
+ deploymentInput.value=manifest.deployment_id;
+ nodeInput.value=manifest.master_node_id;
+ deploymentInput.readOnly=true;
+ nodeInput.readOnly=true;
+}
 async function refreshStatus(){
  try{
   const r=await api("/api/status");const s=r.data;
+  if(s.deployment_manifest)renderInitialDeploymentIdentity(s.deployment_manifest);
   renderOperationHistory(s.operations||[],s.journal_available===true,s.journal_error||"");
   document.getElementById("logs").textContent=(s.logs||[]).join(String.fromCharCode(10))||"No installer output yet.";
   const box=document.getElementById("install-state");
