@@ -329,7 +329,9 @@ let activeInstructionSigning={keyId:"",fingerprint:"",keyStatus:""};
 async function api(path,body){
  const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-Euryphos-Setup-Token":setupToken},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
  const data=await response.json().catch(()=>({error:"Unexpected response from local Setup"}));
- if(!response.ok && response.status!==202)throw new Error(data.error||"Request failed");
+ if(!response.ok && response.status!==202){
+  const error=new Error(data.error||"Request failed");error.status=response.status;error.data=data;throw error;
+ }
  return {status:response.status,data};
 }
 function show(id){for(const x of ["connect","layout","review","progress","admin"])document.getElementById(x).classList.toggle("hidden",x!==id)}
@@ -675,6 +677,7 @@ async function goReview(){
   show("review");step(3);
  }catch(e){
   note.className="notice bad";note.textContent=e.message;
+  try{await refreshStatus()}catch(_){}
  }finally{
   button.disabled=false;button.textContent="Check package mirrors and generate plan";
  }
@@ -693,7 +696,13 @@ async function startInstall(){
   show("progress");step(4);document.getElementById("install-state").textContent="Starting approved deployment plan.";
   pollHandle=setInterval(refreshStatus,1500);await refreshStatus();
  }catch(e){
-  result.className="notice bad";result.textContent=e.message;button.disabled=false;
+  result.className="notice bad";result.textContent=e.message;
+  if(e.data && e.data.inspection_required===true){
+   planState=null;button.disabled=true;
+  }else{
+   button.disabled=false;
+  }
+  try{await refreshStatus()}catch(_){}
  }
 }
 
