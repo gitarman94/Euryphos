@@ -1,7 +1,7 @@
 # Euryphos — Cryptographic Transport Profile and Gate 0 Inventory
 
 **Profile:** EPH-CRYPTO-1.0-draft  
-**Status:** Engineering baseline reflecting owner-confirmed 2026-12-12 transport requirements and 2026-12-14 Gate 0 hardening. Setup's ephemeral local HTTPS certificate has been changed from ECDSA P-256 to FIPS 204 ML-DSA-44 on source candidate `65df96010d5002a06e33a60ea3f8e21b346b360e`; exact-head validation is pending. The prior `dd006b5a0fa1b2bc7c8ff8b09ba6edb5b464e40c` baseline passed its recorded Go/supply-chain/OpenSSH and paired pinned-NATS checks. Gate 0 remains open pending exact-head validation, browser/host qualification, full source/runtime reconciliation and remaining owner dispositions  
+**Status:** Engineering baseline reflecting owner-confirmed 2026-12-12 transport requirements and 2026-12-14 Gate 0 hardening. Setup's ephemeral local HTTPS certificate has been changed from ECDSA P-256 to FIPS 204 ML-DSA-44 on source candidate `275bbee31c693131524c5dd23b5657fcb8c0781e`; exact-head validation is pending. The prior `dd006b5a0fa1b2bc7c8ff8b09ba6edb5b464e40c` baseline passed its recorded Go/supply-chain/OpenSSH and paired pinned-NATS checks. Gate 0 remains open pending exact-head validation, browser/host qualification, full source/runtime reconciliation and remaining owner dispositions  
 **Owner:** Euryphos project owner  
 **Inventory date:** 2026-12-14  
 **Repositories:** `gitarman94/Euryphos`, `gitarman94/Euryphos-Agent`
@@ -115,7 +115,7 @@ For workstation public-key user authentication, file-based keys and SSH-agent si
 
 ## 8. Classical compatibility exception register — owner disposition required
 
-No exception below is approved merely because it is documented. Every row requires owner acceptance or a Gate 2 replacement decision.
+No ACTIVE exception below is approved merely because it is documented. A row marked RETIRED is migration history, not an active exception. Every remaining active row requires owner acceptance or a Gate 2 replacement decision.
 
 | Exception | Exact scope | Current compensating control | Gate / required decision |
 |---|---|---|---|
