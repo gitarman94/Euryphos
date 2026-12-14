@@ -123,7 +123,7 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-This runbook pins the current Server PR #190 Setup candidate `275bbee31c693131524c5dd23b5657fcb8c0781e`. It replaces the temporary local Setup ECDSA certificate with ML-DSA-44 and adds an X.509 signature/verification and real TLS 1.3 hybrid-key-exchange regression. Exact-head CI for this candidate is pending; the earlier source head `dd006b5a0fa1b2bc7c8ff8b09ba6edb5b464e40c` passed Go validation/supply-chain/OpenSSH checks in [#49320080054](https://github.com/gitarman94/Euryphos/actions/runs/49320080054) and paired NATS lifecycle integration in [#49320080207](https://github.com/gitarman94/Euryphos/actions/runs/49320080207). Those prior results do not validate the ML-DSA change or replace browser/workstation and disposable Debian 13/systemd/SELinux host qualification:
+This runbook pins the current Server PR #190 Setup candidate `17dce3edbfa796430f1f68b327c6875eb29c49d0`. It replaces the temporary local Setup ECDSA identity with a short-lived ML-DSA-44 root CA and separately keyed ML-DSA-44 localhost server leaf. Only the public root certificate is written to a temporary PEM file; the CA private key is not written to disk. Exact-head CI for this candidate is pending; earlier source head `dd006b5a0fa1b2bc7c8ff8b09ba6edb5b464e40c` passed its recorded Go/supply-chain/OpenSSH and paired NATS checks, but those results do not validate this CA-chain change or replace browser/workstation and disposable Debian 13/systemd/SELinux host qualification:
 
 `275bbee31c693131524c5dd23b5657fcb8c0781e`
 
@@ -145,10 +145,46 @@ go build -trimpath -o bin/euryphos-setup ./cmd/euryphos-setup
 The repository pins Go toolchain 1.27.5. Build with that toolchain. A build may download the pinned Go toolchain and Go modules through the configured Go proxy; standard checksum-database verification remains enabled. The target installer follows the same pinned `go.mod` toolchain when source-building Server and PKI. The program prints:
 
 - The local HTTPS URL to open in the workstation browser.
-- The temporary Setup certificate SHA-256 fingerprint and its public PEM path.
+- The temporary Setup root CA SHA-256 fingerprint and its public PEM path. The fingerprint is calculated over the root certificate's DER encoding, not the PEM file bytes.
 - The local SSH known-hosts path.
 
-Keep the terminal open while using Setup. The local Setup leaf is self-signed and signed with ML-DSA-44; its TLS server authentication also requires TLS 1.3 with the configured X25519MLKEM768 hybrid key exchange. Chrome 150 or later supports ML-DSA certificates in private PKI. Recent Firefox releases have post-quantum TLS authentication support for private certificate infrastructures. Verify the actual browser version/build on the workstation before use; the automated Go TLS test does not replace that browser check. Compare the browser certificate with the exact SHA-256 fingerprint printed in the terminal and trust only that temporary certificate for this Setup session. Do not disable TLS verification, bypass browser policy or proceed when the fingerprint differs. A browser that cannot negotiate/validate the ML-DSA-44 certificate must fail closed; there is no ECDSA or classical fallback.
+Keep the terminal open while using Setup. The local server leaf is signed by a temporary, path-length-zero ML-DSA-44 root CA. The root CA and server leaf each use ML-DSA-44 keys and signatures; the TLS handshake additionally requires TLS 1.3 with the configured X25519MLKEM768 hybrid key exchange. Chrome 150 or later supports ML-DSA certificates in private PKI hierarchies, and Mozilla reports Firefox post-quantum TLS authentication is available for private certificate infrastructures. Verify the actual browser version/build on the workstation before use; the automated Go TLS test does not replace the browser test. Compare the root certificate SHA-256 fingerprint (the DER certificate fingerprint printed by Setup) against the exact imported root before trusting it. Never bypass a certificate warning, import a leaf as a trust anchor, or proceed when the fingerprint differs. A browser that cannot negotiate/validate the ML-DSA-44 chain and hybrid group must fail closed; there is no ECDSA or classical fallback.
+
+**Chrome on Linux:** Open `chrome://certificate-manager` and use the local-trust/Authorities area to import the public root CA file printed by Setup. Confirm its certificate fingerprint equals the Setup terminal value and enable trust only for TLS server authentication. Chrome's local trust decisions apply to TCP connections, which is what this loopback Setup listener uses. On Linux Chromium uses an NSS shared database; if the built-in manager is unavailable, use the NSS procedure below. Since Chromium M146 the default is `$HOME/.local/share/pki/nssdb`; if the older `$HOME/.pki/nssdb` already exists, Chromium continues using that database. See the [Chromium Linux certificate-management instructions](https://chromium.googlesource.com/chromium/src.git/+/dd6626cdd58e0ccd306599507de9a47e5a2573e9/docs/linux/cert_management.md).
+
+```bash
+sudo apt-get install -y libnss3-tools
+if [ -f "$HOME/.pki/nssdb/cert9.db" ]; then
+  NSS_DB="$HOME/.pki/nssdb"
+else
+  NSS_DB="$HOME/.local/share/pki/nssdb"
+fi
+mkdir -p "$NSS_DB"
+if [ ! -f "$NSS_DB/cert9.db" ]; then
+  certutil -d "sql:$NSS_DB" -N --empty-password
+fi
+ROOT_CERT='<paste the exact temporary public root PEM path printed by Setup>'
+ROOT_FP='<paste the 64-character SHA-256 root fingerprint printed by Setup>'
+ROOT_NICK="Euryphos-Setup-${ROOT_FP:0:16}"
+certutil -d "sql:$NSS_DB" -A -t 'C,,' -n "$ROOT_NICK" -i "$ROOT_CERT"
+certutil -d "sql:$NSS_DB" -L -n "$ROOT_NICK"
+```
+
+The `C,,` trust flag marks this certificate as a CA trusted to issue TLS server certificates; do not use the self-signed-server `P,,` flag. Restart Chrome after the import. If the root cannot be imported or the resulting TLS chain is rejected, stop; do not use a warning bypass or another signature algorithm.
+
+**Firefox:** Open Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import. Select the public root PEM, enable only “Trust this CA to identify websites,” and confirm. Restart Firefox. After Setup exits, remove this exact root from Authorities and restart the browser again. Do not import the server leaf or enable email/object-signing trust.
+
+**Cleanup is mandatory:** after closing Setup, remove the temporary root from the browser trust store. For the Linux Chrome NSS database, use the same `NSS_DB` and `ROOT_NICK` values from the import shell:
+
+```bash
+certutil -d "sql:$NSS_DB" -D -n "$ROOT_NICK"
+if certutil -d "sql:$NSS_DB" -L -n "$ROOT_NICK" >/dev/null 2>&1; then
+  echo 'ERROR: temporary Euryphos Setup root is still trusted' >&2
+  exit 1
+fi
+```
+
+The Setup process removes the temporary PEM file when it exits. The browser trust-store entry is separate and is not removed automatically; verify its removal before considering workstation cleanup complete.
 
 The Go `crypto/mldsa` package is part of the pinned Go 1.27.5 toolchain. Go documents that the package is unavailable in the Go FIPS 140-3 module v1.0.0 and available in v1.26.0 or later. Confirm the exact FIPS module/policy configuration used for the workstation build; if ML-DSA is unavailable under that policy, stop rather than substitute a classical certificate.
 
@@ -171,7 +207,7 @@ The target-side source build is pinned by the reviewed plan. Setup currently res
 Do not approve a replacement plan or rerun the old operation when a Setup install ends with an uncertain outcome.
 
 1. Restart the same Workstation Setup build under the same workstation OS user/profile. Setup stores its durable journal at `<os.UserConfigDir()>/Euryphos/Setup/operations.json`; on Linux this is `${XDG_CONFIG_HOME:-$HOME/.config}/Euryphos/Setup/operations.json` (when `XDG_CONFIG_HOME` is unset, it defaults to `$HOME/.config`), and on Windows it is `%AppData%\Euryphos\Setup\operations.json`. On Unix-like workstations, Setup creates the containing directories with mode 0700 and the journal with mode 0600; on Windows, preserve the current user's profile ACLs. Do not run the restarted app under root or a different workstation user, delete/move the journal, or replace it with a backup; doing so changes or loses the operation history.
-2. Reconnect to the original target using the same hostname/IP, SSH port, account and host-key fingerprint. If the fingerprint changed, stop and verify the host identity through the target console or another trusted channel. Confirm the supported browser still validates the new Setup session's ML-DSA-44 certificate and TLS 1.3 X25519MLKEM768 handshake; never accept a classical certificate or group fallback.
+2. Reconnect to the original target using the same hostname/IP, SSH port, account and host-key fingerprint. If the fingerprint changed, stop and verify the host identity through the target console or another trusted channel. Confirm the supported browser validates the ML-DSA-44 server leaf through the temporary root CA and establishes TLS 1.3 X25519MLKEM768; after Setup exits, remove the exact root trust entry and verify it is gone. Never accept a classical certificate or group fallback.
 3. Open **Recent Setup operations** and select **Inspect first-install outcome** for the interrupted operation. This is a read-only inspection; the consumed plan is never replayed.
 4. Interpret the result:
    - **Clean:** Setup found no Euryphos install/config/data paths, systemd units, NATS runtime or service identities. The journal records `inspected_clean`. Generate a *new* plan, review its exact target/source/actions and approve it before another install attempt.
