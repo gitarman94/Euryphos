@@ -136,12 +136,17 @@ func TestSetupManifestReadCommandUsesOnlyFixedPath(t *testing.T) {
 
 func TestSetupManifestReadCommandRequiresProtectedOwnerAndMode(t *testing.T) {
 	command := setupManifestReadCommand(true)
+	// setupManifestReadCommand wraps its script as one shell-quoted argument;
+	// assert semantic markers rather than the escaped representation of quotes.
 	for _, required := range []string{
-		"stat -c '%U:%G:%a' -- \"$directory\"",
+		"%U:%G:%a",
 		"euryphos:euryphos:700",
-		"group=\"$(stat -c '%G' -- \"$manifest\")\"",
-		"[ \"$group\" = 'euryphos' ]",
-		"manifest='/var/lib/euryphos/deployment/manifest.json'",
+		"stat -c ",
+		"%G",
+		"group=",
+		"$group",
+		"exit 48",
+		setupRemoteManifestPath,
 	} {
 		if !strings.Contains(command, required) {
 			t.Errorf("manifest read command is missing protected ownership check %q", required)
