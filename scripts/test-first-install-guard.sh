@@ -214,7 +214,7 @@ unset MOCK_BIN_ROCKY MOCK_PKG_LOG_ROCKY
 
 grep -Fq 'flock -n 9' "$ROOT/scripts/install.sh" ||
   fail "installer does not acquire a non-blocking exclusive lock"
-grep -Fq '/run/lock/euryphos-installer.lock' "$ROOT/scripts/install.sh" ||
+grep -Fq '/run/euryphos-installer.lock' "$ROOT/scripts/install.sh" ||
   fail "installer lock path is not stable across invocations"
 grep -Fq 'dir_owner' "$ROOT/scripts/install.sh" ||
   fail "installer does not verify lock-directory ownership"
@@ -279,6 +279,28 @@ exec 9>&-
 bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$lock_file" ||
   fail "installer lock was not released after its owning process exited"
 pass "production installer lock enforces exclusive non-blocking ownership, descriptor isolation and release"
+
+# Exercise the exact production lock helper under the real system /run
+# directory. Debian 13 uses sticky/world-writable /run/lock, so the production
+# lock deliberately lives directly under root-owned, non-writable /run.
+command -v sudo >/dev/null 2>&1 || fail "sudo is required for the real /run lock-path regression"
+run_dir_owner="$(stat -c '%u' /run)"
+run_dir_mode="$(stat -c '%a' /run)"
+[[ "$run_dir_owner" == "0" ]] || fail "/run is not root-owned"
+[[ "$run_dir_mode" =~ ^[0-7]{3,4}$ ]] || fail "/run permissions are unreadable"
+(( (8#$run_dir_mode & 0022) == 0 )) || fail "/run is group- or world-writable"
+system_lock_file="/run/euryphos-installer-test-$.lock"
+if ! sudo bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$system_lock_file"; then
+  sudo rm -f -- "$system_lock_file" || true
+  fail "production installer lock rejected the actual /run directory"
+fi
+system_lock_metadata="$(sudo stat -c '%u %a' -- "$system_lock_file")"
+if [[ "$system_lock_metadata" != "0 600" ]]; then
+  sudo rm -f -- "$system_lock_file" || true
+  fail "actual /run lock metadata was $system_lock_metadata, expected root-owned mode 0600"
+fi
+sudo rm -f -- "$system_lock_file" || fail "could not remove the temporary /run lock regression file"
+pass "production installer lock acquires a root-owned mode-0600 file directly under /run"
 
 # Existing special files must be rejected before opening the path. In
 # particular, opening a FIFO with append semantics can block indefinitely.
