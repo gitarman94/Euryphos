@@ -141,12 +141,45 @@ pass "installer checks the target before and after prerequisites, before creatin
 # P0-A installer serialization: test the exact production lock routine.
 # Extract the production function so the regression does not reimplement it.
 awk '
+  /^euryphos_ensure_lock_dependencies\(\) \{$/ ||
   /^euryphos_acquire_installer_lock\(\) \{$/ { capture = 1 }
   capture { print }
-  capture && /^}$/ { exit }
+  capture && /^}$/ { capture = 0; print "" }
 ' "$ROOT/scripts/install.sh" > "$WORK/installer-lock-function.sh"
 [[ -s "$WORK/installer-lock-function.sh" ]] || fail "installer lock function could not be extracted"
 source "$WORK/installer-lock-function.sh"
+
+# Exercise the production pre-lock dependency bootstrap on a minimal
+# RHEL-compatible image: microdnf must install util-linux (flock) and dnf.
+bootstrap_root="$WORK/lock-bootstrap"
+mock_bin="$bootstrap_root/bin"
+mkdir -p "$mock_bin"
+mock_stat="$(command -v stat)"
+mock_bash="$(command -v bash)"
+mock_chmod="$(command -v chmod)"
+ln -s "$mock_stat" "$mock_bin/stat"
+cat > "$mock_bin/microdnf" <<MOCK
+#!$mock_bash
+printf '%s\\n' "\$*" >> "\$MOCK_PKG_LOG"
+printf '#!/bin/sh\\nexit 0\\n' > "\$MOCK_BIN/flock"
+printf '#!/bin/sh\\nexit 0\\n' > "\$MOCK_BIN/dnf"
+"\$MOCK_CHMOD" 0755 "\$MOCK_BIN/flock" "\$MOCK_BIN/dnf"
+MOCK
+"$mock_chmod" 0755 "$mock_bin/microdnf"
+printf 'ID=almalinux\\nVERSION_ID=9.9\\n' > "$bootstrap_root/os-release"
+export MOCK_BIN="$mock_bin"
+export MOCK_PKG_LOG="$bootstrap_root/package-manager.log"
+export MOCK_CHMOD="$mock_chmod"
+: > "$MOCK_PKG_LOG"
+PATH="$mock_bin" euryphos_ensure_lock_dependencies "$bootstrap_root/os-release" ||
+  fail "minimal RHEL lock dependency bootstrap did not complete"
+grep -Fxq 'install -y util-linux dnf' "$MOCK_PKG_LOG" ||
+  fail "minimal RHEL bootstrap did not install util-linux and the required dnf frontend"
+[[ -x "$mock_bin/flock" && -x "$mock_bin/dnf" ]] ||
+  fail "mock microdnf transaction did not provision flock and dnf"
+pass "minimal RHEL bootstrap installs util-linux and DNF via microdnf before taking the Euryphos lock"
+unset MOCK_BIN MOCK_PKG_LOG MOCK_CHMOD
+
 
 grep -Fq 'flock -n 9' "$ROOT/scripts/install.sh" ||
   fail "installer does not acquire a non-blocking exclusive lock"
@@ -160,10 +193,13 @@ grep -Fq '[[ ! -L "$lock_file" ]]' "$ROOT/scripts/install.sh" ||
   fail "installer does not reject a symlink at the lock path"
 
 awk '
+  /euryphos_ensure_lock_dependencies "\/etc\/os-release"/ { prelock = NR }
   /euryphos_acquire_installer_lock "\$INSTALLER_LOCK_FILE"/ { acquire = NR }
   /bootstrap_deployment_helpers$/ { bootstrap = NR }
-  END { if (!acquire || !bootstrap || acquire >= bootstrap) exit 1 }
-' "$ROOT/scripts/install.sh" || fail "installer lock must be acquired before bootstrap/network activity"
+  END {
+    if (!prelock || !acquire || !bootstrap || prelock >= acquire || acquire >= bootstrap) exit 1
+  }
+' "$ROOT/scripts/install.sh" || fail "lock dependencies must be bootstrapped before the Euryphos lock, and helper/network bootstrap must follow it"
 
 awk '
   /euryphos_acquire_installer_lock "\$INSTALLER_LOCK_FILE"/ { acquire = NR }
