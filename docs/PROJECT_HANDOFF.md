@@ -93,3 +93,12 @@ Keep evidence levels separate: (1) unit/API/SQLite tests; (2) CI tests, vet, bui
 ## Continuation discipline
 
 Start from current repository/PR state and documented dependency order. Make one coherent, tested change at a time; preserve unfinished branches; update the owning issue and the backlog when work changes. Keep this handoff short: current state, hard boundaries and next action only. Historical implementation details belong in GitHub commits/issues, not here.
+
+
+## 2026-12-15 continuation — P0-A installer serialization
+
+A new implementation branch, `p0a-installer-serialization`, is based on the active P0-A PR head. The installer now acquires a single non-blocking exclusive lock at `/run/lock/euryphos-installer.lock` after root validation and before helper bootstrap, package operations, or any other host mutation. Install, reinstall, upgrade, restore, reset-password, and uninstall invocations all share this lock. Missing `flock`, an unusable `/run/lock`, or contention causes a fail-closed diagnostic; no lock bypass is provided. The lock file is restricted to mode 0600.
+
+The first-install regression script now checks that lock acquisition precedes bootstrap and tests exclusive contention and lock release. These changes are not considered validated until the test suite runs on supported Debian and RHEL-family hosts. P0-A remains open pending that host matrix and the operator runbook; Gate 0 and Agent supply-chain acceptance remain blocked and must not be marked complete.
+
+Validation status at handoff: source changes and test additions committed to this branch; runtime execution on target Linux distributions and full integration/security suites remain pending CI/host execution.
