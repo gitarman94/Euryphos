@@ -735,3 +735,52 @@ func TestInitialInstallArtifactInspectionCommandIsReadOnlyAndPinned(t *testing.T
 		}
 	}
 }
+
+func TestParseInitialInstallArtifactInspectionOutputStrictProtocol(t *testing.T) {
+	validCases := []struct {
+		name string
+		raw  string
+		want []string
+	}{
+		{name: "clean target", raw: initialInstallArtifactsMarker + "none\\n", want: []string{}},
+		{name: "partial footprint", raw: initialInstallArtifactsMarker + "install_root,nats_data\\n", want: []string{"install_root", "nats_data"}},
+	}
+	for _, test := range validCases {
+		t.Run("valid/"+test.name, func(t *testing.T) {
+			got, err := parseInitialInstallArtifactInspectionOutput(test.raw)
+			if err != nil {
+				t.Fatalf("valid protocol response rejected: %v", err)
+			}
+			if strings.Join(got, ",") != strings.Join(test.want, ",") {
+				t.Fatalf("parsed artifacts = %v, want %v", got, test.want)
+			}
+		})
+	}
+
+	invalidCases := []struct {
+		name string
+		raw  string
+	}{
+		{name: "missing final newline", raw: initialInstallArtifactsMarker + "none"},
+		{name: "extra trailing newline", raw: initialInstallArtifactsMarker + "none\\n\\n"},
+		{name: "leading blank line", raw: "\\n" + initialInstallArtifactsMarker + "none\\n"},
+		{name: "leading diagnostic", raw: "warning: remote shell banner\\n" + initialInstallArtifactsMarker + "none\\n"},
+		{name: "trailing diagnostic", raw: initialInstallArtifactsMarker + "none\\nwarning: trailing output\\n"},
+		{name: "wrong marker", raw: "__UNEXPECTED_MARKER__=none\\n"},
+		{name: "duplicate result", raw: initialInstallArtifactsMarker + "none\\n" + initialInstallArtifactsMarker + "none\\n"},
+		{name: "empty value", raw: initialInstallArtifactsMarker + "\\n"},
+		{name: "whitespace-padded value", raw: initialInstallArtifactsMarker + " none \\n"},
+		{name: "CRLF record", raw: initialInstallArtifactsMarker + "none\\r\\n"},
+		{name: "unknown artifact", raw: initialInstallArtifactsMarker + "unknown_path\\n"},
+		{name: "duplicate artifact", raw: initialInstallArtifactsMarker + "nats_data,nats_data\\n"},
+		{name: "empty artifact element", raw: initialInstallArtifactsMarker + "nats_data,\\n"},
+		{name: "oversized value", raw: initialInstallArtifactsMarker + strings.Repeat("x", 2049) + "\\n"},
+	}
+	for _, test := range invalidCases {
+		t.Run("invalid/"+test.name, func(t *testing.T) {
+			if got, err := parseInitialInstallArtifactInspectionOutput(test.raw); err == nil {
+				t.Fatalf("malformed protocol response accepted: parsed=%v", got)
+			}
+		})
+	}
+}
