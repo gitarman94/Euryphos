@@ -338,6 +338,23 @@ func inspectInitialInstallArtifactsWithTimeout(client *ssh.Client, useSudo bool,
 	return parseInitialInstallArtifactInspectionOutput(output)
 }
 
+// markTargetDisconnectedOnTimeout keeps the verified target identity for recovery
+// but never reports a client closed by the bounded inspection helper as connected.
+func (a *setupApp) markTargetDisconnectedOnTimeout(target *targetConnection, err error) {
+	if target == nil || !errors.Is(err, errRemoteCommandTimeout) {
+		return
+	}
+	a.mu.Lock()
+	if a.target == target {
+		target.state.Connected = false
+		if target.authCloser != nil {
+			_ = target.authCloser.Close()
+			target.authCloser = nil
+		}
+	}
+	a.mu.Unlock()
+}
+
 func (a *setupApp) inspectInitialInstallArtifacts(target *targetConnection) ([]string, error) {
 	return a.inspectInitialInstallArtifactsWithTimeout(target, initialInstallArtifactInspectionTimeout)
 }
@@ -347,20 +364,7 @@ func (a *setupApp) inspectInitialInstallArtifactsWithTimeout(target *targetConne
 		return nil, errors.New("remote SSH target is not connected")
 	}
 	artifacts, err := inspectInitialInstallArtifactsWithTimeout(target.client, target.useSudo, timeout)
-	if errors.Is(err, errRemoteCommandTimeout) {
-		a.mu.Lock()
-		if a.target == target {
-			// The timeout helper closed the whole SSH connection to unblock a
-			// stalled channel-open or exec request. Keep target identity and the
-			// journal, but do not present the closed session as connected.
-			target.state.Connected = false
-			if target.authCloser != nil {
-				_ = target.authCloser.Close()
-				target.authCloser = nil
-			}
-		}
-		a.mu.Unlock()
-	}
+	a.markTargetDisconnectedOnTimeout(target, err)
 	return artifacts, err
 }
 
@@ -576,6 +580,7 @@ func (a *setupApp) inspectInitialInstall(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	manifest, err := inspectRemoteDeploymentManifest(target.client, target.useSudo)
+	a.markTargetDisconnectedOnTimeout(target, err)
 	if err != nil {
 		writeSetup(w, http.StatusConflict, apiResponse{
 			"error": "Euryphos files or service identities exist, but the protected deployment manifest could not be validated. Preserve the host and journal; do not reinstall or continue to PKI: " + err.Error(),
@@ -600,6 +605,7 @@ func (a *setupApp) inspectInitialInstall(w http.ResponseWriter, r *http.Request)
 	}
 
 	live, err := inspectRemoteExistingDeployment(target.client, target.useSudo, true)
+	a.markTargetDisconnectedOnTimeout(target, err)
 	if err != nil {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "the deployment manifest is valid, but live Master/SQLite verification failed; preserve state and inspect manually: " + err.Error(), "disposition": "partial", "artifacts": artifacts})
 		return
