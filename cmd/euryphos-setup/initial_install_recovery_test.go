@@ -312,6 +312,13 @@ func TestInitialInstallArtifactInspectionScriptAcceptsCleanTarget(t *testing.T) 
 	if err != nil {
 		t.Fatalf("clean-target artifact inspection failed: %v\n%s", err, output)
 	}
+	parsed, err := parseInitialInstallArtifactInspectionOutput(string(output))
+	if err != nil {
+		t.Fatalf("clean-target scanner emitted an invalid protocol response: %v; output=%q", err, output)
+	}
+	if len(parsed) != 0 {
+		t.Fatalf("clean-target scanner returned unexpected artifacts: %v", parsed)
+	}
 	if got, want := strings.TrimSpace(string(output)), initialInstallArtifactsMarker+"none"; got != want {
 		t.Fatalf("clean-target inspection result = %q, want %q", got, want)
 	}
