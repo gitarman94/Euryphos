@@ -455,6 +455,13 @@ jobs:
       - name: Build workstation Setup
         run: go build -trimpath ./cmd/euryphos-setup
 
+      - name: Set up Chrome for Setup browser trust qualification
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+          install-dependencies: true
+
       - name: Qualify Setup ML-DSA TLS and Chromium trust lifecycle
         shell: bash
         run: |
@@ -462,6 +469,7 @@ jobs:
           sudo apt-get install -y libnss3-tools
           python3 -m venv "$RUNNER_TEMP/euryphos-browser-venv"
           "$RUNNER_TEMP/euryphos-browser-venv/bin/pip" install --disable-pip-version-check --no-input playwright==1.66.0
+          EURYPHOS_CHROME_BIN="${{ steps.setup-chrome.outputs.chrome-path }}" \
           EURYPHOS_SETUP_BIN="$PWD/euryphos-setup" \
           EURYPHOS_PLAYWRIGHT_PYTHON="$RUNNER_TEMP/euryphos-browser-venv/bin/python" \
             bash scripts/test-setup-browser.sh
