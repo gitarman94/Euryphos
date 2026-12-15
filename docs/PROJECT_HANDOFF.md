@@ -107,3 +107,8 @@ Validation status at handoff: source changes and test additions committed to thi
 ## 2026-12-15 continuation — installer lock-path hardening
 
 Server PR [#192](https://github.com/gitarman94/Euryphos/pull/192) remains draft/open and stacked on Server PR [#190](https://github.com/gitarman94/Euryphos/pull/190). The lock implementation was hardened to verify owner-only lock-directory safety, reject symlinked lock paths, verify lock-file ownership/type, and enforce mode 0600 before non-blocking acquisition. Its first-install regression now executes the production lock function and checks contention, process-exit release, unsafe-directory rejection and symlink rejection. Exact-head CI for the updated branch is pending; target Debian/RHEL execution has not occurred. P0-A remains open. Keep Gate 0 and Agent PR #86's strict DEC-086 supply-chain blocker open; no Agent runtime change or SSH behavior change is included.
+
+
+## 2026-12-15 continuation — minimal-image installer lock prerequisites
+
+Server PR #192 adds an automated seven-image CI matrix for the prerequisites required before the installer takes its mutex: Debian 13 slim, RHEL UBI 9/10 minimal, Rocky Linux 9/10 minimal and AlmaLinux 9/10 minimal. Each image must provide `flock` and `stat`, and demonstrate root-owned mode-0600 lock creation plus exclusive non-blocking contention behavior. The matrix is a guard against a bootstrap deadlock caused by depending on `flock` before package installation; it is not native Debian/RHEL host qualification. The latest exact-head run must pass all seven images before marking that CI criterion complete. P0-A remains open pending actual supported-host installer matrix and runbook review.
