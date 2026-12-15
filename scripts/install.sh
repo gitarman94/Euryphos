@@ -238,7 +238,7 @@ case "$MODE" in
     [[ "$#" -eq 1 ]] || die "Usage: install.sh reset-password"
     ;;
   restore-database)
-    [[ "$#" -eq 2 && "${2:-}" =~ ^euryphos-(backup|pre-restore)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\\.sqlite$ ]] ||
+    [[ "$#" -eq 2 && "${2:-}" =~ ^euryphos-(backup|pre-restore)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\.sqlite$ ]] ||
       die "Usage: install.sh restore-database <verified-backup-file-name>"
     ;;
   uninstall)
