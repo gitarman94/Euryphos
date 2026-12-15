@@ -585,7 +585,7 @@ func TestInitialInstallRecoveryDirectoryAndReleaseChecksRejectUnsafeTargets(t *t
 		"  *) value=\"root:root:755\" ;;\n" +
 		"esac\n" +
 		"if [ \"$EURYPHOS_TEST_BAD_PATH\" = \"$path\" ]; then value=\"bad:bad:777\"; fi\n" +
-		"printf '%s\\n' \"$value\"\n"
+		"printf '%s\n' \"$value\"\n"
 	if err := os.WriteFile(filepath.Join(binDir, "stat"), []byte(statStub), 0700); err != nil {
 		t.Fatalf("write isolated stat stub: %v", err)
 	}
@@ -742,8 +742,8 @@ func TestParseInitialInstallArtifactInspectionOutputStrictProtocol(t *testing.T)
 		raw  string
 		want []string
 	}{
-		{name: "clean target", raw: initialInstallArtifactsMarker + "none\\n", want: []string{}},
-		{name: "partial footprint", raw: initialInstallArtifactsMarker + "install_root,nats_data\\n", want: []string{"install_root", "nats_data"}},
+		{name: "clean target", raw: initialInstallArtifactsMarker + "none\n", want: []string{}},
+		{name: "partial footprint", raw: initialInstallArtifactsMarker + "install_root,nats_data\n", want: []string{"install_root", "nats_data"}},
 	}
 	for _, test := range validCases {
 		t.Run("valid/"+test.name, func(t *testing.T) {
@@ -762,19 +762,19 @@ func TestParseInitialInstallArtifactInspectionOutputStrictProtocol(t *testing.T)
 		raw  string
 	}{
 		{name: "missing final newline", raw: initialInstallArtifactsMarker + "none"},
-		{name: "extra trailing newline", raw: initialInstallArtifactsMarker + "none\\n\\n"},
-		{name: "leading blank line", raw: "\\n" + initialInstallArtifactsMarker + "none\\n"},
-		{name: "leading diagnostic", raw: "warning: remote shell banner\\n" + initialInstallArtifactsMarker + "none\\n"},
-		{name: "trailing diagnostic", raw: initialInstallArtifactsMarker + "none\\nwarning: trailing output\\n"},
-		{name: "wrong marker", raw: "__UNEXPECTED_MARKER__=none\\n"},
-		{name: "duplicate result", raw: initialInstallArtifactsMarker + "none\\n" + initialInstallArtifactsMarker + "none\\n"},
-		{name: "empty value", raw: initialInstallArtifactsMarker + "\\n"},
-		{name: "whitespace-padded value", raw: initialInstallArtifactsMarker + " none \\n"},
-		{name: "CRLF record", raw: initialInstallArtifactsMarker + "none\\r\\n"},
-		{name: "unknown artifact", raw: initialInstallArtifactsMarker + "unknown_path\\n"},
-		{name: "duplicate artifact", raw: initialInstallArtifactsMarker + "nats_data,nats_data\\n"},
-		{name: "empty artifact element", raw: initialInstallArtifactsMarker + "nats_data,\\n"},
-		{name: "oversized value", raw: initialInstallArtifactsMarker + strings.Repeat("x", 2049) + "\\n"},
+		{name: "extra trailing newline", raw: initialInstallArtifactsMarker + "none\n\n"},
+		{name: "leading blank line", raw: "\n" + initialInstallArtifactsMarker + "none\n"},
+		{name: "leading diagnostic", raw: "warning: remote shell banner\n" + initialInstallArtifactsMarker + "none\n"},
+		{name: "trailing diagnostic", raw: initialInstallArtifactsMarker + "none\nwarning: trailing output\n"},
+		{name: "wrong marker", raw: "__UNEXPECTED_MARKER__=none\n"},
+		{name: "duplicate result", raw: initialInstallArtifactsMarker + "none\n" + initialInstallArtifactsMarker + "none\n"},
+		{name: "empty value", raw: initialInstallArtifactsMarker + "\n"},
+		{name: "whitespace-padded value", raw: initialInstallArtifactsMarker + " none \n"},
+		{name: "CRLF record", raw: initialInstallArtifactsMarker + "none\r\n"},
+		{name: "unknown artifact", raw: initialInstallArtifactsMarker + "unknown_path\n"},
+		{name: "duplicate artifact", raw: initialInstallArtifactsMarker + "nats_data,nats_data\n"},
+		{name: "empty artifact element", raw: initialInstallArtifactsMarker + "nats_data,\n"},
+		{name: "oversized value", raw: initialInstallArtifactsMarker + strings.Repeat("x", 2049) + "\n"},
 	}
 	for _, test := range invalidCases {
 		t.Run("invalid/"+test.name, func(t *testing.T) {
