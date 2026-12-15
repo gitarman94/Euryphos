@@ -2,6 +2,8 @@
 
 **Status: DRAFT — NOT YET CLEARED FOR OWNER EXECUTION**
 
+**Pending installer hardening candidate (not yet qualified):** Server PR #190 source/test commit `09c258f0089d1130606ce0f2de50ff02c6e36430` adds a two-minute timeout to the remote read-only first-install artifact/NSS inventory. If the remote command stalls, Setup closes its SSH session and treats the inventory as unverified; clean-install planning must remain inspection-only and fail closed. A stalled-session regression is included. Exact-head CI is pending. The pinned build revision in Section 4 below remains the last CI-qualified Setup source (`d36ca5f23c51598fe17c495600f05ac8f23b20f9`); do not substitute the pending candidate until its exact-head checks pass and this runbook is maintainer-reviewed.
+
 This document records the intended operator path for one disposable Debian 13 qualification host. It is being written as part of P0-A installer / first-install readiness. It has not yet passed a complete end-to-end host test. Do not use it on a production system, and do not treat an install command or a green CI run as proof that the deployment is Ready.
 
 The operator should not begin the Debian 13 Gate 0 host test until this runbook is checked against the exact Setup build, automated install/activation tests pass, and the project explicitly changes this status to **READY FOR DISPOSABLE-HOST TEST**.
