@@ -290,20 +290,22 @@ func initialInstallArtifactsCommand(useSudo bool) string {
 }
 
 func parseInitialInstallArtifactInspectionOutput(output string) ([]string, error) {
-	var value string
-	found := false
-	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		if !strings.HasPrefix(line, initialInstallArtifactsMarker) || found {
-			return nil, errors.New("remote first-install inspection returned an unexpected or duplicate result")
-		}
-		found = true
-		value = strings.TrimPrefix(line, initialInstallArtifactsMarker)
-	}
-	if !found || len(value) > 2048 {
+	if len(output) == 0 || len(output) > initialInstallArtifactInspectionOutputLimit {
 		return nil, errors.New("remote first-install inspection result is missing or oversized")
+	}
+	// The remote scanner emits exactly one protocol record and one final newline.
+	// Reject banners, blank records, CRLF conversion, truncation and trailing data:
+	// none of those may be normalized into a clean-target result.
+	if !strings.HasSuffix(output, "\n") || strings.Count(output, "\n") != 1 {
+		return nil, errors.New("remote first-install inspection must contain exactly one newline-terminated result")
+	}
+	line := strings.TrimSuffix(output, "\n")
+	if !strings.HasPrefix(line, initialInstallArtifactsMarker) {
+		return nil, errors.New("remote first-install inspection returned an unexpected result marker")
+	}
+	value := strings.TrimPrefix(line, initialInstallArtifactsMarker)
+	if value == "" || strings.TrimSpace(value) != value || len(value) > 2048 {
+		return nil, errors.New("remote first-install inspection result is blank, malformed or oversized")
 	}
 	if value == "none" {
 		return []string{}, nil
@@ -326,7 +328,6 @@ func parseInitialInstallArtifactInspectionOutput(output string) ([]string, error
 	}
 	return artifacts, nil
 }
-
 func inspectInitialInstallArtifactsWithTimeout(client *ssh.Client, useSudo bool, timeout time.Duration) ([]string, error) {
 	if client == nil {
 		return nil, errors.New("remote SSH session is not connected")
