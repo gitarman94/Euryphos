@@ -20,7 +20,7 @@ NATS_VERSION="2.15.3"
 NATS_COMPONENTS_DIR="${INSTALL_ROOT}/components/nats"
 NATS_VERSION_DIR="${NATS_COMPONENTS_DIR}/v${NATS_VERSION}"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-12-15.3"
+INSTALLER_REVISION="2026-12-15.4"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -789,7 +789,9 @@ remove_installation() {
 euryphos_ensure_lock_dependencies "/etc/os-release" || die "Could not safely bootstrap installer lock prerequisites."
 
 # Every mutating installer mode shares one fail-closed, non-blocking mutex.
-# Validate the root-owned runtime path and reject symlinks before opening it.
+# /run/lock is intentionally not used: Debian 13 configures it as 1777.
+# /run itself is root-owned and non-writable by group/other users.
+# Validate this runtime path and reject symlinks before opening it.
 INSTALLER_LOCK_FILE="/run/euryphos-installer.lock"
 euryphos_acquire_installer_lock "$INSTALLER_LOCK_FILE" || exit 1
 
