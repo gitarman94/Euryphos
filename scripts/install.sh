@@ -20,7 +20,7 @@ NATS_VERSION="2.15.3"
 NATS_COMPONENTS_DIR="${INSTALL_ROOT}/components/nats"
 NATS_VERSION_DIR="${NATS_COMPONENTS_DIR}/v${NATS_VERSION}"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-12-02.2"
+INSTALLER_REVISION="2026-12-15.1"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -581,6 +581,19 @@ remove_installation() {
 
 
 [[ "${EUID}" -eq 0 ]] || die "Run as root inside a supported Linux server."
+
+# Serialize every mutating installer action. A shared root-owned lock prevents
+# concurrent install/upgrade/uninstall/restore operations from racing over the
+# active release symlink, systemd units, database, or deployment manifest.
+command -v flock >/dev/null 2>&1 || die "flock (util-linux) is required to safely serialize installer operations."
+[[ -d /run/lock && -w /run/lock ]] || die "/run/lock must exist and be writable by root before installer operations."
+INSTALLER_LOCK_FILE="/run/lock/euryphos-installer.lock"
+exec 9>"$INSTALLER_LOCK_FILE" || die "Could not open the Euryphos installer lock."
+if ! flock -n 9; then
+  die "Another Euryphos installer operation is already running; wait for it to finish before retrying."
+fi
+chmod 0600 "$INSTALLER_LOCK_FILE" || die "Could not secure the Euryphos installer lock file."
+
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 bootstrap_deployment_helpers
 trap '[[ -z "${BOOTSTRAP_DIR:-}" ]] || rm -rf -- "$BOOTSTRAP_DIR"' EXIT
