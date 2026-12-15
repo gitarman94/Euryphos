@@ -102,3 +102,8 @@ A new implementation branch, `p0a-installer-serialization`, is based on the acti
 The first-install regression script now checks that lock acquisition precedes bootstrap and tests exclusive contention and lock release. These changes are not considered validated until the test suite runs on supported Debian and RHEL-family hosts. P0-A remains open pending that host matrix and the operator runbook; Gate 0 and Agent supply-chain acceptance remain blocked and must not be marked complete.
 
 Validation status at handoff: source changes and test additions committed to this branch; runtime execution on target Linux distributions and full integration/security suites remain pending CI/host execution.
+
+
+## 2026-12-15 continuation — installer lock-path hardening
+
+Server PR [#192](https://github.com/gitarman94/Euryphos/pull/192) remains draft/open and stacked on Server PR [#190](https://github.com/gitarman94/Euryphos/pull/190). The lock implementation was hardened to verify owner-only lock-directory safety, reject symlinked lock paths, verify lock-file ownership/type, and enforce mode 0600 before non-blocking acquisition. Its first-install regression now executes the production lock function and checks contention, process-exit release, unsafe-directory rejection and symlink rejection. Exact-head CI for the updated branch is pending; target Debian/RHEL execution has not occurred. P0-A remains open. Keep Gate 0 and Agent PR #86's strict DEC-086 supply-chain blocker open; no Agent runtime change or SSH behavior change is included.
