@@ -187,7 +187,7 @@ func TestRemoteOutputWithDeadlineRejectsOversizedInspectionOutput(t *testing.T) 
 						serverErrors <- writeErr
 						return
 					}
-					_ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{Status: 0}))
+					_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{Status: 0}))
 					return
 				}
 			}()
