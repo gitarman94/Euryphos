@@ -539,8 +539,8 @@ jobs:
             exec 9>"$lock_dir/lock"
             chmod 0600 "$lock_dir/lock"
             flock -n 9
-            if flock -n "$lock_dir/lock" -c true; then
-              echo "flock failed to reject a competing lock holder" >&2
+            if sh -c 'exec 9>&-; flock -n "$1" -c true' _ "$lock_dir/lock"; then
+              echo "flock failed to reject an independent competing lock holder" >&2
               exit 1
             fi
             test "$(stat -c "%u %a" "$lock_dir/lock")" = "0 600"
