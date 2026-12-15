@@ -399,6 +399,142 @@ func TestInstallRequiresReviewedPlan(t *testing.T) {
 	}
 }
 
+
+type setupCloseTrackingCloser struct {
+	closed bool
+}
+
+func (c *setupCloseTrackingCloser) Close() error {
+	c.closed = true
+	return nil
+}
+
+func TestServeSetupUICleansAppWhenListenerFails(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("create Setup listener: %v", err)
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatalf("close Setup listener before Serve: %v", err)
+	}
+
+	closer := &setupCloseTrackingCloser{}
+	app := newSetupApp("local-token")
+	app.pending = &pendingTarget{authCloser: closer}
+	server := &http.Server{Handler: http.NotFoundHandler()}
+
+	err = serveSetupUI(server, listener, app, make(chan os.Signal))
+	if err == nil {
+		t.Fatal("unexpected listener failure was not returned")
+	}
+	if !closer.closed {
+		t.Fatal("pending SSH authentication material was not closed after unexpected server exit")
+	}
+	if app.pending != nil {
+		t.Fatal("pending SSH authentication state remained attached after server exit")
+	}
+}
+
+func TestServeSetupUICleansAppAfterGracefulShutdown(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("create Setup listener: %v", err)
+	}
+
+	closer := &setupCloseTrackingCloser{}
+	app := newSetupApp("local-token")
+	app.pending = &pendingTarget{authCloser: closer}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})}
+	signals := make(chan os.Signal, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- serveSetupUI(server, listener, app, signals)
+	}()
+
+	response, err := http.Get("http://" + listener.Addr().String() + "/")
+	if err != nil {
+		_ = server.Close()
+		t.Fatalf("reach local Setup server before shutdown: %v", err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("unexpected Setup test status %d", response.StatusCode)
+	}
+
+	signals <- os.Interrupt
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("graceful Setup shutdown failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		_ = server.Close()
+		t.Fatal("Setup server did not shut down after the interrupt signal")
+	}
+	if !closer.closed {
+		t.Fatal("pending SSH authentication material was not closed after graceful shutdown")
+	}
+	if app.pending != nil {
+		t.Fatal("pending SSH authentication state remained attached after graceful shutdown")
+	}
+}
+
+func TestTemporarySetupRootCertificateFileIsPrivateAndRemoved(t *testing.T) {
+	_, rootPEM, _, err := generateSetupHTTPSIdentity("127.0.0.1", time.Now().UTC())
+	if err != nil {
+		t.Fatalf("generate temporary Setup HTTPS identity: %v", err)
+	}
+	path, err := writeTemporarySetupRootCertificate(rootPEM)
+	if err != nil {
+		t.Fatalf("write temporary Setup root certificate: %v", err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatalf("inspect temporary Setup root certificate: %v", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("temporary Setup root certificate is not a regular file: %s", info.Mode())
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
+		t.Fatalf("temporary Setup root certificate mode = %04o, want 0600", info.Mode().Perm())
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read temporary Setup root certificate: %v", err)
+	}
+	if !bytes.Equal(content, rootPEM) {
+		t.Fatal("temporary Setup root certificate content differs from the generated public root")
+	}
+	if err := removeTemporarySetupRootCertificate(path); err != nil {
+		t.Fatalf("remove temporary Setup root certificate: %v", err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temporary Setup root certificate still exists after cleanup (Lstat error: %v)", err)
+	}
+	if err := removeTemporarySetupRootCertificate(path); err != nil {
+		t.Fatalf("repeat cleanup of an already-removed root certificate: %v", err)
+	}
+}
+
+func TestRemoveTemporarySetupRootCertificateReportsUnexpectedFailure(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "not-a-file")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatalf("create directory used to exercise removal failure: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "keep"), []byte("preserve"), 0600); err != nil {
+		t.Fatalf("create sentinel inside non-empty directory: %v", err)
+	}
+	if err := removeTemporarySetupRootCertificate(path); err == nil {
+		t.Fatal("unexpected removal failure was silently accepted")
+	}
+	if _, err := os.Stat(filepath.Join(path, "keep")); err != nil {
+		t.Fatalf("failed cleanup changed the non-empty directory: %v", err)
+	}
+}
+
 func TestPackageManagerPreflightUsesTemporaryStateAndRunsOnlyOnDemand(t *testing.T) {
 	if !strings.Contains(targetPreflightScript, `verify_mirrors="${1:-0}"`) {
 		t.Fatal("package repository preflight must remain opt-in until plan generation")
