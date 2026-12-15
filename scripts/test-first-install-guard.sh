@@ -280,6 +280,41 @@ bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-l
   fail "installer lock was not released after its owning process exited"
 pass "production installer lock enforces exclusive non-blocking ownership, descriptor isolation and release"
 
+# Existing special files must be rejected before opening the path. In
+# particular, opening a FIFO with append semantics can block indefinitely.
+fifo_lock_dir="$WORK/fifo-lock"
+mkdir -m 0700 "$fifo_lock_dir"
+mkfifo "$fifo_lock_dir/lock"
+if timeout 2 bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ \\
+  "$WORK/installer-lock-function.sh" "$fifo_lock_dir/lock" >"$WORK/fifo-lock.log" 2>&1; then
+  fail "FIFO installer lock path was accepted"
+else
+  fifo_status=$?
+  [[ "$fifo_status" -ne 124 ]] || fail "installer blocked while opening a FIFO lock path"
+fi
+grep -Fq "must be a regular file" "$WORK/fifo-lock.log" ||
+  { cat "$WORK/fifo-lock.log" >&2; fail "FIFO lock path did not fail with a regular-file diagnostic"; }
+[[ -p "$fifo_lock_dir/lock" ]] || fail "FIFO lock fixture was unexpectedly modified"
+pass "installer rejects FIFO lock paths without blocking"
+
+# A hard-linked lock file must be rejected before chmod can alter the other
+# name's inode permissions.
+hardlink_lock_dir="$WORK/hardlink-lock"
+mkdir -m 0700 "$hardlink_lock_dir"
+printf 'preserve-hardlink-target\\n' > "$WORK/hardlink-target"
+chmod 0644 "$WORK/hardlink-target"
+ln "$WORK/hardlink-target" "$hardlink_lock_dir/lock"
+if euryphos_acquire_installer_lock "$hardlink_lock_dir/lock" >"$WORK/hardlink-lock.log" 2>&1; then
+  fail "hard-linked installer lock path was accepted"
+fi
+[[ "$(stat -c '%a' "$WORK/hardlink-target")" == "644" ]] ||
+  fail "hard-link rejection changed the linked target permissions"
+[[ "$(stat -c '%h' "$hardlink_lock_dir/lock")" == "2" ]] ||
+  fail "hard-link fixture did not retain its two-link count"
+grep -Fq "exactly one hard link" "$WORK/hardlink-lock.log" ||
+  { cat "$WORK/hardlink-lock.log" >&2; fail "hard-linked lock path did not produce the expected diagnostic"; }
+pass "installer rejects hard-linked lock files before changing inode permissions"
+
 # Unsafe lock directories must be rejected before a lock file is created.
 unsafe_lock_dir="$WORK/unsafe-lock"
 mkdir -m 0770 "$unsafe_lock_dir"
