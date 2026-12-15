@@ -354,6 +354,10 @@ func (a *setupApp) inspectInitialInstallArtifactsWithTimeout(target *targetConne
 			// stalled channel-open or exec request. Keep target identity and the
 			// journal, but do not present the closed session as connected.
 			target.state.Connected = false
+			if target.authCloser != nil {
+				_ = target.authCloser.Close()
+				target.authCloser = nil
+			}
 		}
 		a.mu.Unlock()
 	}
