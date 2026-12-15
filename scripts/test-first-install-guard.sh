@@ -137,7 +137,7 @@ grep -Fq '  confirm_upgrade_window' "$ROOT/scripts/install.sh" ||
 # Destructive reinstall must confirm, fully remove the prior data, and only
 # then become a clean install. The clean-target guard still runs afterward.
 awk '
-  index($0, "elif [[ \\"$MODE\\" == \\"reinstall\\" && \\"${2:-}\\" == \\"--purge\\" ]]; then") { start = NR }
+  index($0, "if [[ \\"$MODE\\" == \\"reinstall\\" && \\"${2:-}\\" == \\"--purge\\" ]]; then") { start = NR }
   /confirm_data_purge/ && start && !confirm { confirm = NR }
   /remove_installation 1/ && start && !remove { remove = NR }
   /MODE="install"/ && start && !mode { mode = NR }
