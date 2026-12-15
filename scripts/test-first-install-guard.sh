@@ -110,8 +110,44 @@ grep -Fq "could not verify the passwd identity database" "$WORK/getent-failure.l
   { cat "$WORK/getent-failure.log" >&2; fail "identity database failure diagnostic missing"; }
 pass "identity database errors fail closed"
 
-grep -Fq 'Unsupported installer action:' "$ROOT/scripts/install.sh" ||
-  fail "installer does not reject unknown/direct upgrade modes before host mutation"
+# Execute the production CLI preflight with invalid public arguments. These
+# cases must terminate before root validation, package-manager prerequisites,
+# lock creation, helper downloads or any host probe.
+assert_public_cli_rejected() {
+  local expected="$1"
+  local description="$2"
+  shift 2
+  local output
+  if output="$(bash "$ROOT/scripts/install.sh" "$@" 2>&1)"; then
+    fail "$description was unexpectedly accepted"
+  fi
+  [[ "$output" == *"$expected"* ]] || {
+    printf '%s\\n' "$output" >&2
+    fail "$description did not fail at the public argument preflight"
+  }
+  [[ "$output" != *"Run as root"* ]] ||
+    fail "$description reached host privilege validation before rejecting its arguments"
+  [[ "$output" != *"Bootstrapping only installer lock prerequisites"* ]] ||
+    fail "$description reached package bootstrap before rejecting its arguments"
+}
+
+assert_public_cli_rejected "Unsupported installer action: upgrade" "direct upgrade" upgrade
+assert_public_cli_rejected "Unsupported installer action:" "unknown action" invalid-action
+assert_public_cli_rejected "Usage: install.sh install" "extra install argument" install unexpected
+assert_public_cli_rejected "Usage: install.sh reset-password" "extra reset-password argument" reset-password unexpected
+assert_public_cli_rejected "Usage: install.sh restore-database" "malformed restore backup name" restore-database ../outside.sqlite
+assert_public_cli_rejected "Usage: install.sh restore-database" "extra restore-database argument" restore-database euryphos-backup-20261215T173000Z-abcdef12.sqlite unexpected
+assert_public_cli_rejected "Usage: install.sh uninstall" "invalid uninstall option" uninstall --unknown
+assert_public_cli_rejected "Usage: install.sh uninstall" "extra uninstall argument" uninstall --purge unexpected
+assert_public_cli_rejected "Reinstall requires exactly --purge or --preserve-data" "missing reinstall option" reinstall
+assert_public_cli_rejected "Reinstall requires exactly --purge or --preserve-data" "invalid reinstall option" reinstall --unknown
+assert_public_cli_rejected "Reinstall accepts only the action and its explicit data-handling option" "extra reinstall argument" reinstall --purge unexpected
+pass "public installer arguments fail before root checks, package bootstrap, lock acquisition or helper fetch"
+
+grep -Fq 'case "$MODE" in' "$ROOT/scripts/install.sh" ||
+  fail "installer does not validate public action arguments before host mutation"
+grep -Fq 'die "Usage: install.sh restore-database <verified-backup-file-name>"' "$ROOT/scripts/install.sh" ||
+  fail "restore backup filename grammar is not validated in the public preflight"
 grep -Fq 'Reinstall requires exactly --purge or --preserve-data' "$ROOT/scripts/install.sh" ||
   fail "installer does not require an explicit reinstall data-handling mode"
 grep -Fq 'euryphos_assert_clean_first_install_target || die' "$ROOT/scripts/install.sh" ||
