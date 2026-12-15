@@ -532,21 +532,38 @@ jobs:
           IMAGE: ${{ matrix.image }}
         run: |
           docker run --rm "$IMAGE" sh -ec '
-            command -v flock >/dev/null
-            command -v stat >/dev/null
+            echo "PATH=$PATH"
+            if ! command -v flock; then
+              echo "FAIL: flock is missing from this minimal image; installer lock bootstrap cannot proceed." >&2
+              exit 10
+            fi
+            if ! command -v stat; then
+              echo "FAIL: stat is missing from this minimal image; installer lock path cannot be validated." >&2
+              exit 11
+            fi
             lock_dir="$(mktemp -d)"
             chmod 0700 "$lock_dir"
             exec 9>"$lock_dir/lock"
             chmod 0600 "$lock_dir/lock"
             flock -n 9
             if flock -n "$lock_dir/lock" -c true 9>&-; then
-              echo "flock failed to reject an independent competing lock holder" >&2
-              exit 1
+              echo "FAIL: flock accepted an independent competing lock holder." >&2
+              exit 12
+            else
+              contention_status=$?
+              if test "$contention_status" -ne 1; then
+                echo "FAIL: flock contention returned unexpected status $contention_status." >&2
+                exit 13
+              fi
             fi
-            test "$(stat -c "%u %a" "$lock_dir/lock")" = "0 600"
+            lock_metadata="$(stat -c "%u %a" "$lock_dir/lock")"
+            if test "$lock_metadata" != "0 600"; then
+              echo "FAIL: lock metadata was $lock_metadata, expected root-owned mode 0600." >&2
+              exit 14
+            fi
             exec 9>&-
             rm -rf "$lock_dir"
-            echo "PASS: flock and stat are available; lock file is root-owned mode 0600 and flock is exclusive/non-blocking"
+            echo "PASS: flock/stat available; root-owned mode-0600 lock; independent contention rejected."
           '
 
   supply-chain:
