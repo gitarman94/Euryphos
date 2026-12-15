@@ -226,20 +226,36 @@ euryphos_acquire_installer_lock() {
   }
 }
 
-# Validate the caller-facing action before fetching helpers or probing the host.
+# Validate the complete caller-facing action and argument shape before
+# root checks, package bootstrap, lock creation, helper fetch or host probing.
 # "upgrade" is an internal state selected only by "reinstall --preserve-data";
 # accepting it as a direct argument would bypass clean-install inventory.
 case "$MODE" in
-  install|reset-password|restore-database|uninstall|reinstall) ;;
-  *) die "Unsupported installer action: $MODE. Use install, reinstall, uninstall, reset-password or restore-database." ;;
+  install)
+    [[ "$#" -eq 1 ]] || die "Usage: install.sh install"
+    ;;
+  reset-password)
+    [[ "$#" -eq 1 ]] || die "Usage: install.sh reset-password"
+    ;;
+  restore-database)
+    [[ "$#" -eq 2 && "${2:-}" =~ ^euryphos-(backup|pre-restore)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\\.sqlite$ ]] ||
+      die "Usage: install.sh restore-database <verified-backup-file-name>"
+    ;;
+  uninstall)
+    [[ "$#" -le 2 && ( "${2:-}" == "" || "${2:-}" == "--purge" ) ]] ||
+      die "Usage: install.sh uninstall [--purge]"
+    ;;
+  reinstall)
+    case "${2:-}" in
+      --purge|--preserve-data) ;;
+      *) die "Reinstall requires exactly --purge or --preserve-data." ;;
+    esac
+    [[ "$#" -eq 2 ]] || die "Reinstall accepts only the action and its explicit data-handling option."
+    ;;
+  *)
+    die "Unsupported installer action: $MODE. Use install, reinstall, uninstall, reset-password or restore-database."
+    ;;
 esac
-if [[ "$MODE" == "reinstall" ]]; then
-  case "${2:-}" in
-    --purge|--preserve-data) ;;
-    *) die "Reinstall requires exactly --purge or --preserve-data." ;;
-  esac
-  [[ "$#" -eq 2 ]] || die "Reinstall accepts only the action and its explicit data-handling option."
-fi
 
 
 bootstrap_deployment_helpers() {
