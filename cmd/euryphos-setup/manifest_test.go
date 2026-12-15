@@ -117,6 +117,20 @@ func TestSetupDeploymentManifestRejectsInvalidIdentityGraph(t *testing.T) {
 	}
 }
 
+
+func TestInspectRemoteDeploymentManifestRejectsOversizedSSHOutput(t *testing.T) {
+	fixture := &firstInstallSSHFixture{
+		manifestOutput: []byte(strings.Repeat("X", setupRemoteManifestInspectionOutputLimit+1)),
+	}
+	client := startFirstInstallSSHFixture(t, fixture)
+	defer client.Close()
+
+	if _, err := inspectRemoteDeploymentManifest(client, false); err == nil ||
+		!strings.Contains(err.Error(), "exceeded its output limit") {
+		t.Fatalf("oversized remote manifest error = %v, want output-limit rejection", err)
+	}
+}
+
 func TestSetupManifestReadCommandUsesOnlyFixedPath(t *testing.T) {
 	plain:=setupManifestReadCommand(false)
 	privileged:=setupManifestReadCommand(true)
