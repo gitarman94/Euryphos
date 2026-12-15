@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -490,6 +491,7 @@ func TestTemporarySetupRootCertificateFileIsPrivateAndRemoved(t *testing.T) {
 	if err != nil {
 		t.Fatalf("write temporary Setup root certificate: %v", err)
 	}
+	t.Cleanup(func() { _ = os.Remove(path) })
 	info, err := os.Lstat(path)
 	if err != nil {
 		t.Fatalf("inspect temporary Setup root certificate: %v", err)
