@@ -137,4 +137,29 @@ awk '
 ' "$ROOT/scripts/install.sh" || fail "clean-target checks do not bracket prerequisite installation and identity creation"
 pass "installer checks the target before and after prerequisites, before creating identities"
 
+
+# The production installer must serialize all state-mutating modes before it
+# downloads helpers or changes host state. Verify both source ordering and the
+# non-blocking lock behavior used to reject a competing invocation.
+grep -Fq 'flock -n 9' "$ROOT/scripts/install.sh" ||
+  fail "installer does not acquire a non-blocking exclusive lock"
+grep -Fq '/run/lock/euryphos-installer.lock' "$ROOT/scripts/install.sh" ||
+  fail "installer lock path is not stable across invocations"
+awk '
+  /command -v flock/ { dependency = NR }
+  /flock -n 9/ { acquire = NR }
+  /bootstrap_deployment_helpers$/ { bootstrap = NR }
+  END { if (!dependency || !acquire || !bootstrap || dependency >= bootstrap || acquire >= bootstrap) exit 1 }
+' "$ROOT/scripts/install.sh" || fail "installer lock must be checked and acquired before bootstrap/network activity"
+
+lock_file="$WORK/installer.lock"
+exec {lock_fd}>"$lock_file"
+flock -n "$lock_fd" || fail "first installer lock acquisition unexpectedly failed"
+if flock -n "$lock_file" -c true >/dev/null 2>&1; then
+  fail "a second installer lock holder was not rejected"
+fi
+flock -u "$lock_fd"
+flock -n "$lock_file" -c true || fail "installer lock was not released after the owning process exited"
+pass "installer operations are serialized with a non-blocking exclusive lock"
+
 echo "All first-install clean-target guard regressions passed."
