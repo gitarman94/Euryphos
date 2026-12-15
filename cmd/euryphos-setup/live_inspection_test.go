@@ -145,6 +145,9 @@ func TestParseExistingLiveInspectionRejectsUnsafePathsAndMalformedData(t *testin
 		{name: "extra trailing blank record", mutate: func(s string) string {
 			return s + "\n"
 		}},
+		{name: "missing final newline", mutate: func(s string) string {
+			return strings.TrimSuffix(s, "\n")
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if _, err := parseExistingLiveInspectionOutput(test.mutate(validExistingLiveOutput), time.Now()); err == nil {
