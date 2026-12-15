@@ -65,7 +65,11 @@ func run() error {
 	if err != nil { return fmt.Errorf("create local Setup HTTPS identity: %w", err) }
 	certificateFile, err := writeTemporarySetupRootCertificate(setupRootCertificatePEM)
 	if err != nil { return fmt.Errorf("prepare local Setup trust certificate: %w", err) }
-	defer os.Remove(certificateFile)
+	defer func() {
+		if err := removeTemporarySetupRootCertificate(certificateFile); err != nil {
+			log.Printf("WARNING: could not remove the temporary public Setup root CA file %q; remove it manually after verifying the path: %v", filepath.Clean(certificateFile), err)
+		}
+	}()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", app.page)
@@ -166,8 +170,21 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
+	if err := serveSetupUI(server, tls.NewListener(listener, setupTLSConfig), app, signals); err != nil {
+		return err
+	}
+	fmt.Println("Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared.")
+	return nil
+}
+
+
+ // serveSetupUI owns the workstation HTTP server lifecycle and always clears
+ // pending authentication material and SSH sessions before returning.
+func serveSetupUI(server *http.Server, listener net.Listener, app *setupApp, signals <-chan os.Signal) error {
+	defer app.close()
+
 	serverErrors := make(chan error, 1)
-	go func() { serverErrors <- server.Serve(tls.NewListener(listener, setupTLSConfig)) }()
+	go func() { serverErrors <- server.Serve(listener) }()
 
 	select {
 	case sig := <-signals:
@@ -180,11 +197,23 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 		}
 	case err := <-serverErrors:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			_ = server.Close()
 			return fmt.Errorf("local Setup UI stopped unexpectedly: %w", err)
 		}
 	}
-	app.close()
-	fmt.Println("Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared.")
+	return nil
+}
+
+// removeTemporarySetupRootCertificate removes only the exact public PEM file
+// created for this Setup process. A missing file is already clean; every other
+// removal failure is surfaced to the caller so it cannot be silently ignored.
+func removeTemporarySetupRootCertificate(path string) error {
+	if path == "" {
+		return errors.New("temporary Setup root CA certificate path is empty")
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove temporary Setup root CA certificate: %w", err)
+	}
 	return nil
 }
 
