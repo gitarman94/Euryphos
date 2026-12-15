@@ -582,29 +582,33 @@ jobs:
                 command -v dnf >/dev/null || { echo "FAIL: DNF frontend unavailable after minimal-image bootstrap." >&2; exit 13; }
                 ;;
             esac
-            lock_dir="$(mktemp -d)"
-            chmod 0700 "$lock_dir"
-            exec 9>"$lock_dir/lock"
-            chmod 0600 "$lock_dir/lock"
-            flock -n 9
-            if flock -n "$lock_dir/lock" -c true 9>&-; then
-              echo "FAIL: flock accepted an independent competing lock holder." >&2
+            run_metadata="$(stat -c "%u %a" /run)"
+            if test "$run_metadata" != "0 755"; then
+              echo "FAIL: /run metadata was $run_metadata, expected root-owned mode 0755." >&2
               exit 14
+            fi
+            lock_file="/run/euryphos-lock-prerequisite-$.lock"
+            exec 9>"$lock_file"
+            chmod 0600 "$lock_file"
+            flock -n 9
+            if flock -n "$lock_file" -c true 9>&-; then
+              echo "FAIL: flock accepted an independent competing lock holder." >&2
+              exit 15
             else
               contention_status=$?
               if test "$contention_status" -ne 1; then
                 echo "FAIL: flock contention returned unexpected status $contention_status." >&2
-                exit 15
+                exit 16
               fi
             fi
-            lock_metadata="$(stat -c "%u %a" "$lock_dir/lock")"
+            lock_metadata="$(stat -c "%u %a" "$lock_file")"
             if test "$lock_metadata" != "0 600"; then
               echo "FAIL: lock metadata was $lock_metadata, expected root-owned mode 0600." >&2
-              exit 16
+              exit 17
             fi
             exec 9>&-
-            rm -rf "$lock_dir"
-            echo "PASS: package bootstrap supplied lock tools and required DNF; mode-0600 lock and independent contention validated."
+            rm -f "$lock_file"
+            echo "PASS: package bootstrap supplied lock tools and required DNF; root-owned /run lock and independent contention validated."
           '
 
 
