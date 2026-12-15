@@ -20,6 +20,7 @@ import (
 
 var (
 	errHostKeyApprovalRequired = errors.New("remote SSH host key requires explicit approval")
+	errRemoteCommandTimeout = errors.New("remote command timed out")
 	hostPattern                = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}$")
 	
 )
@@ -887,7 +888,7 @@ func remoteOutputWithTimeout(client *ssh.Client, command string, timeout time.Du
 		// unblock any of those stages; reconnect and reverify the host key before
 		// attempting another inspection or mutation.
 		_ = client.Close()
-		return "", fmt.Errorf("remote command timed out after %s; SSH connection was closed", timeout)
+		return "", fmt.Errorf("%w after %s; SSH connection was closed", errRemoteCommandTimeout, timeout)
 	}
 }
 
