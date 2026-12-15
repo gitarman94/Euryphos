@@ -323,7 +323,7 @@ pass "installer rejects FIFO lock paths without blocking"
 # name's inode permissions.
 hardlink_lock_dir="$WORK/hardlink-lock"
 mkdir -m 0700 "$hardlink_lock_dir"
-printf 'preserve-hardlink-target\\n' > "$WORK/hardlink-target"
+printf 'preserve-hardlink-target\n' > "$WORK/hardlink-target"
 chmod 0644 "$WORK/hardlink-target"
 ln "$WORK/hardlink-target" "$hardlink_lock_dir/lock"
 if euryphos_acquire_installer_lock "$hardlink_lock_dir/lock" >"$WORK/hardlink-lock.log" 2>&1; then
