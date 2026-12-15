@@ -4,7 +4,8 @@
 - [x] Require the standard `flock` utility and a writable root-owned runtime lock directory; do not silently continue without serialization.
 - [x] Extend the first-install regression suite to execute the production lock function and verify lock ordering, owner/mode, exclusive contention, release, unsafe-directory rejection and symlink rejection.
 - [ ] Run the complete installer regression suite on supported Debian and RHEL hosts, including first install, upgrade, preserve-data reinstall, purge reinstall, restore, and uninstall.
-- [ ] Validate lock behavior on Debian 13 and each supported RHEL-family target; confirm `flock` is present in the minimal supported images.
+- [ ] Validate lock behavior on actual Debian 13 and each supported RHEL-family host.
+- [ ] Complete the minimal-image `flock`/`stat` availability and exclusive-lock CI matrix (Debian 13 slim, RHEL UBI 9/10, Rocky 9/10, AlmaLinux 9/10); image CI is not host qualification.
 - [ ] Complete the first-install operator runbook and capture repeatable clean-host evidence before closing P0-A.
 - [ ] Keep Gate 0 host qualification and the Agent supply-chain license gate open until their own acceptance evidence is recorded.
 
@@ -43,9 +44,11 @@ This backlog is the canonical active to-do list across the Server and Agent repo
 
 ## Current execution checkpoint — 2026-12-15
 
-P0-A remains first in the dependency order. Server PR #190 is draft/open; exact implementation and documentation-head CI evidence, remaining workstation/host gates and the current tested source SHA are recorded in the P0-A section below. #22 must pass before #53. PQC Gate 0 remains open and Gate 1 blocked. All other work must respect this ordering and the active queue.
+P0-A remains first in the dependency order. Server PR #190 and stacked installer PR #192 are draft/open; exact implementation and documentation-head CI evidence, remaining workstation/host gates and the current tested source SHA are recorded in the P0-A section below. #22 must pass before #53. PQC Gate 0 remains open and Gate 1 blocked. All other work must respect this ordering and the active queue.
 
 ## P0-A — Installer / first-install readiness (TOP PRIORITY; BLOCKS HOST QUALIFICATION)
+
+**2026-12-15 minimal-image prerequisite matrix added:** The Server Go workflow now has a seven-image matrix that checks `flock` and `stat` availability plus owner/mode and non-blocking exclusive-lock behavior on Debian 13 slim, RHEL UBI 9/10 minimal, Rocky Linux 9/10 minimal and AlmaLinux 9/10 minimal. This is intentionally separate from native host qualification. The matrix has been committed but exact-head execution is pending; do not mark the minimal-image criterion complete until all seven images pass.
 
 **2026-12-15 installer mutex hardening — Server PR #192 (stacked on #190):** The initial mutex regression was reviewed and strengthened before host qualification. The production lock routine now validates that its directory is owned by the effective user and is not group/world-writable, rejects symlinked lock directories and lock files, verifies the lock file is a regular file owned by the effective user, applies mode 0600, and acquires a non-blocking exclusive flock before helper bootstrap. The test extracts and executes that exact production function and covers first acquisition, mode/owner, competing invocation, release after process exit, group-writable directory rejection, symlink rejection without modifying the link target, and the parent/worker FD boundary: the parent retains the lock while the worker closes FD 9 before helper bootstrap so descendants cannot accidentally prolong the lock. Source commit: `fd84c4b0c00d64bd739ccf0f09989207ddd5ddb2`; test commit: `35794e0d44e20ac47e0834f700f2df664445846a`. Exact-head workflow validation is pending for the final documentation-synchronized PR #192 head. This is code/CI evidence only; Debian/RHEL host qualification and runbook approval remain open.
 
