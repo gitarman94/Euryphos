@@ -37,7 +37,7 @@ command -v python3 >/dev/null 2>&1 || fail "Python 3 is required to verify the D
 command -v "$chrome_bin" >/dev/null 2>&1 || fail "Google Chrome is required (set EURYPHOS_CHROME_BIN to its executable path)"
 
 chrome_version="$("$chrome_bin" --version 2>&1)"
-chrome_major="$(printf '%s\n' "$chrome_version" | grep -oE '[0-9]+' | head -n 1 || true)"
+chrome_major="$(printf '%s\n' "$chrome_version" | sed -nE 's/^[^0-9]*([0-9]+).*/\1/p')"
 [[ "$chrome_major" =~ ^[0-9]+$ ]] || fail "could not parse browser version: $chrome_version"
 (( chrome_major >= 150 )) || fail "Chrome 150 or later is required for ML-DSA private-PKI TLS; found: $chrome_version"
 echo "Browser qualification executable: $chrome_version"
@@ -129,7 +129,7 @@ stop_setup() {
     cat "$log_file" >&2 || true
     fail "Setup did not exit cleanly after SIGTERM (status $status)"
   }
-  grep -Fq "Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared." "$tmp_root/setup.log" ||
+  grep -Fq "Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared." "$log_file" ||
     fail "Setup did not confirm normal shutdown"
   [[ ! -e "$expected_pem" && ! -L "$expected_pem" ]] ||
     fail "Setup left its temporary public root PEM on disk: $expected_pem"
@@ -212,7 +212,6 @@ remove_setup_root() {
 
 echo "Starting Workstation Setup with a fresh temporary ML-DSA root CA."
 start_setup "$tmp_root/setup.log"
-first_url="$SETUP_URL"
 first_fingerprint="$ROOT_FINGERPRINT"
 first_pem="$ROOT_PEM"
 
@@ -233,7 +232,6 @@ echo "PASS: normal Setup shutdown removes the temporary public root PEM."
 
 echo "Restarting Workstation Setup; its ephemeral root identity must be fresh."
 start_setup "$tmp_root/setup-restarted.log"
-second_url="$SETUP_URL"
 second_fingerprint="$ROOT_FINGERPRINT"
 second_pem="$ROOT_PEM"
 [[ "$second_fingerprint" != "$first_fingerprint" ]] || fail "Setup restart unexpectedly reused the previous ephemeral root CA"
