@@ -240,6 +240,9 @@ func parseExistingLiveInspectionOutput(output string, inspectedAt time.Time) (ex
 	if len(output) == 0 || len(output) > existingLiveInspectionOutputLimit {
 		return inspection, errors.New("live inspection response is empty or exceeds its size limit")
 	}
+	if !strings.HasSuffix(output, "\n") {
+		return inspection, errors.New("live inspection response is missing its final record terminator")
+	}
 
 	expected := map[string]struct{}{
 		"SERVICE_LOAD":          {},
