@@ -527,7 +527,7 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	// A clean-install target must have no Euryphos footprint at all. The
 	// connection-time marker intentionally covers only obvious complete installs;
 	// this read-only inventory also catches partial NATS/config/data/service state.
-	artifacts, inspectionErr := inspectInitialInstallArtifacts(target.client, target.useSudo)
+	artifacts, inspectionErr := a.inspectInitialInstallArtifacts(target)
 	if inspectionErr != nil || len(artifacts) != 0 {
 		reason := "The clean-install artifact inventory could not be verified. The reviewed plan was consumed; read-only inspection is required."
 		if len(artifacts) != 0 {
@@ -751,7 +751,7 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 	// Re-inventory immediately before recording approval or making any remote
 	// change. Planning-time cleanliness is not durable: another process or an
 	// interrupted prior attempt may have created artifacts since the plan review.
-	artifacts, inspectionErr := inspectInitialInstallArtifacts(target.client, target.useSudo)
+	artifacts, inspectionErr := a.inspectInitialInstallArtifacts(target)
 	if inspectionErr != nil || len(artifacts) != 0 {
 		reason := "The target's clean-install state could not be proven immediately before execution. The reviewed plan was consumed and read-only inspection is required."
 		if len(artifacts) != 0 {
