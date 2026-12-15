@@ -832,7 +832,7 @@ func remoteOutput(client *ssh.Client, command string) (string, error) {
 
 // remoteOutputWithTimeout bounds read-only remote inspections whose commands
 // can block on unavailable NSS, filesystem or system services. Closing the SSH
-// session interrupts the command; callers must treat timeout as an unverified
+// connection interrupts channel setup or command execution; callers treat timeout as an unverified
 // inspection result and must not continue with a mutation.
 func remoteOutputWithTimeout(client *ssh.Client, command string, timeout time.Duration) (string, error) {
 	if client == nil {
