@@ -286,10 +286,11 @@ pass "production installer lock enforces exclusive non-blocking ownership, descr
 command -v sudo >/dev/null 2>&1 || fail "sudo is required for the real /run lock-path regression"
 run_dir_owner="$(stat -c '%u' /run)"
 run_dir_mode="$(stat -c '%a' /run)"
+[[ -d /run && ! -L /run ]] || fail "/run is missing or is a symlink"
 [[ "$run_dir_owner" == "0" ]] || fail "/run is not root-owned"
 [[ "$run_dir_mode" =~ ^[0-7]{3,4}$ ]] || fail "/run permissions are unreadable"
 (( (8#$run_dir_mode & 0022) == 0 )) || fail "/run is group- or world-writable"
-system_lock_file="/run/euryphos-installer-test-$.lock"
+system_lock_file="$(sudo mktemp /run/euryphos-installer-test.XXXXXX)" || fail "could not create a unique test lock under /run"
 if ! sudo bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$system_lock_file"; then
   sudo rm -f -- "$system_lock_file" || true
   fail "production installer lock rejected the actual /run directory"
