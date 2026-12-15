@@ -582,12 +582,13 @@ jobs:
                 command -v dnf >/dev/null || { echo "FAIL: DNF frontend unavailable after minimal-image bootstrap." >&2; exit 13; }
                 ;;
             esac
+            test -d /run && test ! -L /run || { echo "FAIL: /run is missing or is a symlink." >&2; exit 14; }
             run_metadata="$(stat -c "%u %a" /run)"
             if test "$run_metadata" != "0 755"; then
               echo "FAIL: /run metadata was $run_metadata, expected root-owned mode 0755." >&2
               exit 14
             fi
-            lock_file="/run/euryphos-lock-prerequisite-$.lock"
+            lock_file="$(mktemp /run/euryphos-lock-prerequisite.XXXXXX)"
             exec 9>"$lock_file"
             chmod 0600 "$lock_file"
             flock -n 9
