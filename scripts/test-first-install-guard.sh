@@ -201,8 +201,8 @@ grep -Fq 'already running' "$WORK/lock-contention.log" || {
 # The parent must retain the lock while ordinary descendants see no lock fd.
 (
   exec 9>&-
-  [[ ! -e "/proc/$/fd/9" ]] || exit 1
-  bash -c '[[ ! -e "/proc/$/fd/9" ]]' || exit 1
+  [[ ! -e "/proc/${BASHPID}/fd/9" ]] || exit 1
+  bash -c '[[ ! -e "/proc/${BASHPID}/fd/9" ]]' || exit 1
 ) || fail "worker process tree inherited the installer lock descriptor"
 if bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$lock_file" >"$WORK/parent-lock.log" 2>&1; then
   fail "closing the worker descriptor also released the parent's lock"
@@ -265,8 +265,8 @@ grep -Fq 'already running' "$WORK/lock-contention.log" || {
 # The parent must retain the lock while ordinary descendants see no lock fd.
 (
   exec 9>&-
-  [[ ! -e "/proc/$/fd/9" ]] || exit 1
-  bash -c '[[ ! -e "/proc/$/fd/9" ]]' || exit 1
+  [[ ! -e "/proc/${BASHPID}/fd/9" ]] || exit 1
+  bash -c '[[ ! -e "/proc/${BASHPID}/fd/9" ]]' || exit 1
 ) || fail "worker process tree inherited the installer lock descriptor"
 if bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$lock_file" >"$WORK/parent-lock.log" 2>&1; then
   fail "closing the worker descriptor also released the parent's lock"
