@@ -137,7 +137,7 @@ grep -Fq '  confirm_upgrade_window' "$ROOT/scripts/install.sh" ||
 # Destructive reinstall must confirm, fully remove the prior data, and only
 # then become a clean install. The clean-target guard still runs afterward.
 awk '
-  /elif \\[\\[ "\$MODE" == "reinstall" && "\$\{2:-\}" == "--purge" \\]\\]; then/ { start = NR }
+  index($0, "elif [[ \\"$MODE\\" == \\"reinstall\\" && \\"${2:-}\\" == \\"--purge\\" ]]; then") { start = NR }
   /confirm_data_purge/ && start && !confirm { confirm = NR }
   /remove_installation 1/ && start && !remove { remove = NR }
   /MODE="install"/ && start && !mode { mode = NR }
@@ -168,7 +168,7 @@ grep -Fq 'restore-database)' "$ROOT/scripts/install.sh" ||
   fail "restore-database is not exposed as a distinct installer mode"
 grep -Fq 'restore_database "$@"' "$ROOT/scripts/install.sh" ||
   fail "restore-database mode does not invoke the guarded restore transaction"
-grep -Fq 'local rollback_name' "$ROOT/scripts/install.sh" ||
+grep -Fq 'restore_output rollback_name' "$ROOT/scripts/install.sh" ||
   fail "database restore does not retain a rollback snapshot name"
 grep -Fq 'Automatic database rollback failed.' "$ROOT/scripts/install.sh" ||
   fail "database restore no longer fails closed when health-check rollback fails"
