@@ -147,6 +147,7 @@ awk '
   capture && /^}$/ { capture = 0; print "" }
 ' "$ROOT/scripts/install.sh" > "$WORK/installer-lock-function.sh"
 [[ -s "$WORK/installer-lock-function.sh" ]] || fail "installer lock function could not be extracted"
+log() { printf 'TESTLOG: %s\\n' "$*" >&2; }
 source "$WORK/installer-lock-function.sh"
 
 # Exercise the production pre-lock dependency bootstrap on a minimal
@@ -160,13 +161,13 @@ mock_chmod="$(command -v chmod)"
 ln -s "$mock_stat" "$mock_bin/stat"
 cat > "$mock_bin/microdnf" <<MOCK
 #!$mock_bash
-printf '%s\\n' "\$*" >> "\$MOCK_PKG_LOG"
-printf '#!/bin/sh\\nexit 0\\n' > "\$MOCK_BIN/flock"
-printf '#!/bin/sh\\nexit 0\\n' > "\$MOCK_BIN/dnf"
+printf '%s\n' "\$*" >> "\$MOCK_PKG_LOG"
+printf '#!/bin/sh\nexit 0\n' > "\$MOCK_BIN/flock"
+printf '#!/bin/sh\nexit 0\n' > "\$MOCK_BIN/dnf"
 "\$MOCK_CHMOD" 0755 "\$MOCK_BIN/flock" "\$MOCK_BIN/dnf"
 MOCK
 "$mock_chmod" 0755 "$mock_bin/microdnf"
-printf 'ID=almalinux\\nVERSION_ID=9.9\\n' > "$bootstrap_root/os-release"
+printf 'ID=almalinux\nVERSION_ID=9.9\n' > "$bootstrap_root/os-release"
 export MOCK_BIN="$mock_bin"
 export MOCK_PKG_LOG="$bootstrap_root/package-manager.log"
 export MOCK_CHMOD="$mock_chmod"
