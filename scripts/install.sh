@@ -790,7 +790,7 @@ euryphos_ensure_lock_dependencies "/etc/os-release" || die "Could not safely boo
 
 # Every mutating installer mode shares one fail-closed, non-blocking mutex.
 # Validate the root-owned runtime path and reject symlinks before opening it.
-INSTALLER_LOCK_FILE="/run/lock/euryphos-installer.lock"
+INSTALLER_LOCK_FILE="/run/euryphos-installer.lock"
 euryphos_acquire_installer_lock "$INSTALLER_LOCK_FILE" || exit 1
 
 # Keep FD 9 (the lock) in this parent shell only. The worker subshell closes
