@@ -831,11 +831,11 @@ func remoteOutput(client *ssh.Client, command string) (string, error) {
 	return stdout.String(), nil
 }
 
-// remoteOutputWithTimeout bounds read-only remote inspections whose commands
+// remoteOutputWithDeadline bounds read-only remote inspections whose commands
 // can block on unavailable NSS, filesystem or system services. Closing the SSH
 // connection interrupts channel setup or command execution; callers treat timeout as an unverified
 // inspection result and must not continue with a mutation.
-func remoteOutputWithTimeout(client *ssh.Client, command string, timeout time.Duration) (string, error) {
+func remoteOutputWithDeadline(client *ssh.Client, command string, timeout time.Duration) (string, error) {
 	if client == nil {
 		return "", errors.New("remote SSH session is not connected")
 	}
