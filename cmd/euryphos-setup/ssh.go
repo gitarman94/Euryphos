@@ -900,11 +900,46 @@ func remoteOutputWithDeadline(client *ssh.Client, command string, timeout time.D
 }
 
  
-// remoteOutputWithTimeout preserves the shared Setup inspection API for
-// upgrade, backup and recovery callers. The whole SSH exchange is now bounded,
-// including channel creation and exec acknowledgement.
+// remoteOutputWithTimeout preserves the existing session-scoped timeout used
+// by upgrade and backup operations. First-install recovery uses the stricter
+// remoteOutputWithDeadline helper, which also bounds channel creation/exec.
 func remoteOutputWithTimeout(client *ssh.Client, command string, timeout time.Duration, outputLimit int) (string, error) {
-	return remoteOutputWithDeadline(client, command, timeout, outputLimit)
+	if client == nil {
+		return "", errors.New("remote SSH session is not connected")
+	}
+	if timeout <= 0 || outputLimit < 1 {
+		return "", errors.New("invalid remote inspection limits")
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		return "", err
+	}
+	defer session.Close()
+
+	stdout := &boundedOutputBuffer{limit: outputLimit}
+	stderr := &boundedOutputBuffer{limit: outputLimit}
+	session.Stdout = stdout
+	session.Stderr = stderr
+	if err := session.Start(command); err != nil {
+		return "", err
+	}
+	done := make(chan error, 1)
+	go func() { done <- session.Wait() }()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case waitErr := <-done:
+		if stdout.exceeded || stderr.exceeded {
+			return "", errors.New("remote inspection response exceeded its output limit")
+		}
+		if waitErr != nil {
+			return "", errors.New("remote inspection command failed")
+		}
+		return stdout.buffer.String(), nil
+	case <-timer.C:
+		_ = session.Close()
+		return "", errors.New("remote inspection timed out")
+	}
 }
 
 // closeTargetLocked closes the target SSH connection while holding its state lock.
