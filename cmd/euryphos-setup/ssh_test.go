@@ -90,10 +90,24 @@ func TestRemoteOutputWithTimeoutClosesStalledSSHSession(t *testing.T) {
 	client := ssh.NewClient(clientConn, channels, requests)
 	t.Cleanup(func() { _ = client.Close() })
 
+	target := &targetConnection{
+		client: client,
+		state: targetState{
+			Host: "server.example.test", Port: 22, Username: "root",
+			Fingerprint: "SHA256:verified-target", Connected: true,
+		},
+	}
+	app := &setupApp{target: target}
 	started := time.Now()
-	_, err = inspectInitialInstallArtifactsWithTimeout(client, false, 50*time.Millisecond)
+	_, err = app.inspectInitialInstallArtifactsWithTimeout(target, 50*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "timed out after 50ms") {
 		t.Fatalf("stalled first-install artifact inspection error = %v, want timeout", err)
+	}
+	if target.state.Connected {
+		t.Fatal("Setup must not present the timed-out SSH connection as connected")
+	}
+	if target.state.Fingerprint != "SHA256:verified-target" || app.target != target {
+		t.Fatal("timeout must retain the original verified target identity for safe reconnect")
 	}
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("remote command timeout took %s; expected prompt cancellation", elapsed)
