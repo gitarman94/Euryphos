@@ -26,6 +26,48 @@ func (c *timeoutTestCloser) Close() error {
 	return nil
 }
 
+func TestMarkTargetDisconnectedOnTimeoutRetainsVerifiedIdentity(t *testing.T) {
+	closer := &timeoutTestCloser{}
+	target := &targetConnection{
+		authCloser: closer,
+		state: targetState{
+			Host: "server.example.test", Port: 2222, Username: "euryphos",
+			Fingerprint: "SHA256:verified-target", Connected: true,
+		},
+	}
+	app := &setupApp{target: target}
+	app.markTargetDisconnectedOnTimeout(target, errRemoteCommandTimeout)
+
+	if target.state.Connected {
+		t.Fatal("timed-out SSH target must be marked disconnected")
+	}
+	if target.state.Host != "server.example.test" || target.state.Port != 2222 ||
+		target.state.Username != "euryphos" || target.state.Fingerprint != "SHA256:verified-target" {
+		t.Fatalf("timeout must retain the exact verified target identity: %+v", target.state)
+	}
+	if !closer.closed || target.authCloser != nil {
+		t.Fatal("timeout must close and clear workstation SSH authentication resources")
+	}
+}
+
+func TestMarkTargetDisconnectedOnTimeoutDoesNotMutateReplacedTarget(t *testing.T) {
+	staleCloser := &timeoutTestCloser{}
+	stale := &targetConnection{
+		authCloser: staleCloser,
+		state: targetState{Host: "old.example.test", Port: 22, Fingerprint: "SHA256:old", Connected: true},
+	}
+	current := &targetConnection{state: targetState{Host: "new.example.test", Port: 22, Connected: true}}
+	app := &setupApp{target: current}
+	app.markTargetDisconnectedOnTimeout(stale, errRemoteCommandTimeout)
+
+	if !stale.state.Connected || staleCloser.closed || stale.authCloser == nil {
+		t.Fatal("timeout from a replaced target must not mutate or close stale target resources")
+	}
+	if !current.state.Connected || current.state.Host != "new.example.test" {
+		t.Fatal("timeout from a replaced target must not mutate the current target")
+	}
+}
+
 func TestRemoteOutputWithTimeoutClosesStalledSSHSession(t *testing.T) {
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
