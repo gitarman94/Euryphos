@@ -364,6 +364,7 @@ func (a *setupApp) inspectDeployment(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 
 	manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
+	a.markTargetDisconnectedOnTimeout(target, err)
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
@@ -416,6 +417,7 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 	a.mu.Unlock()
 
 	manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
+	a.markTargetDisconnectedOnTimeout(target, err)
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
@@ -430,6 +432,7 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 	}
 	a.appendLog("Inspecting the live Master service, installed release, storage and HTTP health over the verified SSH connection; database checks follow the validated manifest backend.")
 	liveInspection, err := inspectRemoteExistingDeployment(client, useSudo, useSQLite)
+	a.markTargetDisconnectedOnTimeout(target, err)
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
@@ -1018,6 +1021,7 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 			manifestErr = errors.New("the installed deployment manifest does not declare the embedded SQLite component")
 		}
 	}
+	a.markTargetDisconnectedOnTimeout(plan.targetRef, manifestErr)
 	if manifestErr != nil {
 		a.setError(fmt.Errorf("base installation completed, but Setup could not validate the generated deployment/node identities; do not continue to PKI or retry installation until the remote manifest is inspected: %w", manifestErr))
 		a.appendLog("The base installer completed, but manifest identity verification failed. Setup is blocking further first-run steps pending inspection.")
