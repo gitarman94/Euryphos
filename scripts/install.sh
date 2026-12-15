@@ -129,7 +129,7 @@ euryphos_ensure_lock_dependencies() {
 # unprivileged user from pre-placing a symlink at the lock path.
 euryphos_acquire_installer_lock() {
   local lock_file="${1:-}"
-  local lock_dir dir_owner dir_mode lock_owner
+  local lock_dir dir_owner dir_mode lock_owner lock_links
 
   [[ "$lock_file" == /* ]] || {
     printf '%s\n' '[euryphos] ERROR: Installer lock path must be absolute.' >&2
