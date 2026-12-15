@@ -527,20 +527,34 @@ jobs:
           - target: AlmaLinux 10 minimal
             image: almalinux/10-minimal
     steps:
-      - name: Verify flock/stat presence, secure lock mode and non-blocking semantics
+      - name: Verify lock-tool bootstrap and secure non-blocking mutex
         env:
           IMAGE: ${{ matrix.image }}
         run: |
           docker run --rm "$IMAGE" sh -ec '
             echo "PATH=$PATH"
             if ! command -v flock; then
-              echo "FAIL: flock is missing from this minimal image; installer lock bootstrap cannot proceed." >&2
-              exit 10
+              echo "flock missing initially; exercising the same minimal bootstrap contract as install.sh."
+              if command -v microdnf; then
+                microdnf install -y util-linux dnf
+              elif command -v dnf; then
+                dnf install -y --setopt=gpgcheck=1 util-linux
+              elif command -v apt-get; then
+                apt-get update
+                apt-get install -y --no-install-recommends util-linux
+              else
+                echo "FAIL: no package manager is available to bootstrap flock." >&2
+                exit 10
+              fi
             fi
-            if ! command -v stat; then
-              echo "FAIL: stat is missing from this minimal image; installer lock path cannot be validated." >&2
-              exit 11
-            fi
+            command -v flock >/dev/null || { echo "FAIL: flock unavailable after package bootstrap." >&2; exit 11; }
+            command -v stat >/dev/null || { echo "FAIL: stat unavailable after package bootstrap." >&2; exit 12; }
+            . /etc/os-release
+            case "$ID" in
+              rhel|rocky|almalinux)
+                command -v dnf >/dev/null || { echo "FAIL: DNF frontend unavailable after minimal-image bootstrap." >&2; exit 13; }
+                ;;
+            esac
             lock_dir="$(mktemp -d)"
             chmod 0700 "$lock_dir"
             exec 9>"$lock_dir/lock"
@@ -548,23 +562,25 @@ jobs:
             flock -n 9
             if flock -n "$lock_dir/lock" -c true 9>&-; then
               echo "FAIL: flock accepted an independent competing lock holder." >&2
-              exit 12
+              exit 14
             else
               contention_status=$?
               if test "$contention_status" -ne 1; then
                 echo "FAIL: flock contention returned unexpected status $contention_status." >&2
-                exit 13
+                exit 15
               fi
             fi
             lock_metadata="$(stat -c "%u %a" "$lock_dir/lock")"
             if test "$lock_metadata" != "0 600"; then
               echo "FAIL: lock metadata was $lock_metadata, expected root-owned mode 0600." >&2
-              exit 14
+              exit 16
             fi
             exec 9>&-
             rm -rf "$lock_dir"
-            echo "PASS: flock/stat available; root-owned mode-0600 lock; independent contention rejected."
+            echo "PASS: bootstrap supplied lock tools; DNF available where required; mode-0600 lock and independent contention validated."
           '
+
+
 
   supply-chain:
     runs-on: ubuntu-latest
