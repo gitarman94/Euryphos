@@ -341,6 +341,28 @@ func inspectInitialInstallArtifactsWithTimeout(client *ssh.Client, useSudo bool,
 	return parseInitialInstallArtifactInspectionOutput(output)
 }
 
+func (a *setupApp) inspectInitialInstallArtifacts(target *targetConnection) ([]string, error) {
+	return a.inspectInitialInstallArtifactsWithTimeout(target, initialInstallArtifactInspectionTimeout)
+}
+
+func (a *setupApp) inspectInitialInstallArtifactsWithTimeout(target *targetConnection, timeout time.Duration) ([]string, error) {
+	if target == nil {
+		return nil, errors.New("remote SSH target is not connected")
+	}
+	artifacts, err := inspectInitialInstallArtifactsWithTimeout(target.client, target.useSudo, timeout)
+	if errors.Is(err, errRemoteCommandTimeout) {
+		a.mu.Lock()
+		if a.target == target {
+			// The timeout helper closed the whole SSH connection to unblock a
+			// stalled channel-open or exec request. Keep target identity and the
+			// journal, but do not present the closed session as connected.
+			target.state.Connected = false
+		}
+		a.mu.Unlock()
+	}
+	return artifacts, err
+}
+
 
 // quarantineInitialInstallPlan consumes a reviewed plan when the target can no
 // longer be proven clean. The operator must reconnect to the exact SSH identity
