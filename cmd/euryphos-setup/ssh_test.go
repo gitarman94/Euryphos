@@ -179,8 +179,8 @@ func TestRemoteOutputWithDeadlineRejectsOversizedInspectionOutput(t *testing.T) 
 						_ = request.Reply(false, nil)
 						continue
 					}
-					if !request.Reply(true, nil) {
-						serverErrors <- errors.New("client rejected exec request")
+					if replyErr := request.Reply(true, nil); replyErr != nil {
+						serverErrors <- replyErr
 						return
 					}
 					if _, writeErr := channel.Write([]byte(strings.Repeat("X", 4096))); writeErr != nil {
