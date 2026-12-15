@@ -330,7 +330,7 @@ func inspectInitialInstallArtifactsWithTimeout(client *ssh.Client, useSudo bool,
 	if client == nil {
 		return nil, errors.New("remote SSH session is not connected")
 	}
-	output, err := remoteOutputWithTimeout(client, initialInstallArtifactsCommand(useSudo), timeout)
+	output, err := remoteOutputWithDeadline(client, initialInstallArtifactsCommand(useSudo), timeout)
 	if err != nil {
 		return nil, fmt.Errorf("inspect first-install artifacts over the verified SSH session: %w", err)
 	}
