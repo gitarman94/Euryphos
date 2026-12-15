@@ -127,6 +127,24 @@ func TestParseExistingLiveInspectionRejectsUnsafePathsAndMalformedData(t *testin
 		{name: "missing marker", mutate: func(s string) string {
 			return strings.ReplaceAll(s, "__EURYPHOS_LIVE_SERVICE_ACTIVE__=active\n", "")
 		}},
+		{name: "duplicate marker", mutate: func(s string) string {
+			return strings.TrimSuffix(s, "\n") + "\n__EURYPHOS_LIVE_SERVICE_ACTIVE__=inactive\n"
+		}},
+		{name: "unknown marker", mutate: func(s string) string {
+			return strings.TrimSuffix(s, "\n") + "\n__EURYPHOS_LIVE_UNRECOGNIZED__=value\n"
+		}},
+		{name: "unexpected diagnostic output", mutate: func(s string) string {
+			return strings.TrimSuffix(s, "\n") + "\nwarning: remote command emitted extra output\n"
+		}},
+		{name: "blank record", mutate: func(s string) string {
+			return strings.Replace(s, "__EURYPHOS_LIVE_SERVICE_ACTIVE__=active", "\n__EURYPHOS_LIVE_SERVICE_ACTIVE__=active", 1)
+		}},
+		{name: "malformed marker record", mutate: func(s string) string {
+			return strings.Replace(s, "__EURYPHOS_LIVE_SERVICE_ACTIVE__=active", "__EURYPHOS_LIVE_SERVICE_ACTIVE__active", 1)
+		}},
+		{name: "extra trailing blank record", mutate: func(s string) string {
+			return s + "\n"
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if _, err := parseExistingLiveInspectionOutput(test.mutate(validExistingLiveOutput), time.Now()); err == nil {
