@@ -14,6 +14,11 @@ import (
 
 const initialInstallArtifactsMarker = "__EURYPHOS_INITIAL_INSTALL_ARTIFACTS__="
 
+// Remote NSS lookups and filesystem inspection must not hold Setup indefinitely.
+// A timeout is treated as an unverified target and follows the inspection-only
+// recovery path; it never authorizes installation.
+const initialInstallArtifactInspectionTimeout = 2 * time.Minute
+
 const initialInstallArtifactsScript = `set -euo pipefail
 command -v getent >/dev/null 2>&1 || { echo "getent is required to inspect Euryphos service identities" >&2; exit 41; }
 
@@ -325,7 +330,7 @@ func inspectInitialInstallArtifacts(client *ssh.Client, useSudo bool) ([]string,
 	if client == nil {
 		return nil, errors.New("remote SSH session is not connected")
 	}
-	output, err := remoteOutput(client, initialInstallArtifactsCommand(useSudo))
+	output, err := remoteOutputWithTimeout(client, initialInstallArtifactsCommand(useSudo), initialInstallArtifactInspectionTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("inspect first-install artifacts over the verified SSH session: %w", err)
 	}
