@@ -212,6 +212,67 @@ unset MOCK_BIN_ROCKY MOCK_PKG_LOG_ROCKY
 
 
 
+# Exercise the production Debian APT bootstrap when both lock tools are absent.
+# The image-matrix job mirrors package-manager commands; this fixture executes
+# euryphos_ensure_lock_dependencies itself and checks its exact arguments.
+apt_root="$WORK/debian-lock-bootstrap"
+apt_bin="$apt_root/bin"
+mkdir -p "$apt_bin"
+cat > "$apt_bin/apt-get" <<MOCK
+#!$mock_bash
+printf '%s\\n' "\\$*" >> "\\$MOCK_PKG_LOG_APT"
+if [[ "\\$1" == "install" ]]; then
+  printf '#!/bin/sh\\nexit 0\\n' > "\\$MOCK_BIN_APT/flock"
+  printf '#!/bin/sh\\nexit 0\\n' > "\\$MOCK_BIN_APT/stat"
+  "\\$MOCK_CHMOD" 0755 "\\$MOCK_BIN_APT/flock" "\\$MOCK_BIN_APT/stat"
+fi
+MOCK
+"$mock_chmod" 0755 "$apt_bin/apt-get"
+printf 'ID=debian\\nVERSION_ID=13\\n' > "$apt_root/os-release"
+export MOCK_BIN_APT="$apt_bin"
+export MOCK_PKG_LOG_APT="$apt_root/package-manager.log"
+export MOCK_CHMOD="$mock_chmod"
+: > "$MOCK_PKG_LOG_APT"
+PATH="$apt_bin" euryphos_ensure_lock_dependencies "$apt_root/os-release" ||
+  fail "Debian APT lock prerequisite bootstrap did not complete"
+grep -Fxq 'update' "$MOCK_PKG_LOG_APT" ||
+  fail "Debian APT bootstrap did not refresh signed repository metadata"
+grep -Fxq 'install -y --no-install-recommends util-linux coreutils' "$MOCK_PKG_LOG_APT" ||
+  fail "Debian APT bootstrap did not install only the missing lock-tool packages"
+[[ -x "$apt_bin/flock" && -x "$apt_bin/stat" ]] ||
+  fail "mock APT transaction did not provide flock and stat"
+pass "production Debian APT bootstrap refreshes metadata and installs only missing lock tools"
+unset MOCK_BIN_APT MOCK_PKG_LOG_APT
+
+# Exercise the production DNF branch, including mandatory RPM signature checks.
+dnf_root="$WORK/rhel-lock-bootstrap"
+dnf_bin="$dnf_root/bin"
+mkdir -p "$dnf_bin"
+cat > "$dnf_bin/dnf" <<MOCK
+#!$mock_bash
+printf '%s\\n' "\\$*" >> "\\$MOCK_PKG_LOG_DNF"
+if [[ "\\$1" == "install" ]]; then
+  printf '#!/bin/sh\\nexit 0\\n' > "\\$MOCK_BIN_DNF/flock"
+  printf '#!/bin/sh\\nexit 0\\n' > "\\$MOCK_BIN_DNF/stat"
+  "\\$MOCK_CHMOD" 0755 "\\$MOCK_BIN_DNF/flock" "\\$MOCK_BIN_DNF/stat"
+fi
+MOCK
+"$mock_chmod" 0755 "$dnf_bin/dnf"
+printf 'ID=rocky\\nVERSION_ID=9.5\\n' > "$dnf_root/os-release"
+export MOCK_BIN_DNF="$dnf_bin"
+export MOCK_PKG_LOG_DNF="$dnf_root/package-manager.log"
+export MOCK_CHMOD="$mock_chmod"
+: > "$MOCK_PKG_LOG_DNF"
+PATH="$dnf_bin" euryphos_ensure_lock_dependencies "$dnf_root/os-release" ||
+  fail "RHEL-family DNF lock prerequisite bootstrap did not complete"
+grep -Fxq 'install -y --setopt=gpgcheck=1 util-linux coreutils' "$MOCK_PKG_LOG_DNF" ||
+  fail "RHEL-family DNF bootstrap did not preserve package signature verification"
+[[ -x "$dnf_bin/flock" && -x "$dnf_bin/stat" ]] ||
+  fail "mock DNF transaction did not provide flock and stat"
+pass "production DNF bootstrap installs missing lock tools with gpgcheck enabled"
+unset MOCK_BIN_DNF MOCK_PKG_LOG_DNF
+
+
 grep -Fq 'flock -n 9' "$ROOT/scripts/install.sh" ||
   fail "installer does not acquire a non-blocking exclusive lock"
 grep -Fq '/run/euryphos-installer.lock' "$ROOT/scripts/install.sh" ||
