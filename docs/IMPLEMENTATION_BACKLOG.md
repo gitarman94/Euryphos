@@ -1,3 +1,13 @@
+## P0-A implementation update — 2026-12-15
+
+- [x] Add a host-wide, non-blocking installer mutex before helper bootstrap or network activity. All mutating modes share the root-owned `/run/lock/euryphos-installer.lock`; a concurrent invocation fails closed with an actionable diagnostic instead of racing release, service, database, or manifest changes.
+- [x] Require the standard `flock` utility and a writable root-owned runtime lock directory; do not silently continue without serialization.
+- [x] Extend the first-install regression suite with lock ordering and exclusive-lock contention/release checks.
+- [ ] Run the complete installer regression suite on supported Debian and RHEL hosts, including first install, upgrade, preserve-data reinstall, purge reinstall, restore, and uninstall.
+- [ ] Validate lock behavior on Debian 13 and each supported RHEL-family target; confirm `flock` is present in the minimal supported images.
+- [ ] Complete the first-install operator runbook and capture repeatable clean-host evidence before closing P0-A.
+- [ ] Keep Gate 0 host qualification and the Agent supply-chain license gate open until their own acceptance evidence is recorded.
+
 # Euryphos — Implementation Backlog
 
 **Purpose:** Consolidated inventory of work required to deliver Euryphos. This backlog is both the long-range work inventory and the source of truth for selecting the next dependency-ready milestone. Execution follows the milestone operating model below.
