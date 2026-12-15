@@ -240,46 +240,65 @@ func parseExistingLiveInspectionOutput(output string, inspectedAt time.Time) (ex
 	if len(output) == 0 || len(output) > existingLiveInspectionOutputLimit {
 		return inspection, errors.New("live inspection response is empty or exceeds its size limit")
 	}
-	value := func(name string) (string, error) {
-		marker := "__EURYPHOS_LIVE_" + name + "__="
-		for _, line := range strings.Split(output, "\n") {
-			if strings.HasPrefix(line, marker) {
-				return strings.TrimSpace(strings.TrimPrefix(line, marker)), nil
-			}
-		}
-		return "", fmt.Errorf("live inspection response is missing %s", name)
+
+	expected := map[string]struct{}{
+		"SERVICE_LOAD":          {},
+		"SERVICE_ACTIVE":        {},
+		"SERVICE_SUB":           {},
+		"SERVICE_ENABLED":       {},
+		"SERVICE_PID":           {},
+		"RELEASE_PATH":          {},
+		"RELEASE_VERSION":       {},
+		"BINARY_SHA256":         {},
+		"PROCESS_EXE":           {},
+		"STORAGE_VARLIB":        {},
+		"STORAGE_OPT":           {},
+		"MASTER_HEALTH":         {},
+		"DATABASE_HEALTH":       {},
+		"DATABASE_PATH":         {},
+		"DATABASE_SIZE_BYTES":   {},
 	}
-	var err error
-	load, err := value("SERVICE_LOAD")
-	if err != nil { return inspection, err }
-	active, err := value("SERVICE_ACTIVE")
-	if err != nil { return inspection, err }
-	sub, err := value("SERVICE_SUB")
-	if err != nil { return inspection, err }
-	enabled, err := value("SERVICE_ENABLED")
-	if err != nil { return inspection, err }
-	pid, err := value("SERVICE_PID")
-	if err != nil { return inspection, err }
-	releasePath, err := value("RELEASE_PATH")
-	if err != nil { return inspection, err }
-	releaseVersion, err := value("RELEASE_VERSION")
-	if err != nil { return inspection, err }
-	binarySHA, err := value("BINARY_SHA256")
-	if err != nil { return inspection, err }
-	processExe, err := value("PROCESS_EXE")
-	if err != nil { return inspection, err }
-	varlibStats, err := value("STORAGE_VARLIB")
-	if err != nil { return inspection, err }
-	optStats, err := value("STORAGE_OPT")
-	if err != nil { return inspection, err }
-	health, err := value("MASTER_HEALTH")
-	if err != nil { return inspection, err }
-	databaseHealth, err := value("DATABASE_HEALTH")
-	if err != nil { return inspection, err }
-	databasePath, err := value("DATABASE_PATH")
-	if err != nil { return inspection, err }
-	databaseSizeRaw, err := value("DATABASE_SIZE_BYTES")
-	if err != nil { return inspection, err }
+	values := make(map[string]string, len(expected))
+	// The remote command emits one protocol record per line and exactly one
+	// final newline. Do not ignore diagnostics or tolerate extra blank lines:
+	// either would make an ambiguous response look like a complete inspection.
+	for lineNumber, line := range strings.Split(strings.TrimSuffix(output, "\n"), "\n") {
+		if !strings.HasPrefix(line, "__EURYPHOS_LIVE_") {
+			return inspection, fmt.Errorf("live inspection response contains an unexpected line %d", lineNumber+1)
+		}
+		marker, rawValue, ok := strings.Cut(strings.TrimPrefix(line, "__EURYPHOS_LIVE_"), "__=")
+		if !ok || marker == "" {
+			return inspection, fmt.Errorf("live inspection response contains a malformed record on line %d", lineNumber+1)
+		}
+		if _, ok := expected[marker]; !ok {
+			return inspection, fmt.Errorf("live inspection response contains an unexpected marker on line %d", lineNumber+1)
+		}
+		if _, duplicate := values[marker]; duplicate {
+			return inspection, fmt.Errorf("live inspection response contains duplicate %s", marker)
+		}
+		values[marker] = strings.TrimSpace(rawValue)
+	}
+	for marker := range expected {
+		if _, ok := values[marker]; !ok {
+			return inspection, fmt.Errorf("live inspection response is missing %s", marker)
+		}
+	}
+
+	load := values["SERVICE_LOAD"]
+	active := values["SERVICE_ACTIVE"]
+	sub := values["SERVICE_SUB"]
+	enabled := values["SERVICE_ENABLED"]
+	pid := values["SERVICE_PID"]
+	releasePath := values["RELEASE_PATH"]
+	releaseVersion := values["RELEASE_VERSION"]
+	binarySHA := values["BINARY_SHA256"]
+	processExe := values["PROCESS_EXE"]
+	varlibStats := values["STORAGE_VARLIB"]
+	optStats := values["STORAGE_OPT"]
+	health := values["MASTER_HEALTH"]
+	databaseHealth := values["DATABASE_HEALTH"]
+	databasePath := values["DATABASE_PATH"]
+	databaseSizeRaw := values["DATABASE_SIZE_BYTES"]
 
 	if len(load) > 32 || len(active) > 32 || len(sub) > 64 || len(enabled) > 32 {
 		return inspection, errors.New("live inspection returned oversized systemd state")
