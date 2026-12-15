@@ -34,6 +34,8 @@ The clean-install path has two stages:
 
 **NATS is mandatory.** A base installer exit code is not a completed or Ready Euryphos deployment. The README's direct `curl | bash` development example is not a substitute for this Setup sequence.
 
+The target installer serializes every mutating action with the host-wide non-blocking lock `/run/lock/euryphos-installer.lock`. It requires `flock` and `stat`, verifies that the lock directory is owned by the effective user and is not group/world-writable, rejects symlinked lock paths, and keeps the lock file owner-only (`0600`). A concurrent operation or unsafe lock path must stop the installer before bootstrap or host mutation; do not remove the lock file or bypass the check to force progress. The lock is released automatically when the installer process exits.
+
 ## 2. Qualification target and network preparation
 
 Use a disposable **full Debian 13 systemd VM** with a recoverable snapshot. The primary qualification profile requires SELinux Enforcing; do not use permissive mode to obtain a pass. Proxmox LXC is a separate compact-profile test, not a substitute for the full-system run.
