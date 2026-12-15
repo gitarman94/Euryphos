@@ -122,7 +122,7 @@ assert_public_cli_rejected() {
     fail "$description was unexpectedly accepted"
   fi
   [[ "$output" == *"$expected"* ]] || {
-    printf '%s\\n' "$output" >&2
+    printf '%s\n' "$output" >&2
     fail "$description did not fail at the public argument preflight"
   }
   [[ "$output" != *"Run as root"* ]] ||
