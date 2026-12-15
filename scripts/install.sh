@@ -20,10 +20,88 @@ NATS_VERSION="2.15.3"
 NATS_COMPONENTS_DIR="${INSTALL_ROOT}/components/nats"
 NATS_VERSION_DIR="${NATS_COMPONENTS_DIR}/v${NATS_VERSION}"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-12-15.1"
+INSTALLER_REVISION="2026-12-15.2"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
+
+# Acquire the shared host-wide installer mutex. The lock directory must be
+# owned by the effective user and not writable by group/other, preventing an
+# unprivileged user from pre-placing a symlink at the lock path.
+euryphos_acquire_installer_lock() {
+  local lock_file="${1:-}"
+  local lock_dir dir_owner dir_mode lock_owner
+
+  [[ "$lock_file" == /* ]] || {
+    printf '%s\n' '[euryphos] ERROR: Installer lock path must be absolute.' >&2
+    return 1
+  }
+  lock_dir="${lock_file%/*}"
+  [[ -n "$lock_dir" ]] || lock_dir="/"
+
+  command -v flock >/dev/null 2>&1 || {
+    printf '%s\n' '[euryphos] ERROR: flock (util-linux) is required to safely serialize installer operations.' >&2
+    return 1
+  }
+  command -v stat >/dev/null 2>&1 || {
+    printf '%s\n' '[euryphos] ERROR: stat (coreutils) is required to validate the installer lock path.' >&2
+    return 1
+  }
+  [[ -d "$lock_dir" && ! -L "$lock_dir" ]] || {
+    printf '[euryphos] ERROR: Installer lock directory is missing or is a symlink: %s\n' "$lock_dir" >&2
+    return 1
+  }
+
+  dir_owner="$(stat -c '%u' -- "$lock_dir")" || {
+    printf '%s\n' '[euryphos] ERROR: Could not verify installer lock directory ownership.' >&2
+    return 1
+  }
+  [[ "$dir_owner" == "$EUID" ]] || {
+    printf '%s\n' '[euryphos] ERROR: Installer lock directory must be owned by the effective user.' >&2
+    return 1
+  }
+  dir_mode="$(stat -c '%a' -- "$lock_dir")" || {
+    printf '%s\n' '[euryphos] ERROR: Could not verify installer lock directory permissions.' >&2
+    return 1
+  }
+  [[ "$dir_mode" =~ ^[0-7]{3,4}$ ]] || {
+    printf '%s\n' '[euryphos] ERROR: Installer lock directory permissions are unreadable.' >&2
+    return 1
+  }
+  if (( (8#$dir_mode & 0022) != 0 )); then
+    printf '%s\n' '[euryphos] ERROR: Installer lock directory must not be group- or world-writable.' >&2
+    return 1
+  fi
+
+  [[ ! -L "$lock_file" ]] || {
+    printf '%s\n' '[euryphos] ERROR: Installer lock file must not be a symlink.' >&2
+    return 1
+  }
+  exec 9>>"$lock_file" || {
+    printf '%s\n' '[euryphos] ERROR: Could not open the Euryphos installer lock.' >&2
+    return 1
+  }
+  [[ -f "$lock_file" && ! -L "$lock_file" ]] || {
+    printf '%s\n' '[euryphos] ERROR: Installer lock path is not a regular, non-symlink file.' >&2
+    return 1
+  }
+  lock_owner="$(stat -c '%u' -- "$lock_file")" || {
+    printf '%s\n' '[euryphos] ERROR: Could not verify installer lock file ownership.' >&2
+    return 1
+  }
+  [[ "$lock_owner" == "$EUID" ]] || {
+    printf '%s\n' '[euryphos] ERROR: Installer lock file must be owned by the effective user.' >&2
+    return 1
+  }
+  chmod 0600 -- "$lock_file" || {
+    printf '%s\n' '[euryphos] ERROR: Could not secure the Euryphos installer lock file.' >&2
+    return 1
+  }
+  flock -n 9 || {
+    printf '%s\n' '[euryphos] ERROR: Another Euryphos installer operation is already running; wait for it to finish before retrying.' >&2
+    return 2
+  }
+}
 
 # Validate the caller-facing action before fetching helpers or probing the host.
 # "upgrade" is an internal state selected only by "reinstall --preserve-data";
@@ -582,17 +660,10 @@ remove_installation() {
 
 [[ "${EUID}" -eq 0 ]] || die "Run as root inside a supported Linux server."
 
-# Serialize every mutating installer action. A shared root-owned lock prevents
-# concurrent install/upgrade/uninstall/restore operations from racing over the
-# active release symlink, systemd units, database, or deployment manifest.
-command -v flock >/dev/null 2>&1 || die "flock (util-linux) is required to safely serialize installer operations."
-[[ -d /run/lock && -w /run/lock ]] || die "/run/lock must exist and be writable by root before installer operations."
+# Every mutating installer mode shares one fail-closed, non-blocking mutex.
+# Validate the root-owned runtime path and reject symlinks before opening it.
 INSTALLER_LOCK_FILE="/run/lock/euryphos-installer.lock"
-exec 9>"$INSTALLER_LOCK_FILE" || die "Could not open the Euryphos installer lock."
-if ! flock -n 9; then
-  die "Another Euryphos installer operation is already running; wait for it to finish before retrying."
-fi
-chmod 0600 "$INSTALLER_LOCK_FILE" || die "Could not secure the Euryphos installer lock file."
+euryphos_acquire_installer_lock "$INSTALLER_LOCK_FILE" || exit 1
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 bootstrap_deployment_helpers
