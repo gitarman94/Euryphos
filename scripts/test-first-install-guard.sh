@@ -138,12 +138,8 @@ awk '
 pass "installer checks the target before and after prerequisites, before creating identities"
 
 
-# The production installer must serialize all state-mutating modes before it
-# downloads helpers or changes host state. Verify both source ordering and the
-# non-blocking lock behavior used to reject a competing invocation.
-# The production installer must use the shared lock before any helper
-# bootstrap. Extract the exact function body from install.sh so these tests
-# exercise production logic rather than a separately reimplemented fixture.
+# P0-A installer serialization: test the exact production lock routine.
+# Extract the production function so the regression does not reimplement it.
 awk '
   /^euryphos_acquire_installer_lock\(\) \{$/ { capture = 1 }
   capture { print }
@@ -162,6 +158,7 @@ grep -Fq '0022' "$ROOT/scripts/install.sh" ||
   fail "installer does not reject group/world-writable lock directories"
 grep -Fq '[[ ! -L "$lock_file" ]]' "$ROOT/scripts/install.sh" ||
   fail "installer does not reject a symlink at the lock path"
+
 awk '
   /euryphos_acquire_installer_lock "\$INSTALLER_LOCK_FILE"/ { acquire = NR }
   /bootstrap_deployment_helpers$/ { bootstrap = NR }
@@ -170,7 +167,7 @@ awk '
 
 awk '
   /euryphos_acquire_installer_lock "\$INSTALLER_LOCK_FILE"/ { acquire = NR }
-  /^\($/ { worker = NR }
+  /^[(]$/ { worker = NR }
   /exec 9>&-/ { close_fd = NR }
   /bootstrap_deployment_helpers$/ { bootstrap = NR }
   END {
@@ -178,8 +175,11 @@ awk '
         acquire >= worker || worker >= close_fd || close_fd >= bootstrap) exit 1
   }
 ' "$ROOT/scripts/install.sh" || fail "installer worker must close the parent-held lock descriptor before bootstrap"
-[[ "$(grep -c '^)
-# Exercise the exact production lock function with a private test directory.
+awk 'NF { last = $0 } END { if (last != ")") exit 1 }' "$ROOT/scripts/install.sh" ||
+  fail "installer worker subshell must be closed at end of file"
+
+# Exercise safe acquisition, owner/mode, mutual exclusion, worker descriptor
+# isolation, and release using a private test directory.
 secure_lock_dir="$WORK/secure-lock"
 mkdir -m 0700 "$secure_lock_dir"
 lock_file="$secure_lock_dir/euryphos-installer.lock"
@@ -187,8 +187,6 @@ euryphos_acquire_installer_lock "$lock_file" || fail "first installer lock acqui
 [[ "$(stat -c '%a' "$lock_file")" == "600" ]] || fail "installer lock file is not mode 0600"
 [[ "$(stat -c '%u' "$lock_file")" == "$EUID" ]] || fail "installer lock file is not owned by the effective user"
 
-# A separate process must fail non-blockingly while the current process holds
-# the lock. Its descriptor 9 is opened independently of this process's lock.
 if bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$lock_file" >"$WORK/lock-contention.log" 2>&1; then
   fail "a competing installer operation was not rejected"
 fi
@@ -207,14 +205,15 @@ grep -Fq 'already running' "$WORK/lock-contention.log" || {
 if bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$lock_file" >"$WORK/parent-lock.log" 2>&1; then
   fail "closing the worker descriptor also released the parent's lock"
 fi
-grep -Fq 'already running' "$WORK/parent-lock.log" || fail "parent lost its installer lock while worker ran"
+grep -Fq 'already running' "$WORK/parent-lock.log" ||
+  fail "parent lost its installer lock while worker ran"
 
 exec 9>&-
 bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$lock_file" ||
-  fail "installer lock was not released when its owning process exited"
-pass "production installer lock enforces exclusive non-blocking ownership and release"
+  fail "installer lock was not released after its owning process exited"
+pass "production installer lock enforces exclusive non-blocking ownership, descriptor isolation and release"
 
-# Reject unsafe lock directories before creating a lock file.
+# Unsafe lock directories must be rejected before a lock file is created.
 unsafe_lock_dir="$WORK/unsafe-lock"
 mkdir -m 0770 "$unsafe_lock_dir"
 if euryphos_acquire_installer_lock "$unsafe_lock_dir/lock" >"$WORK/unsafe-dir.log" 2>&1; then
@@ -225,82 +224,29 @@ grep -Fq 'must not be group- or world-writable' "$WORK/unsafe-dir.log" ||
   fail "unsafe lock directory did not produce a clear diagnostic"
 pass "installer rejects group/world-writable lock directories"
 
-# A symlink lock path must not be opened, chmodded or modified.
-symlink_dir="$WORK/symlink-lock"
-mkdir -m 0700 "$symlink_dir"
+# Reject a symlinked lock directory before creating a file in its target.
+real_lock_dir="$WORK/real-lock-dir"
+mkdir -m 0700 "$real_lock_dir"
+ln -s "$real_lock_dir" "$WORK/symlink-lock-dir"
+if euryphos_acquire_installer_lock "$WORK/symlink-lock-dir/lock" >"$WORK/symlink-dir.log" 2>&1; then
+  fail "symlinked installer lock directory was accepted"
+fi
+[[ ! -e "$real_lock_dir/lock" ]] || fail "symlinked lock directory caused a file to be created"
+grep -Fq 'directory is missing or is a symlink' "$WORK/symlink-dir.log" ||
+  fail "symlinked lock directory did not produce a clear diagnostic"
+
+# A symlink lock file must not be opened, chmodded or modified.
+symlink_file_dir="$WORK/symlink-lock-file"
+mkdir -m 0700 "$symlink_file_dir"
 printf 'preserve-this-content\n' > "$WORK/lock-target"
-ln -s "$WORK/lock-target" "$symlink_dir/lock"
-if euryphos_acquire_installer_lock "$symlink_dir/lock" >"$WORK/symlink.log" 2>&1; then
+ln -s "$WORK/lock-target" "$symlink_file_dir/lock"
+if euryphos_acquire_installer_lock "$symlink_file_dir/lock" >"$WORK/symlink-file.log" 2>&1; then
   fail "symlinked installer lock path was accepted"
 fi
 [[ "$(cat "$WORK/lock-target")" == "preserve-this-content" ]] ||
   fail "symlink rejection modified the target file"
-grep -Fq 'must not be a symlink' "$WORK/symlink.log" ||
+grep -Fq 'must not be a symlink' "$WORK/symlink-file.log" ||
   fail "symlinked lock path did not produce a clear diagnostic"
-pass "installer rejects symlinked lock paths without touching their targets"
-
-echo "All first-install clean-target guard regressions passed."
- "$ROOT/scripts/install.sh")" -eq 1 ]] ||
-  fail "installer must close exactly one lock-owning worker subshell"
-
-# Exercise the exact production lock function with a private test directory.
-secure_lock_dir="$WORK/secure-lock"
-mkdir -m 0700 "$secure_lock_dir"
-lock_file="$secure_lock_dir/euryphos-installer.lock"
-euryphos_acquire_installer_lock "$lock_file" || fail "first installer lock acquisition unexpectedly failed"
-[[ "$(stat -c '%a' "$lock_file")" == "600" ]] || fail "installer lock file is not mode 0600"
-[[ "$(stat -c '%u' "$lock_file")" == "$EUID" ]] || fail "installer lock file is not owned by the effective user"
-
-# A separate process must fail non-blockingly while the current process holds
-# the lock. Its descriptor 9 is opened independently of this process's lock.
-if bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$lock_file" >"$WORK/lock-contention.log" 2>&1; then
-  fail "a competing installer operation was not rejected"
-fi
-grep -Fq 'already running' "$WORK/lock-contention.log" || {
-  cat "$WORK/lock-contention.log" >&2
-  fail "lock contention did not produce an actionable diagnostic"
-}
-
-# Match the production parent/worker boundary: close FD 9 in the worker only.
-# The parent must retain the lock while ordinary descendants see no lock fd.
-(
-  exec 9>&-
-  [[ ! -e "/proc/${BASHPID}/fd/9" ]] || exit 1
-  bash -c '[[ ! -e "/proc/${BASHPID}/fd/9" ]]' || exit 1
-) || fail "worker process tree inherited the installer lock descriptor"
-if bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$lock_file" >"$WORK/parent-lock.log" 2>&1; then
-  fail "closing the worker descriptor also released the parent's lock"
-fi
-grep -Fq 'already running' "$WORK/parent-lock.log" || fail "parent lost its installer lock while worker ran"
-
-exec 9>&-
-bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$lock_file" ||
-  fail "installer lock was not released when its owning process exited"
-pass "production installer lock enforces exclusive non-blocking ownership and release"
-
-# Reject unsafe lock directories before creating a lock file.
-unsafe_lock_dir="$WORK/unsafe-lock"
-mkdir -m 0770 "$unsafe_lock_dir"
-if euryphos_acquire_installer_lock "$unsafe_lock_dir/lock" >"$WORK/unsafe-dir.log" 2>&1; then
-  fail "group-writable installer lock directory was accepted"
-fi
-[[ ! -e "$unsafe_lock_dir/lock" ]] || fail "unsafe lock directory caused a lock file to be created"
-grep -Fq 'must not be group- or world-writable' "$WORK/unsafe-dir.log" ||
-  fail "unsafe lock directory did not produce a clear diagnostic"
-pass "installer rejects group/world-writable lock directories"
-
-# A symlink lock path must not be opened, chmodded or modified.
-symlink_dir="$WORK/symlink-lock"
-mkdir -m 0700 "$symlink_dir"
-printf 'preserve-this-content\n' > "$WORK/lock-target"
-ln -s "$WORK/lock-target" "$symlink_dir/lock"
-if euryphos_acquire_installer_lock "$symlink_dir/lock" >"$WORK/symlink.log" 2>&1; then
-  fail "symlinked installer lock path was accepted"
-fi
-[[ "$(cat "$WORK/lock-target")" == "preserve-this-content" ]] ||
-  fail "symlink rejection modified the target file"
-grep -Fq 'must not be a symlink' "$WORK/symlink.log" ||
-  fail "symlinked lock path did not produce a clear diagnostic"
-pass "installer rejects symlinked lock paths without touching their targets"
+pass "installer rejects symlinked lock directories/files without modifying targets"
 
 echo "All first-install clean-target guard regressions passed."
