@@ -141,25 +141,78 @@ pass "installer checks the target before and after prerequisites, before creatin
 # The production installer must serialize all state-mutating modes before it
 # downloads helpers or changes host state. Verify both source ordering and the
 # non-blocking lock behavior used to reject a competing invocation.
+# The production installer must use the shared lock before any helper
+# bootstrap. Extract the exact function body from install.sh so these tests
+# exercise production logic rather than a separately reimplemented fixture.
+awk '
+  /^euryphos_acquire_installer_lock\(\) \{$/ { capture = 1 }
+  capture { print }
+  capture && /^}$/ { exit }
+' "$ROOT/scripts/install.sh" > "$WORK/installer-lock-function.sh"
+[[ -s "$WORK/installer-lock-function.sh" ]] || fail "installer lock function could not be extracted"
+source "$WORK/installer-lock-function.sh"
+
 grep -Fq 'flock -n 9' "$ROOT/scripts/install.sh" ||
   fail "installer does not acquire a non-blocking exclusive lock"
 grep -Fq '/run/lock/euryphos-installer.lock' "$ROOT/scripts/install.sh" ||
   fail "installer lock path is not stable across invocations"
+grep -Fq 'dir_owner' "$ROOT/scripts/install.sh" ||
+  fail "installer does not verify lock-directory ownership"
+grep -Fq '0022' "$ROOT/scripts/install.sh" ||
+  fail "installer does not reject group/world-writable lock directories"
+grep -Fq '[[ ! -L "$lock_file" ]]' "$ROOT/scripts/install.sh" ||
+  fail "installer does not reject a symlink at the lock path"
 awk '
-  /command -v flock/ { dependency = NR }
-  /flock -n 9/ { acquire = NR }
+  /euryphos_acquire_installer_lock "\$INSTALLER_LOCK_FILE"/ { acquire = NR }
   /bootstrap_deployment_helpers$/ { bootstrap = NR }
-  END { if (!dependency || !acquire || !bootstrap || dependency >= bootstrap || acquire >= bootstrap) exit 1 }
-' "$ROOT/scripts/install.sh" || fail "installer lock must be checked and acquired before bootstrap/network activity"
+  END { if (!acquire || !bootstrap || acquire >= bootstrap) exit 1 }
+' "$ROOT/scripts/install.sh" || fail "installer lock must be acquired before bootstrap/network activity"
 
-lock_file="$WORK/installer.lock"
-exec {lock_fd}>"$lock_file"
-flock -n "$lock_fd" || fail "first installer lock acquisition unexpectedly failed"
-if flock -n "$lock_file" -c true >/dev/null 2>&1; then
-  fail "a second installer lock holder was not rejected"
+# Exercise the exact production lock function with a private test directory.
+secure_lock_dir="$WORK/secure-lock"
+mkdir -m 0700 "$secure_lock_dir"
+lock_file="$secure_lock_dir/euryphos-installer.lock"
+euryphos_acquire_installer_lock "$lock_file" || fail "first installer lock acquisition unexpectedly failed"
+[[ "$(stat -c '%a' "$lock_file")" == "600" ]] || fail "installer lock file is not mode 0600"
+[[ "$(stat -c '%u' "$lock_file")" == "$EUID" ]] || fail "installer lock file is not owned by the effective user"
+
+# A separate process must fail non-blockingly while the current process holds
+# the lock. Its descriptor 9 is opened independently of this process's lock.
+if bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$lock_file" >"$WORK/lock-contention.log" 2>&1; then
+  fail "a competing installer operation was not rejected"
 fi
-flock -u "$lock_fd"
-flock -n "$lock_file" -c true || fail "installer lock was not released after the owning process exited"
-pass "installer operations are serialized with a non-blocking exclusive lock"
+grep -Fq 'already running' "$WORK/lock-contention.log" || {
+  cat "$WORK/lock-contention.log" >&2
+  fail "lock contention did not produce an actionable diagnostic"
+}
+exec 9>&-
+bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$lock_file" ||
+  fail "installer lock was not released when its owning process exited"
+pass "production installer lock enforces exclusive non-blocking ownership and release"
+
+# Reject unsafe lock directories before creating a lock file.
+unsafe_lock_dir="$WORK/unsafe-lock"
+mkdir -m 0770 "$unsafe_lock_dir"
+if euryphos_acquire_installer_lock "$unsafe_lock_dir/lock" >"$WORK/unsafe-dir.log" 2>&1; then
+  fail "group-writable installer lock directory was accepted"
+fi
+[[ ! -e "$unsafe_lock_dir/lock" ]] || fail "unsafe lock directory caused a lock file to be created"
+grep -Fq 'must not be group- or world-writable' "$WORK/unsafe-dir.log" ||
+  fail "unsafe lock directory did not produce a clear diagnostic"
+pass "installer rejects group/world-writable lock directories"
+
+# A symlink lock path must not be opened, chmodded or modified.
+symlink_dir="$WORK/symlink-lock"
+mkdir -m 0700 "$symlink_dir"
+printf 'preserve-this-content\n' > "$WORK/lock-target"
+ln -s "$WORK/lock-target" "$symlink_dir/lock"
+if euryphos_acquire_installer_lock "$symlink_dir/lock" >"$WORK/symlink.log" 2>&1; then
+  fail "symlinked installer lock path was accepted"
+fi
+[[ "$(cat "$WORK/lock-target")" == "preserve-this-content" ]] ||
+  fail "symlink rejection modified the target file"
+grep -Fq 'must not be a symlink' "$WORK/symlink.log" ||
+  fail "symlinked lock path did not produce a clear diagnostic"
+pass "installer rejects symlinked lock paths without touching their targets"
 
 echo "All first-install clean-target guard regressions passed."
