@@ -166,7 +166,7 @@ This baseline is complete; routine maintenance belongs in P8 release qualificati
 
 ## Owner-confirmed product requirements — 2026-12-03
 
-These requirements define the intended product; they do not describe capabilities already implemented. The detailed decision register and unresolved questions remain in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).
+These requirements define the intended product; they do not describe capabilities already implemented. Owner-approved scope and unresolved decisions are maintained in this backlog's Owner decisions, Deferred requirements and open issue sections.
 
 - **Fleet-wide management:** Euryphos is an overarching corporate endpoint-management platform for low-latency querying, insight, issue remediation and controlled fleet-wide changes. It must be able to retrieve broad OS-specific facts, not only a fixed short inventory list.
 - **Device records and optional groups:** every successfully enrolled device is a connected fleet record in its own right. Groups are optional collections—static or rule-based—that make it easier to target policies, information queries/questions and tasks/actions. A device can also be targeted directly. Group membership does not determine connection state or grant permissions; RBAC and per-device authorization remain separate.
@@ -190,7 +190,7 @@ These requirements define the intended product; they do not describe capabilitie
 
 ## Authority and product workflow
 
-Owner decisions and unresolved questions are recorded once in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). Do not duplicate the decision register here.
+This backlog is the canonical requirements and owner-decision register. The Project Handoff is a short operational snapshot; do not duplicate detailed decisions there.
 
 The operator workflow is install, secure, connect, manage and maintain:
 - **Setup:** install, repair and upgrade the supported deployment.
@@ -458,7 +458,7 @@ This is a readiness path, not a claim that the product is production-ready or ca
 
 ## Owner decisions
 
-The authoritative decision register is in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). Do not duplicate it here. P1.6.5.1 still requires owner review of the bootstrap CA/server-leaf trust experience and the ephemeral local Setup certificate UX; implementation is on `main` and the superseded PR #51 is closed.
+This backlog is the authoritative decision register. Issue-specific acceptance criteria remain in their owning GitHub issues. P1.6.5.1 still requires owner review of the bootstrap CA/server-leaf trust experience and the ephemeral local Setup certificate UX; implementation is on `main` and the superseded PR #51 is closed.
 
 ## Suggested implementation sequencing
 
@@ -527,14 +527,14 @@ Required future design/validation:
 
 ## Standing owner working instructions
 
-Follow [PROJECT_HANDOFF.md#consolidated-owner-working-agreement](PROJECT_HANDOFF.md#consolidated-owner-working-agreement) in the server repository. Owner approval labels are mandatory. Do not treat existing code or assistant proposals as approval. Keep routine progress reports concise and include completed, not completed, approval needed, validation and exact documentation links.
+Follow the [Standing owner working instructions](#standing-owner-working-instructions). Owner approval labels are mandatory; existing code or assistant proposals are not approval. Progress reports must distinguish completed, not completed, approval needed and validation.
 
 
 ---
 
 # Owner-approved policy, instruction and authoring requirements — scope reference, not a status checklist (2026-12-03)
 
-This section records owner-approved product scope and deferred choices. It is normative, not a progress checklist: these items define the intended product, but are not all scheduled or implemented. Current status and work order live in P0–P9 and the Current Work Queue. The full decision record is in the Project Handoff. The full numbered decision record and open questions are in [PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions](PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions).
+This section records normative owner-approved scope and deferred choices, not implementation status. Current status and work order live in P0–P9 and the Current Work Queue. This backlog is the canonical decision register; issue-specific acceptance remains in GitHub.
 
 ## Confirmed requirements
 
@@ -587,7 +587,7 @@ Do not start editor implementation or a new package-delivery protocol before the
 
 # Supplemental owner-approved requirements — execution, trust and group reconciliation (2026-12-03)
 
-These are approved requirements and design constraints, not a status checklist or implementation claim. Current status and execution order are maintained in active P0–P9 sections and Current Work Queue. Detailed decisions and open issues: [PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions](PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions), section F.
+These are approved requirements and design constraints, not implementation claims. Current status and order are maintained in P0–P9 and the Current Work Queue; this backlog is the canonical decision register.
 
 ## Confirmed requirements to implement
 
