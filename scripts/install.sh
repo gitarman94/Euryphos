@@ -176,6 +176,22 @@ euryphos_acquire_installer_lock() {
     printf '%s\n' '[euryphos] ERROR: Installer lock file must not be a symlink.' >&2
     return 1
   }
+  # Reject special files before opening: opening a FIFO for append can block
+  # indefinitely, and chmod on a hard link would change the linked inode too.
+  if [[ -e "$lock_file" ]]; then
+    [[ -f "$lock_file" ]] || {
+      printf '%s\n' '[euryphos] ERROR: Existing installer lock path must be a regular file.' >&2
+      return 1
+    }
+    lock_links="$(stat -c '%h' -- "$lock_file")" || {
+      printf '%s\n' '[euryphos] ERROR: Could not verify installer lock file link count.' >&2
+      return 1
+    }
+    [[ "$lock_links" == "1" ]] || {
+      printf '%s\n' '[euryphos] ERROR: Installer lock file must have exactly one hard link.' >&2
+      return 1
+    }
+  fi
   exec 9>>"$lock_file" || {
     printf '%s\n' '[euryphos] ERROR: Could not open the Euryphos installer lock.' >&2
     return 1
@@ -190,6 +206,14 @@ euryphos_acquire_installer_lock() {
   }
   [[ "$lock_owner" == "$EUID" ]] || {
     printf '%s\n' '[euryphos] ERROR: Installer lock file must be owned by the effective user.' >&2
+    return 1
+  }
+  lock_links="$(stat -c '%h' -- "$lock_file")" || {
+    printf '%s\n' '[euryphos] ERROR: Could not verify installer lock file link count.' >&2
+    return 1
+  }
+  [[ "$lock_links" == "1" ]] || {
+    printf '%s\n' '[euryphos] ERROR: Installer lock file must have exactly one hard link.' >&2
     return 1
   }
   chmod 0600 -- "$lock_file" || {
