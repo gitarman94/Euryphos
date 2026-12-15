@@ -227,7 +227,7 @@ func inspectRemoteExistingDeployment(client *ssh.Client, useSudo, useSQLite bool
 	if client == nil {
 		return existingLiveInspection{}, errors.New("remote SSH session is not connected")
 	}
-	output, err := remoteOutputWithTimeout(client, existingLiveInspectionCommand(useSudo, useSQLite), existingLiveInspectionTimeout, existingLiveInspectionOutputLimit)
+	output, err := remoteOutputWithDeadline(client, existingLiveInspectionCommand(useSudo, useSQLite), existingLiveInspectionTimeout, existingLiveInspectionOutputLimit)
 	if err != nil {
 		return existingLiveInspection{}, fmt.Errorf("inspect live Euryphos service, release, storage and health over SSH: %w", err)
 	}
@@ -440,41 +440,8 @@ func (b *boundedOutputBuffer) Write(data []byte) (int, error) {
 	return original, nil
 }
 
-// remoteOutputWithTimeout runs a read-only remote command with a bounded timeout.
+// remoteOutputWithTimeout is retained as a compatibility wrapper. The shared
+// deadline now covers SSH channel creation, exec acknowledgement and execution.
 func remoteOutputWithTimeout(client *ssh.Client, command string, timeout time.Duration, outputLimit int) (string, error) {
-	if client == nil {
-		return "", errors.New("remote SSH session is not connected")
-	}
-	if timeout <= 0 || outputLimit < 1 {
-		return "", errors.New("invalid remote inspection limits")
-	}
-	session, err := client.NewSession()
-	if err != nil {
-		return "", err
-	}
-	defer session.Close()
-	stdout := &boundedOutputBuffer{limit: outputLimit}
-	stderr := &boundedOutputBuffer{limit: outputLimit}
-	session.Stdout = stdout
-	session.Stderr = stderr
-	if err := session.Start(command); err != nil {
-		return "", err
-	}
-	done := make(chan error, 1)
-	go func() { done <- session.Wait() }()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case waitErr := <-done:
-		if stdout.exceeded || stderr.exceeded {
-			return "", errors.New("remote inspection response exceeded its output limit")
-		}
-		if waitErr != nil {
-			return "", errors.New("remote inspection command failed")
-		}
-		return stdout.buffer.String(), nil
-	case <-timer.C:
-		_ = session.Close()
-		return "", errors.New("remote inspection timed out")
-	}
+	return remoteOutputWithDeadline(client, command, timeout, outputLimit)
 }
