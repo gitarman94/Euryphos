@@ -154,18 +154,6 @@ Staging must never replace or revoke the active endpoint identity. Keep endpoint
 
 **Acceptance:** prove direct targeting without group membership, overlapping/empty groups, membership changes, RBAC denial, cross-device denial, installer bootstrap and disconnect/restart recovery.
 
-### P0.7 — Documentation and sequencing — COMPLETE FOR THIS PASS
-
-Active status and remaining work are kept here. Merged implementation and CI history stays in GitHub; current source boundaries and continuation notes stay in Project Handoff. Owner-approved requirements below remain normative and are not removed as completed work.
-
-### P0.8 — FOSS SBOM and software supply-chain gates — BASELINE COMPLETE
-
-**Implemented on both repositories' main branches:** pinned Syft generates SPDX and CycloneDX SBOMs; Grant enforces the explicit FOSS license policy; govulncheck scans Go dependencies; release/CI artifacts retain reports. Tool downloads and versions are pinned/verified and unknown or disallowed license findings fail the gate. The Agent and Server workflows run these checks as required CI jobs.
-
-**Maintenance and release follow-up:** review dependency/tool updates regularly, keep transitive-license evidence current, review vulnerability findings, and verify signed provenance against actual tagged release artifacts. Grype remains conditional on owner-approved/commercially compatible vulnerability feeds. Do not install scanner tools on managed endpoints or transmit private customer inventory to third-party scanners.
-
-This baseline is complete; routine maintenance belongs in P8 release qualification, not as an unstarted P0 implementation task.
-
 ## Owner-confirmed product requirements — 2026-12-03
 
 These requirements define the intended product; they do not describe capabilities already implemented. Owner-approved scope and unresolved decisions are maintained in this backlog's Owner decisions, Deferred requirements and open issue sections.
@@ -212,6 +200,8 @@ The operator workflow is install, secure, connect, manage and maintain:
 - Preserve project constraints: Go-first, SQLite, Debian 13 Proxmox reference deployment, separate Agent repository, no required Docker Compose/PostgreSQL, no unapproved live/destructive changes and explicit recovery.
 
 ## Implemented baseline — concise reference
+
+Both repositories' main branches run pinned Syft SPDX/CycloneDX SBOM generation, Grant FOSS license enforcement and govulncheck; reports are retained by CI. Keep tool/dependency evidence current and review signed provenance against actual tagged release artifacts. Do not install scanners on managed endpoints or send private inventory to third-party scanners.
 
 Server and Agent main branches already contain the following foundations; do not recreate them:
 - HTTPS-only Server UI/API/Setup ingress; PKI identities, protected key storage and staged certificate operations.
