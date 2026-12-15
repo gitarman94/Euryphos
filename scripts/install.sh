@@ -31,7 +31,7 @@ die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
 # own transaction locks and repository signature verification; all Euryphos
 # release/config/data/service mutations remain behind the shared flock lock.
 euryphos_ensure_lock_dependencies() {
-  local os_release="/etc/os-release"
+  local os_release="${1:-/etc/os-release}"
   local os_id=""
   local need_flock=0 need_stat=0 need_dnf=0
   local -a packages=()
