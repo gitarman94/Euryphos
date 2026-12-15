@@ -899,6 +899,14 @@ func remoteOutputWithDeadline(client *ssh.Client, command string, timeout time.D
 	}
 }
 
+ 
+// remoteOutputWithTimeout preserves the shared Setup inspection API for
+// upgrade, backup and recovery callers. The whole SSH exchange is now bounded,
+// including channel creation and exec acknowledgement.
+func remoteOutputWithTimeout(client *ssh.Client, command string, timeout time.Duration, outputLimit int) (string, error) {
+	return remoteOutputWithDeadline(client, command, timeout, outputLimit)
+}
+
 // closeTargetLocked closes the target SSH connection while holding its state lock.
 func (a *setupApp) closeTargetLocked() {
 	a.plan = nil
