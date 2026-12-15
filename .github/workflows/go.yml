@@ -504,6 +504,51 @@ jobs:
       - name: Qualify hybrid SSH and composite signatures against OpenSSH 10.6p1
         run: bash scripts/test-openssh-pqc.sh
 
+  installer-lock-prerequisites:
+    name: Installer lock prerequisites (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: Debian 13 slim
+            image: debian:13-slim
+          - target: RHEL 9 UBI minimal
+            image: registry.access.redhat.com/ubi9/ubi-minimal
+          - target: RHEL 10 UBI minimal
+            image: registry.access.redhat.com/ubi10/ubi-minimal
+          - target: Rocky Linux 9 minimal
+            image: rockylinux:9-minimal
+          - target: Rocky Linux 10 minimal
+            image: rockylinux:10-minimal
+          - target: AlmaLinux 9 minimal
+            image: almalinux/9-minimal
+          - target: AlmaLinux 10 minimal
+            image: almalinux/10-minimal
+    steps:
+      - name: Verify flock/stat presence, secure lock mode and non-blocking semantics
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm "$IMAGE" sh -ec '
+            command -v flock >/dev/null
+            command -v stat >/dev/null
+            lock_dir="$(mktemp -d)"
+            chmod 0700 "$lock_dir"
+            exec 9>"$lock_dir/lock"
+            chmod 0600 "$lock_dir/lock"
+            flock -n 9
+            if flock -n "$lock_dir/lock" -c true; then
+              echo "flock failed to reject a competing lock holder" >&2
+              exit 1
+            fi
+            test "$(stat -c "%u %a" "$lock_dir/lock")" = "0 600"
+            exec 9>&-
+            rm -rf "$lock_dir"
+            echo "PASS: flock and stat are available; lock file is root-owned mode 0600 and flock is exclusive/non-blocking"
+          '
+
   supply-chain:
     runs-on: ubuntu-latest
     timeout-minutes: 45
