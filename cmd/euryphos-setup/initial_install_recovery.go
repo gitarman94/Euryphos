@@ -328,6 +328,7 @@ func parseInitialInstallArtifactInspectionOutput(output string) ([]string, error
 	}
 	return artifacts, nil
 }
+
 func inspectInitialInstallArtifactsWithTimeout(client *ssh.Client, useSudo bool, timeout time.Duration) ([]string, error) {
 	if client == nil {
 		return nil, errors.New("remote SSH session is not connected")
