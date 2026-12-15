@@ -147,7 +147,7 @@ awk '
   capture && /^}$/ { capture = 0; print "" }
 ' "$ROOT/scripts/install.sh" > "$WORK/installer-lock-function.sh"
 [[ -s "$WORK/installer-lock-function.sh" ]] || fail "installer lock function could not be extracted"
-log() { printf 'TESTLOG: %s\\n' "$*" >&2; }
+log() { printf 'TESTLOG: %s\n' "$*" >&2; }
 source "$WORK/installer-lock-function.sh"
 
 # Exercise the production pre-lock dependency bootstrap on a minimal
@@ -199,6 +199,7 @@ MOCK
 printf 'ID=rocky\nVERSION_ID=9.5\n' > "$rocky_root/os-release"
 export MOCK_BIN_ROCKY="$rocky_bin"
 export MOCK_PKG_LOG_ROCKY="$rocky_root/package-manager.log"
+export MOCK_CHMOD="$mock_chmod"
 : > "$MOCK_PKG_LOG_ROCKY"
 PATH="$rocky_bin" euryphos_ensure_lock_dependencies "$rocky_root/os-release" ||
   fail "Rocky minimal DNF frontend bootstrap did not complete"
