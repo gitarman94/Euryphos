@@ -410,6 +410,17 @@ func (c *setupCloseTrackingCloser) Close() error {
 	return nil
 }
 
+func TestSetupMuxRegistersAllRoutesWithoutPatternConflict(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	app := newSetupApp("setup-mux-test-token")
+	defer app.close()
+
+	mux := newSetupMux(app)
+	if mux == nil {
+		t.Fatal("Setup route constructor returned a nil ServeMux")
+	}
+}
+
 func TestServeSetupUICleansAppWhenListenerFails(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
