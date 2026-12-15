@@ -20,10 +20,109 @@ NATS_VERSION="2.15.3"
 NATS_COMPONENTS_DIR="${INSTALL_ROOT}/components/nats"
 NATS_VERSION_DIR="${NATS_COMPONENTS_DIR}/v${NATS_VERSION}"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-12-15.2"
+INSTALLER_REVISION="2026-12-15.3"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
+
+# Ensure the lock binary exists before attempting to serialize Euryphos work.
+# The only permitted pre-lock mutation is a narrowly-scoped package-manager
+# transaction to install lock prerequisites. APT/DNF/microdnf provide their
+# own transaction locks and repository signature verification; all Euryphos
+# release/config/data/service mutations remain behind the shared flock lock.
+euryphos_ensure_lock_dependencies() {
+  local os_release="/etc/os-release"
+  local os_id=""
+  local need_flock=0 need_stat=0 need_dnf=0
+  local -a packages=()
+
+  [[ -r "$os_release" ]] || {
+    printf '%s\n' '[euryphos] ERROR: Cannot read /etc/os-release to bootstrap installer lock prerequisites.' >&2
+    return 1
+  }
+  # os-release is the OS-supplied, shell-compatible platform metadata.
+  . "$os_release"
+  os_id="${ID:-}"
+  os_id="${os_id,,}"
+
+  command -v flock >/dev/null 2>&1 || need_flock=1
+  command -v stat >/dev/null 2>&1 || need_stat=1
+  case "$os_id" in
+    rhel|rocky|almalinux)
+      command -v dnf >/dev/null 2>&1 || need_dnf=1
+      ;;
+  esac
+
+  if (( need_flock == 0 && need_stat == 0 && need_dnf == 0 )); then
+    return 0
+  fi
+
+  (( need_flock == 0 )) || packages+=("util-linux")
+  (( need_stat == 0 )) || packages+=("coreutils")
+
+  case "$os_id" in
+    debian)
+      command -v apt-get >/dev/null 2>&1 || {
+        printf '%s\n' '[euryphos] ERROR: apt-get is required to bootstrap missing lock prerequisites on Debian.' >&2
+        return 1
+      }
+      if (( ${#packages[@]} > 0 )); then
+        log "Bootstrapping only installer lock prerequisites with APT before the Euryphos mutex; APT's transaction lock protects this package operation."
+        apt-get update || {
+          printf '%s\n' '[euryphos] ERROR: APT metadata refresh failed while bootstrapping installer lock prerequisites.' >&2
+          return 1
+        }
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}" || {
+          printf '%s\n' '[euryphos] ERROR: APT could not install the installer lock prerequisites.' >&2
+          return 1
+        }
+      fi
+      ;;
+    rhel|rocky|almalinux)
+      if command -v dnf >/dev/null 2>&1; then
+        if (( ${#packages[@]} > 0 )); then
+          log "Bootstrapping only installer lock prerequisites with DNF before the Euryphos mutex; DNF's transaction lock protects this package operation."
+          dnf install -y --setopt=gpgcheck=1 "${packages[@]}" || {
+            printf '%s\n' '[euryphos] ERROR: DNF could not install the installer lock prerequisites.' >&2
+            return 1
+          }
+        fi
+      elif command -v microdnf >/dev/null 2>&1; then
+        # RHEL/Alma minimal images carry microdnf rather than dnf. Install the
+        # DNF frontend required by the existing adapter along with util-linux.
+        packages+=("dnf")
+        log "Bootstrapping DNF and installer lock prerequisites with microdnf before the Euryphos mutex; microdnf's RPM transaction lock protects this package operation."
+        microdnf install -y "${packages[@]}" || {
+          printf '%s\n' '[euryphos] ERROR: microdnf could not install DNF and the installer lock prerequisites.' >&2
+          return 1
+        }
+      else
+        printf '%s\n' '[euryphos] ERROR: Neither dnf nor microdnf is available to bootstrap RHEL-family installer lock prerequisites.' >&2
+        return 1
+      fi
+      ;;
+    *)
+      printf '[euryphos] ERROR: No safe package-manager bootstrap is defined for OS ID %s; refusing to run without installer lock prerequisites.\n' "$os_id" >&2
+      return 1
+      ;;
+  esac
+
+  command -v flock >/dev/null 2>&1 || {
+    printf '%s\n' '[euryphos] ERROR: Package bootstrap completed without providing flock (util-linux).' >&2
+    return 1
+  }
+  command -v stat >/dev/null 2>&1 || {
+    printf '%s\n' '[euryphos] ERROR: Package bootstrap completed without providing stat (coreutils).' >&2
+    return 1
+  }
+  if [[ "$os_id" == "rhel" || "$os_id" == "rocky" || "$os_id" == "almalinux" ]]; then
+    command -v dnf >/dev/null 2>&1 || {
+      printf '%s\n' '[euryphos] ERROR: RHEL-family package bootstrap completed without providing the required dnf frontend.' >&2
+      return 1
+    }
+  fi
+}
+
 
 # Acquire the shared host-wide installer mutex. The lock directory must be
 # owned by the effective user and not writable by group/other, preventing an
@@ -659,6 +758,11 @@ remove_installation() {
 
 
 [[ "${EUID}" -eq 0 ]] || die "Run as root inside a supported Linux server."
+
+# The package manager's own transaction lock is used only when a pristine
+# minimal OS image lacks flock (or the DNF frontend needed later). No Euryphos
+# release/config/data/service mutation occurs until the shared mutex is held.
+euryphos_ensure_lock_dependencies "/etc/os-release" || die "Could not safely bootstrap installer lock prerequisites."
 
 # Every mutating installer mode shares one fail-closed, non-blocking mutex.
 # Validate the root-owned runtime path and reject symlinks before opening it.
