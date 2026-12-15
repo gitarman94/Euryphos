@@ -17,6 +17,15 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
+type timeoutTestCloser struct {
+	closed bool
+}
+
+func (c *timeoutTestCloser) Close() error {
+	c.closed = true
+	return nil
+}
+
 func TestRemoteOutputWithTimeoutClosesStalledSSHSession(t *testing.T) {
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -90,8 +99,10 @@ func TestRemoteOutputWithTimeoutClosesStalledSSHSession(t *testing.T) {
 	client := ssh.NewClient(clientConn, channels, requests)
 	t.Cleanup(func() { _ = client.Close() })
 
+	authCloser := &timeoutTestCloser{}
 	target := &targetConnection{
 		client: client,
+		authCloser: authCloser,
 		state: targetState{
 			Host: "server.example.test", Port: 22, Username: "root",
 			Fingerprint: "SHA256:verified-target", Connected: true,
@@ -108,6 +119,9 @@ func TestRemoteOutputWithTimeoutClosesStalledSSHSession(t *testing.T) {
 	}
 	if target.state.Fingerprint != "SHA256:verified-target" || app.target != target {
 		t.Fatal("timeout must retain the original verified target identity for safe reconnect")
+	}
+	if !authCloser.closed || target.authCloser != nil {
+		t.Fatal("timeout must release and clear workstation SSH authentication resources")
 	}
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("remote command timeout took %s; expected prompt cancellation", elapsed)
