@@ -34,7 +34,7 @@ The clean-install path has two stages:
 
 **NATS is mandatory.** A base installer exit code is not a completed or Ready Euryphos deployment. The README's direct `curl | bash` development example is not a substitute for this Setup sequence.
 
-The target installer serializes every mutating action with the host-wide non-blocking lock `/run/lock/euryphos-installer.lock`. It requires `flock` and `stat`, verifies that the lock directory is owned by the effective user and is not group/world-writable, rejects symlinked lock paths, and keeps the lock file owner-only (`0600`). A concurrent operation or unsafe lock path must stop the installer before bootstrap or host mutation; do not remove the lock file or bypass the check to force progress. The lock is released automatically when the installer process exits.
+The target installer serializes every mutating action with the host-wide non-blocking lock `/run/lock/euryphos-installer.lock`. It requires `flock` and `stat`, verifies that the lock directory is owned by the effective user and is not group/world-writable, rejects symlinked lock paths, and keeps the lock file owner-only (`0600`). A concurrent operation or unsafe lock path must stop the installer before bootstrap or host mutation; do not remove the lock file or bypass the check to force progress. The lock-owning parent shell waits for the installer worker and retains the lock for the complete operation; the worker closes the lock descriptor before starting helper/build/service child processes so they cannot accidentally retain it. The lock is released automatically when the installer exits.
 
 ## 2. Qualification target and network preparation
 
