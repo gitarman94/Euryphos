@@ -17,6 +17,96 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
+func TestRemoteOutputWithTimeoutClosesStalledSSHSession(t *testing.T) {
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate test SSH host key: %v", err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(privateKey)
+	if err != nil {
+		t.Fatalf("create test SSH host signer: %v", err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen for stalled SSH test server: %v", err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+
+	serverConfig := &ssh.ServerConfig{NoClientAuth: true}
+	serverConfig.AddHostKey(hostSigner)
+	serverSessionClosed := make(chan struct{})
+	serverErrors := make(chan error, 1)
+	go func() {
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			serverErrors <- acceptErr
+			return
+		}
+		serverConn, channels, requests, handshakeErr := ssh.NewServerConn(conn, serverConfig)
+		if handshakeErr != nil {
+			serverErrors <- handshakeErr
+			_ = conn.Close()
+			return
+		}
+		go ssh.DiscardRequests(requests)
+		for newChannel := range channels {
+			if newChannel.ChannelType() != "session" {
+				_ = newChannel.Reject(ssh.UnknownChannelType, "session channels only")
+				continue
+			}
+			channel, channelRequests, acceptChannelErr := newChannel.Accept()
+			if acceptChannelErr != nil {
+				serverErrors <- acceptChannelErr
+				continue
+			}
+			go func() {
+				defer channel.Close()
+				for request := range channelRequests {
+					// Accept exec but deliberately never send exit-status or
+					// close the channel. This models a stalled remote NSS call.
+					if request.Type == "exec" {
+						_ = request.Reply(true, nil)
+					} else {
+						_ = request.Reply(false, nil)
+					}
+				}
+				close(serverSessionClosed)
+			}()
+		}
+		_ = serverConn.Wait()
+	}()
+
+	rawConn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatalf("connect to stalled SSH test server: %v", err)
+	}
+	clientConn, channels, requests, err := ssh.NewClientConn(rawConn, listener.Addr().String(), &ssh.ClientConfig{
+		User:            "setup-timeout-test",
+		HostKeyCallback: ssh.FixedHostKey(hostSigner.PublicKey()),
+	})
+	if err != nil {
+		t.Fatalf("establish test SSH client: %v", err)
+	}
+	client := ssh.NewClient(clientConn, channels, requests)
+	t.Cleanup(func() { _ = client.Close() })
+
+	started := time.Now()
+	_, err = remoteOutputWithTimeout(client, "sleep indefinitely", 50*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "timed out after 50ms") {
+		t.Fatalf("stalled remote command error = %v, want timeout", err)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("remote command timeout took %s; expected prompt cancellation", elapsed)
+	}
+	select {
+	case <-serverSessionClosed:
+	case serverErr := <-serverErrors:
+		t.Fatalf("SSH test server failed before session cancellation: %v", serverErr)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed-out remote command did not close its SSH session")
+	}
+}
+
 func TestKnownHostCallbackCapturesOnlyVerifiedFingerprint(t *testing.T) {
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
