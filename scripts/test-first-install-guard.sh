@@ -122,6 +122,58 @@ grep -Fq 'euryphos_assert_clean_first_install_target || die' "$ROOT/scripts/inst
   fail "all install-sequence modes except the explicit preserve-data upgrade path must be guarded"
 ! grep -Fq 'if [[ "$MODE" == "install" ]]; then' "$ROOT/scripts/install.sh" ||
   fail "the old literal-install-only guard must not remain"
+
+# Keep the public installer modes explicit. A direct "upgrade" argument must
+# fail before mutation; preserving reinstall is the only supported upgrade path.
+grep -Fq 'install|reset-password|restore-database|uninstall|reinstall)' "$ROOT/scripts/install.sh" ||
+  fail "public installer action allow-list changed; review direct upgrade rejection"
+grep -Fq 'elif [[ "$MODE" == "reinstall" && "${2:-}" == "--preserve-data" ]]; then' "$ROOT/scripts/install.sh" ||
+  fail "preserve-data reinstall no longer selects the internal upgrade path"
+grep -Fq 'MODE="upgrade"' "$ROOT/scripts/install.sh" ||
+  fail "preserve-data reinstall no longer selects the internal upgrade path"
+grep -Fq '  confirm_upgrade_window' "$ROOT/scripts/install.sh" ||
+  fail "preserve-data reinstall does not require its explicit maintenance approval"
+
+# Destructive reinstall must confirm, fully remove the prior data, and only
+# then become a clean install. The clean-target guard still runs afterward.
+awk '
+  /elif \\[\\[ "\$MODE" == "reinstall" && "\$\{2:-\}" == "--purge" \\]\\]; then/ { start = NR }
+  /confirm_data_purge/ && start && !confirm { confirm = NR }
+  /remove_installation 1/ && start && !remove { remove = NR }
+  /MODE="install"/ && start && !mode { mode = NR }
+  /ui_warn "Starting a clean installation/ && start { finish = NR }
+  END {
+    if (!start || !confirm || !remove || !mode || !finish ||
+        !(start < confirm && confirm < remove && remove < mode && mode < finish)) exit 1
+  }
+' "$ROOT/scripts/install.sh" ||
+  fail "purge reinstall must confirm data deletion, remove the old deployment, and only then enter clean-install mode"
+
+# Uninstall has distinct non-purge and purge semantics; both remain testable
+# from the pinned source checkout after the binary installation is removed.
+grep -Fq '    remove_installation 0' "$ROOT/scripts/install.sh" ||
+  fail "non-purge uninstall no longer preserves configuration/data"
+grep -Fq '    confirm_data_purge' "$ROOT/scripts/install.sh" ||
+  fail "purge uninstall no longer requires destructive confirmation"
+grep -Fq '    remove_installation 1' "$ROOT/scripts/install.sh" ||
+  fail "purge uninstall no longer removes the deployment and its data"
+grep -Fq 'Configuration, local accounts, device credentials, SQLite database, backups, and both service accounts were preserved.' "$ROOT/scripts/install.sh" ||
+  fail "non-purge uninstall no longer documents its preserved-state contract"
+grep -Fq 'rm -rf -- "$CONFIG_DIR" "$DATA_DIR" /var/lib/nats' "$ROOT/scripts/install.sh" ||
+  fail "purge removal no longer removes the protected configuration, database and NATS data paths"
+
+# Restore is a separately validated mode. It requires a timestamped verified
+# backup name and retains a pre-restore snapshot for health-check rollback.
+grep -Fq 'restore-database)' "$ROOT/scripts/install.sh" ||
+  fail "restore-database is not exposed as a distinct installer mode"
+grep -Fq 'restore_database "$@"' "$ROOT/scripts/install.sh" ||
+  fail "restore-database mode does not invoke the guarded restore transaction"
+grep -Fq 'local rollback_name' "$ROOT/scripts/install.sh" ||
+  fail "database restore does not retain a rollback snapshot name"
+grep -Fq 'Automatic database rollback failed.' "$ROOT/scripts/install.sh" ||
+  fail "database restore no longer fails closed when health-check rollback fails"
+pass "installer mode contract preserves explicit upgrade, restore, purge-reinstall and uninstall semantics"
+
 awk '
   /euryphos_assert_clean_first_install_target \|\| die/ {
     count++
