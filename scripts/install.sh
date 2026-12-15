@@ -795,12 +795,10 @@ euryphos_ensure_lock_dependencies "/etc/os-release" || die "Could not safely boo
 INSTALLER_LOCK_FILE="/run/euryphos-installer.lock"
 euryphos_acquire_installer_lock "$INSTALLER_LOCK_FILE" || exit 1
 
-# Keep FD 9 (the lock) in this parent shell only. The worker subshell closes
-# it immediately so helper/build/systemctl children cannot accidentally retain
-# the lock after the installer body has exited.
-(
-  exec 9>&-
-
+# Keep FD 9 open in this installer shell. Active child processes inherit
+# the same locked open-file description, so if this shell is interrupted while
+# a synchronous operation continues, that child keeps the host-wide mutex.
+# The installer and sourced helper audit found no detached/background work.
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 bootstrap_deployment_helpers
 trap '[[ -z "${BOOTSTRAP_DIR:-}" ]] || rm -rf -- "$BOOTSTRAP_DIR"' EXIT
@@ -1769,4 +1767,3 @@ log "Service status: systemctl status $SERVICE"
 log "Logs: journalctl -u $SERVICE -f"
 show_web_access
 offer_container_reboot
-)
