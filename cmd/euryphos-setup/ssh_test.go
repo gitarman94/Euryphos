@@ -91,9 +91,9 @@ func TestRemoteOutputWithTimeoutClosesStalledSSHSession(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	started := time.Now()
-	_, err = remoteOutputWithTimeout(client, "sleep indefinitely", 50*time.Millisecond)
+	_, err = inspectInitialInstallArtifactsWithTimeout(client, false, 50*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "timed out after 50ms") {
-		t.Fatalf("stalled remote command error = %v, want timeout", err)
+		t.Fatalf("stalled first-install artifact inspection error = %v, want timeout", err)
 	}
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("remote command timeout took %s; expected prompt cancellation", elapsed)
