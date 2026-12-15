@@ -117,7 +117,6 @@ func TestSetupDeploymentManifestRejectsInvalidIdentityGraph(t *testing.T) {
 	}
 }
 
-
 func TestInspectRemoteDeploymentManifestRejectsOversizedSSHOutput(t *testing.T) {
 	fixture := &firstInstallSSHFixture{
 		manifestOutput: []byte(strings.Repeat("X", setupRemoteManifestInspectionOutputLimit+1)),
