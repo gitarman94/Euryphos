@@ -12,11 +12,11 @@ import (
 )
 
 const (
-	setupRemoteManifestPath = "/var/lib/euryphos/deployment/manifest.json"
-	setupRemoteManifestMax  = 1 << 20
-	setupRemoteManifestInspectionTimeout = 2 * time.Minute
+	setupRemoteManifestPath                  = "/var/lib/euryphos/deployment/manifest.json"
+	setupRemoteManifestMax                   = 1 << 20
+	setupRemoteManifestInspectionTimeout     = 2 * time.Minute
 	setupRemoteManifestInspectionOutputLimit = setupRemoteManifestMax + 4096
-	setupManifestMetaMarker = "__EURYPHOS_MANIFEST_META__="
+	setupManifestMetaMarker                  = "__EURYPHOS_MANIFEST_META__="
 )
 
 type setupDeploymentManifest struct {
