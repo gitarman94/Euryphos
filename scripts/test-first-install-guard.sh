@@ -181,6 +181,35 @@ grep -Fxq 'install -y util-linux dnf' "$MOCK_PKG_LOG" ||
 pass "minimal RHEL bootstrap installs util-linux and DNF via microdnf before taking the Euryphos lock"
 unset MOCK_BIN MOCK_PKG_LOG MOCK_CHMOD
 
+# Rocky minimal already supplies flock but not the full DNF frontend. The
+# production helper must still call microdnf to install dnf in that case.
+rocky_root="$WORK/rocky-lock-bootstrap"
+rocky_bin="$rocky_root/bin"
+mkdir -p "$rocky_bin"
+ln -s "$mock_stat" "$rocky_bin/stat"
+printf '#!/bin/sh\nexit 0\n' > "$rocky_bin/flock"
+"$mock_chmod" 0755 "$rocky_bin/flock"
+cat > "$rocky_bin/microdnf" <<MOCK
+#!$mock_bash
+printf '%s\n' "\$*" >> "\$MOCK_PKG_LOG_ROCKY"
+printf '#!/bin/sh\nexit 0\n' > "\$MOCK_BIN_ROCKY/dnf"
+"\$MOCK_CHMOD" 0755 "\$MOCK_BIN_ROCKY/dnf"
+MOCK
+"$mock_chmod" 0755 "$rocky_bin/microdnf"
+printf 'ID=rocky\nVERSION_ID=9.5\n' > "$rocky_root/os-release"
+export MOCK_BIN_ROCKY="$rocky_bin"
+export MOCK_PKG_LOG_ROCKY="$rocky_root/package-manager.log"
+: > "$MOCK_PKG_LOG_ROCKY"
+PATH="$rocky_bin" euryphos_ensure_lock_dependencies "$rocky_root/os-release" ||
+  fail "Rocky minimal DNF frontend bootstrap did not complete"
+grep -Fxq 'install -y dnf' "$MOCK_PKG_LOG_ROCKY" ||
+  fail "Rocky minimal bootstrap did not install only the missing DNF frontend"
+[[ -x "$rocky_bin/flock" && -x "$rocky_bin/dnf" ]] ||
+  fail "Rocky minimal bootstrap did not preserve flock and provision dnf"
+pass "Rocky minimal bootstrap installs DNF with microdnf when flock already exists"
+unset MOCK_BIN_ROCKY MOCK_PKG_LOG_ROCKY
+
+
 
 grep -Fq 'flock -n 9' "$ROOT/scripts/install.sh" ||
   fail "installer does not acquire a non-blocking exclusive lock"
