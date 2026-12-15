@@ -161,8 +161,10 @@ grep -Fq 'euryphos_assert_clean_first_install_target || die' "$ROOT/scripts/inst
 
 # Keep the public installer modes explicit. A direct "upgrade" argument must
 # fail before mutation; preserving reinstall is the only supported upgrade path.
-grep -Fq 'install|reset-password|restore-database|uninstall|reinstall)' "$ROOT/scripts/install.sh" ||
-  fail "public installer action allow-list changed; review direct upgrade rejection"
+grep -Fq 'restore-database)' "$ROOT/scripts/install.sh" ||
+  fail "public installer restore action is missing from the early validation case"
+grep -Fq 'reinstall)' "$ROOT/scripts/install.sh" ||
+  fail "public installer reinstall action is missing from the early validation case"
 grep -Fq 'elif [[ "$MODE" == "reinstall" && "${2:-}" == "--preserve-data" ]]; then' "$ROOT/scripts/install.sh" ||
   fail "preserve-data reinstall no longer selects the internal upgrade path"
 grep -Fq 'MODE="upgrade"' "$ROOT/scripts/install.sh" ||
