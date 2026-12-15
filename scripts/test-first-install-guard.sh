@@ -234,16 +234,11 @@ awk '
 
 awk '
   /euryphos_acquire_installer_lock "\$INSTALLER_LOCK_FILE"/ { acquire = NR }
-  /^[(]$/ { worker = NR }
-  /exec 9>&-/ { close_fd = NR }
   /bootstrap_deployment_helpers$/ { bootstrap = NR }
-  END {
-    if (!acquire || !worker || !close_fd || !bootstrap ||
-        acquire >= worker || worker >= close_fd || close_fd >= bootstrap) exit 1
-  }
-' "$ROOT/scripts/install.sh" || fail "installer worker must close the parent-held lock descriptor before bootstrap"
-awk 'NF { last = $0 } END { if (last != ")") exit 1 }' "$ROOT/scripts/install.sh" ||
-  fail "installer worker subshell must be closed at end of file"
+  END { if (!acquire || !bootstrap || acquire >= bootstrap) exit 1 }
+' "$ROOT/scripts/install.sh" || fail "installer must acquire the mutex before helper bootstrap"
+grep -Fq 'exec 9>&-' "$ROOT/scripts/install.sh" &&
+  fail "installer must not close the mutex descriptor before active operations complete"
 
 # Exercise safe acquisition, owner/mode, mutual exclusion, worker descriptor
 # isolation, and release using a private test directory.
@@ -262,23 +257,63 @@ grep -Fq 'already running' "$WORK/lock-contention.log" || {
   fail "lock contention did not produce an actionable diagnostic"
 }
 
-# Match the production parent/worker boundary: close FD 9 in the worker only.
-# The parent must retain the lock while ordinary descendants see no lock fd.
-(
-  exec 9>&-
-  [[ ! -e "/proc/${BASHPID}/fd/9" ]] || exit 1
-  bash -c '[[ ! -e "/proc/${BASHPID}/fd/9" ]]' || exit 1
-) || fail "worker process tree inherited the installer lock descriptor"
-if bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$lock_file" >"$WORK/parent-lock.log" 2>&1; then
-  fail "closing the worker descriptor also released the parent's lock"
-fi
-grep -Fq 'already running' "$WORK/parent-lock.log" ||
-  fail "parent lost its installer lock while worker ran"
-
 exec 9>&-
 bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$lock_file" ||
   fail "installer lock was not released after its owning process exited"
-pass "production installer lock enforces exclusive non-blocking ownership, descriptor isolation and release"
+pass "production installer lock enforces exclusive non-blocking ownership and release"
+
+# Verify the lock survives owner-shell interruption while an active child
+# operation continues. The child inherits FD 9 and must keep the flock alive.
+interrupt_lock_dir="$WORK/interrupted-lock"
+mkdir -m 0700 "$interrupt_lock_dir"
+interrupt_lock_file="$interrupt_lock_dir/lock"
+holder_started="$WORK/holder-started"
+holder_finished="$WORK/holder-finished"
+holder_child_pid="$WORK/holder-child.pid"
+holder_script="$WORK/lock-holder.sh"
+cat > "$holder_script" <<'HOLDER'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+source "$1"
+euryphos_acquire_installer_lock "$2"
+bash -c 'printf started > "$1"; sleep 3; printf finished > "$2"' _ "$3" "$4" &
+printf '%s\\n' "$!" > "$5"
+wait "$!"
+HOLDER
+chmod 0700 "$holder_script"
+bash "$holder_script" "$WORK/installer-lock-function.sh" "$interrupt_lock_file" "$holder_started" "$holder_finished" "$holder_child_pid" &
+holder_pid=$!
+for attempt in {1..100}; do
+  [[ -e "$holder_started" && -s "$holder_child_pid" ]] && break
+  sleep 0.05
+done
+[[ -e "$holder_started" && -s "$holder_child_pid" ]] || {
+  kill -KILL "$holder_pid" 2>/dev/null || true
+  fail "lock-holder child did not start"
+}
+kill -TERM "$holder_pid" 2>/dev/null || true
+wait "$holder_pid" 2>/dev/null || true
+sleep 0.1
+if bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$interrupt_lock_file" >"$WORK/interrupted-contention.log" 2>&1; then
+  fail "installer lock was released when its owner shell was interrupted while a child continued"
+fi
+grep -Fq 'already running' "$WORK/interrupted-contention.log" ||
+  { cat "$WORK/interrupted-contention.log" >&2; fail "interrupted-owner lock contention did not produce the expected diagnostic"; }
+for attempt in {1..100}; do
+  [[ -e "$holder_finished" ]] && break
+  sleep 0.05
+done
+[[ -e "$holder_finished" ]] || fail "active child did not finish after owner-shell interruption"
+released=0
+for attempt in {1..100}; do
+  if bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$interrupt_lock_file" >"$WORK/after-interruption.log" 2>&1; then
+    released=1
+    break
+  fi
+  sleep 0.05
+done
+[[ "$released" -eq 1 ]] || { cat "$WORK/after-interruption.log" >&2; fail "lock did not release after the surviving child completed"; }
+pass "installer mutex remains held across owner-shell SIGTERM until active child completion"
 
 # Exercise the exact production lock helper under the real system /run
 # directory. Debian 13 uses sticky/world-writable /run/lock, so the production
