@@ -460,7 +460,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libnss3-tools
-          EURYPHOS_SETUP_BIN="$PWD/euryphos-setup" bash scripts/test-setup-browser.sh
+          python3 -m venv "$RUNNER_TEMP/euryphos-browser-venv"
+          "$RUNNER_TEMP/euryphos-browser-venv/bin/pip" install --disable-pip-version-check --no-input playwright==1.66.0
+          EURYPHOS_SETUP_BIN="$PWD/euryphos-setup" \
+          EURYPHOS_PLAYWRIGHT_PYTHON="$RUNNER_TEMP/euryphos-browser-venv/bin/python" \
+            bash scripts/test-setup-browser.sh
 
       - name: Cross-compile workstation Setup
         run: |
