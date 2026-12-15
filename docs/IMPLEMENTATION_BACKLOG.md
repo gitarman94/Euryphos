@@ -98,6 +98,8 @@ No proprietary cryptography, silent downgrade, automatic classical fallback or i
 - Produce a file-level matrix: aligned/preserve, modify, replace, remove, missing, security concern, test gap, documentation mismatch.
 - Record dependencies and migration/compatibility risks before changing persistent data or public contracts.
 
+**FOSS collector evaluation disposition (#137):** prototype gopsutil first as an optional Go library for common CPU, memory, storage, network and uptime metrics; keep native collectors for SMBIOS/serial, BIOS/chassis, battery, directory/OU, installed software, services and fields with strict platform/freshness semantics. osquery offers broader SQL inventory but adds a separate daemon/extension runtime, packaging/resource burden and Apache/GPL dual-license review; do not make it a production dependency without field parity and measured cost. Fleet is a reference product, not an embedded control plane. step-ca is not a drop-in for the current enforced CRL lifecycle. Salt is a poor fit for the Go/NATS architecture. No collector/runtime dependency is approved by this evaluation; preserve native fallback and run a bounded prototype/measurements before a go/no-go decision.
+
 ### P0.2 — Correct existing architecture and boundaries
 
 **Implemented foundations:** HTTPS-only Server ingress; protected Master/NATS identity and controlled activation/recovery; restricted NATS enrollment; UUID-bound device certificates; outbound device-mTLS WSS and per-device ACLs; durable SQL outbox/encrypted Agent inbox; acceptance, Server-enforced TTL, results/progress and Force Cancel.
@@ -458,7 +460,24 @@ This is a readiness path, not a claim that the product is production-ready or ca
 
 ## Owner decisions
 
-This backlog is the authoritative decision register. Issue-specific acceptance criteria remain in their owning GitHub issues. P1.6.5.1 still requires owner review of the bootstrap CA/server-leaf trust experience and the ephemeral local Setup certificate UX; implementation is on `main` and the superseded PR #51 is closed.
+This is the canonical compact register of unresolved choices. Approved requirements are distinguished from decisions still needed; see the detailed owner-approved requirement sections below.
+
+| Topic | Current decision / unresolved item |
+|---|---|
+| Instruction signing | Approved: additive developer certificates; verify within NotBefore/NotAfter; distribute new public trust material promptly; explicit authenticated revocation overrides validity; cached trust expires at certificate NotAfter. Still open: signing-key custody, issuance approval, rotation/recovery and full offline update semantics. |
+| Delivery TTL | Server-clock enforcement and optional `jobs.delivery_ttl_seconds` are implemented. Owner requirement gives a configurable 5-minute–10-day range; the default and any per-object defaults/retention relationship remain unresolved. |
+| Bootstrap credential (DEC-071) | Bootstrap-only shared credential is approved. Scope, maximum reuse, rotation/overlap, abuse controls, rate limits and quotas still require explicit owner disposition. |
+| CRL lifecycle (#107) | Still needed: maximum accepted CRL age/refresh policy and behavior for already-established sessions after revocation or CRL change. |
+| Policy engine | Language/runtime, triggers, execution context (service/user), conflict/precedence, validate-only versus validate-and-fix, rollback/withdrawal semantics, signing and activation remain unapproved. Do not execute synchronized Policy snapshots. |
+| Approval and administration | Define per-Action/Task approval, second-person approval, MFA step-up, waiver authority, propagation, granular RBAC and directory/federation mapping. |
+| Location/GPS | Default location collection, consent/privacy and precedence between local/admin settings and remote Policy remain undecided. Do not infer a default. |
+| Group reconciliation | Dynamic rule contract is implemented; default sync interval and retry/unknown semantics remain open. A one-hour interval is only a suggestion. |
+| Data at rest | Agent local-state encryption is implemented; Server SQLite/backup encryption beyond filesystem/volume controls needs an owner-approved policy and design. |
+| Recovery identity | Certificate Recovery Safe Mode is approved as behavior; recovery credential, platform key storage, allowlisted actions, stale-CRL behavior and emergency rotation remain design gates. |
+| Assurance and scale | Identify applicable formal assurance profile, numeric performance/availability SLOs, platform/release matrix and supportable topology. >1M endpoints remains an objective, not a capacity claim. |
+| Deployment topology | Current supported profile is all-in-one Master + local SQLite + NATS. Remote DB/broker, multi-Master, clustering and HA require separate approved implementation/qualification; do not expose unsupported choices. |
+
+P1.6.5.1 bootstrap CA/server-leaf trust experience and ephemeral local Setup certificate UX are implemented on main; retain the host/browser trust qualification gates.
 
 ## Suggested implementation sequencing
 
