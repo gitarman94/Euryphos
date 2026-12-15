@@ -835,12 +835,12 @@ func remoteOutput(client *ssh.Client, command string) (string, error) {
 // can block on unavailable NSS, filesystem or system services. Closing the SSH
 // connection interrupts channel setup or command execution; callers treat timeout as an unverified
 // inspection result and must not continue with a mutation.
-func remoteOutputWithDeadline(client *ssh.Client, command string, timeout time.Duration) (string, error) {
+func remoteOutputWithDeadline(client *ssh.Client, command string, timeout time.Duration, outputLimit int) (string, error) {
 	if client == nil {
 		return "", errors.New("remote SSH session is not connected")
 	}
-	if timeout <= 0 {
-		return "", errors.New("remote command timeout must be positive")
+	if timeout <= 0 || outputLimit < 1 {
+		return "", errors.New("remote command timeout and output limit must be positive")
 	}
 
 	type commandResult struct {
@@ -859,17 +859,24 @@ func remoteOutputWithDeadline(client *ssh.Client, command string, timeout time.D
 		}
 		defer session.Close()
 
-		var stdout, stderr bytes.Buffer
-		session.Stdout = &stdout
-		session.Stderr = &stderr
+		stdout := &boundedOutputBuffer{limit: outputLimit}
+		stderr := &boundedOutputBuffer{limit: outputLimit}
+		session.Stdout = stdout
+		session.Stderr = stderr
 		if err := session.Run(command); err != nil {
-			if stderr.Len() > 0 {
-				err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+			if stdout.exceeded || stderr.exceeded {
+				err = errors.New("remote command response exceeded its output limit")
+			} else if stderr.buffer.Len() > 0 {
+				err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.buffer.String()))
 			}
-			done <- commandResult{output: stdout.String(), err: err}
+			done <- commandResult{output: stdout.buffer.String(), err: err}
 			return
 		}
-		done <- commandResult{output: stdout.String()}
+		if stdout.exceeded || stderr.exceeded {
+			done <- commandResult{err: errors.New("remote command response exceeded its output limit")}
+			return
+		}
+		done <- commandResult{output: stdout.buffer.String()}
 	}()
 
 	select {
