@@ -509,7 +509,7 @@ func (a *setupApp) inspectInitialInstall(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	artifacts, err := inspectInitialInstallArtifacts(target.client, target.useSudo)
+	artifacts, err := a.inspectInitialInstallArtifacts(target)
 	if err != nil {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "first-install artifact inspection failed; preserve the remote state and do not retry: " + err.Error()})
 		return
