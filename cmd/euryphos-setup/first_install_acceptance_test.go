@@ -49,6 +49,7 @@ type firstInstallSSHFixture struct {
 	initialInstallArtifacts string
 	initialInstallArtifactsError string
 	initialInstallArtifactsExit uint32
+	manifestOutput []byte
 	liveInspectionResponse string
 	adminRequests        int
 	dropInstallerSession bool
@@ -84,6 +85,9 @@ func (f *firstInstallSSHFixture) execute(command string, input []byte) ([]byte, 
 	case strings.Contains(command, "/api/health"):
 		return []byte(`{"status":"ok"}`), nil, 0
 	case strings.Contains(command, "__EURYPHOS_MANIFEST_META__"):
+		if f.manifestOutput != nil {
+			return append([]byte(nil), f.manifestOutput...), nil, 0
+		}
 		return []byte(setupManifestResponse(
 			validSetupManifestJSON, "euryphos", "600", fmt.Sprint(len(validSetupManifestJSON)),
 		)), nil, 0
