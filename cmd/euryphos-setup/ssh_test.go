@@ -135,6 +135,91 @@ func TestRemoteOutputWithTimeoutClosesStalledSSHSession(t *testing.T) {
 	}
 }
 
+func TestRemoteOutputWithDeadlineRejectsOversizedInspectionOutput(t *testing.T) {
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate test SSH host key: %v", err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(privateKey)
+	if err != nil {
+		t.Fatalf("create test SSH host signer: %v", err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen for oversized-output SSH test server: %v", err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+
+	serverConfig := &ssh.ServerConfig{NoClientAuth: true}
+	serverConfig.AddHostKey(hostSigner)
+	serverErrors := make(chan error, 1)
+	go func() {
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			serverErrors <- acceptErr
+			return
+		}
+		serverConn, channels, requests, handshakeErr := ssh.NewServerConn(conn, serverConfig)
+		if handshakeErr != nil {
+			serverErrors <- handshakeErr
+			_ = conn.Close()
+			return
+		}
+		go ssh.DiscardRequests(requests)
+		for newChannel := range channels {
+			channel, channelRequests, acceptErr := newChannel.Accept()
+			if acceptErr != nil {
+				serverErrors <- acceptErr
+				continue
+			}
+			go func() {
+				defer channel.Close()
+				for request := range channelRequests {
+					if request.Type != "exec" {
+						_ = request.Reply(false, nil)
+						continue
+					}
+					if !request.Reply(true, nil) {
+						serverErrors <- errors.New("client rejected exec request")
+						return
+					}
+					if _, writeErr := channel.Write([]byte(strings.Repeat("X", 4096))); writeErr != nil {
+						serverErrors <- writeErr
+						return
+					}
+					_ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{Status: 0}))
+					return
+				}
+			}()
+		}
+		_ = serverConn.Wait()
+	}()
+
+	rawConn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatalf("connect to oversized-output SSH test server: %v", err)
+	}
+	clientConn, channels, requests, err := ssh.NewClientConn(rawConn, listener.Addr().String(), &ssh.ClientConfig{
+		User:            "setup-output-limit-test",
+		HostKeyCallback: ssh.FixedHostKey(hostSigner.PublicKey()),
+	})
+	if err != nil {
+		t.Fatalf("establish test SSH client: %v", err)
+	}
+	client := ssh.NewClient(clientConn, channels, requests)
+	t.Cleanup(func() { _ = client.Close() })
+
+	_, err = remoteOutputWithDeadline(client, "emit oversized inspection output", time.Second, 64)
+	if err == nil || !strings.Contains(err.Error(), "exceeded its output limit") {
+		t.Fatalf("oversized remote inspection result error = %v, want output-limit error", err)
+	}
+	select {
+	case serverErr := <-serverErrors:
+		t.Fatalf("SSH test server failed: %v", serverErr)
+	default:
+	}
+}
+
 func TestKnownHostCallbackCapturesOnlyVerifiedFingerprint(t *testing.T) {
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
