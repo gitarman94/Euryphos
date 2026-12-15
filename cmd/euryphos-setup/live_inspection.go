@@ -440,8 +440,3 @@ func (b *boundedOutputBuffer) Write(data []byte) (int, error) {
 	return original, nil
 }
 
-// remoteOutputWithTimeout is retained as a compatibility wrapper. The shared
-// deadline now covers SSH channel creation, exec acknowledgement and execution.
-func remoteOutputWithTimeout(client *ssh.Client, command string, timeout time.Duration, outputLimit int) (string, error) {
-	return remoteOutputWithDeadline(client, command, timeout, outputLimit)
-}
