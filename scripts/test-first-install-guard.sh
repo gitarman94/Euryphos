@@ -220,15 +220,15 @@ apt_bin="$apt_root/bin"
 mkdir -p "$apt_bin"
 cat > "$apt_bin/apt-get" <<MOCK
 #!$mock_bash
-printf '%s\\n' "\\$*" >> "\\$MOCK_PKG_LOG_APT"
-if [[ "\\$1" == "install" ]]; then
-  printf '#!/bin/sh\\nexit 0\\n' > "\\$MOCK_BIN_APT/flock"
-  printf '#!/bin/sh\\nexit 0\\n' > "\\$MOCK_BIN_APT/stat"
-  "\\$MOCK_CHMOD" 0755 "\\$MOCK_BIN_APT/flock" "\\$MOCK_BIN_APT/stat"
+printf '%s\n' "\$*" >> "\$MOCK_PKG_LOG_APT"
+if [[ "\$1" == "install" ]]; then
+  printf '#!/bin/sh\nexit 0\n' > "\$MOCK_BIN_APT/flock"
+  printf '#!/bin/sh\nexit 0\n' > "\$MOCK_BIN_APT/stat"
+  "\$MOCK_CHMOD" 0755 "\$MOCK_BIN_APT/flock" "\$MOCK_BIN_APT/stat"
 fi
 MOCK
 "$mock_chmod" 0755 "$apt_bin/apt-get"
-printf 'ID=debian\\nVERSION_ID=13\\n' > "$apt_root/os-release"
+printf 'ID=debian\nVERSION_ID=13\n' > "$apt_root/os-release"
 export MOCK_BIN_APT="$apt_bin"
 export MOCK_PKG_LOG_APT="$apt_root/package-manager.log"
 export MOCK_CHMOD="$mock_chmod"
@@ -250,15 +250,15 @@ dnf_bin="$dnf_root/bin"
 mkdir -p "$dnf_bin"
 cat > "$dnf_bin/dnf" <<MOCK
 #!$mock_bash
-printf '%s\\n' "\\$*" >> "\\$MOCK_PKG_LOG_DNF"
-if [[ "\\$1" == "install" ]]; then
-  printf '#!/bin/sh\\nexit 0\\n' > "\\$MOCK_BIN_DNF/flock"
-  printf '#!/bin/sh\\nexit 0\\n' > "\\$MOCK_BIN_DNF/stat"
-  "\\$MOCK_CHMOD" 0755 "\\$MOCK_BIN_DNF/flock" "\\$MOCK_BIN_DNF/stat"
+printf '%s\n' "\$*" >> "\$MOCK_PKG_LOG_DNF"
+if [[ "\$1" == "install" ]]; then
+  printf '#!/bin/sh\nexit 0\n' > "\$MOCK_BIN_DNF/flock"
+  printf '#!/bin/sh\nexit 0\n' > "\$MOCK_BIN_DNF/stat"
+  "\$MOCK_CHMOD" 0755 "\$MOCK_BIN_DNF/flock" "\$MOCK_BIN_DNF/stat"
 fi
 MOCK
 "$mock_chmod" 0755 "$dnf_bin/dnf"
-printf 'ID=rocky\\nVERSION_ID=9.5\\n' > "$dnf_root/os-release"
+printf 'ID=rocky\nVERSION_ID=9.5\n' > "$dnf_root/os-release"
 export MOCK_BIN_DNF="$dnf_bin"
 export MOCK_PKG_LOG_DNF="$dnf_root/package-manager.log"
 export MOCK_CHMOD="$mock_chmod"
