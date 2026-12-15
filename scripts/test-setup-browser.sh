@@ -32,9 +32,20 @@ trap 'exit 143' TERM
 
 command -v go >/dev/null 2>&1 || fail "Go is required to build Workstation Setup"
 command -v certutil >/dev/null 2>&1 || fail "NSS certutil is required; install libnss3-tools"
-command -v timeout >/dev/null 2>&1 || fail "coreutils timeout is required"
 command -v python3 >/dev/null 2>&1 || fail "Python 3 is required to verify the DER certificate fingerprint"
+playwright_python="${EURYPHOS_PLAYWRIGHT_PYTHON:-python3}"
+command -v "$playwright_python" >/dev/null 2>&1 || fail "Python with Playwright is required (set EURYPHOS_PLAYWRIGHT_PYTHON)"
 command -v "$chrome_bin" >/dev/null 2>&1 || fail "Google Chrome is required (set EURYPHOS_CHROME_BIN to its executable path)"
+
+"$playwright_python" - <<'PY'
+from importlib.metadata import version
+import sys
+
+expected = "1.66.0"
+actual = version("playwright")
+if actual != expected:
+    raise SystemExit(f"Playwright {expected} is required for reproducible browser qualification (found {actual})")
+PY
 
 chrome_version="$("$chrome_bin" --version 2>&1)"
 chrome_major="$(printf '%s\n' "$chrome_version" | sed -nE 's/^[^0-9]*([0-9]+).*/\1/p')"
@@ -136,61 +147,65 @@ stop_setup() {
 }
 
 browser_load() {
-  local html_file="$tmp_root/chrome-$((++chrome_attempt)).html"
-  local stderr_file="$tmp_root/chrome-$chrome_attempt.stderr"
-  local profile="$tmp_root/chrome-profile-$chrome_attempt"
-  local status=0
+  local trust_state="$1"
+  local profile="$tmp_root/chrome-profile-$((++chrome_attempt))"
   mkdir -m 0700 "$profile"
 
-  timeout 35s "$chrome_bin" \
-    --headless=new \
-    --no-sandbox \
-    --disable-dev-shm-usage \
-    --disable-background-networking \
-    --disable-component-update \
-    --disable-extensions \
-    --no-first-run \
-    --no-default-browser-check \
-    --user-data-dir="$profile" \
-    --dump-dom "$SETUP_URL" >"$html_file" 2>"$stderr_file" || status=$?
+  "$playwright_python" - "$chrome_bin" "$SETUP_URL" "$trust_state" "$profile" <<'PY'
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import sync_playwright
+import sys
 
-  [[ "$status" -ne 124 ]] || {
-    cat "$stderr_file" >&2
-    fail "headless Chrome timed out loading the local Setup page"
-  }
-  BROWSER_HTML="$html_file"
-  BROWSER_STDERR="$stderr_file"
-  BROWSER_EXIT_STATUS="$status"
+chrome_path, url, trust_state, profile = sys.argv[1:5]
+with sync_playwright() as playwright:
+    context = playwright.chromium.launch_persistent_context(
+        user_data_dir=profile,
+        executable_path=chrome_path,
+        headless=True,
+        timeout=20000,
+        ignore_https_errors=False,
+        args=[
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--disable-background-networking",
+            "--disable-component-update",
+            "--disable-extensions",
+        ],
+    )
+    try:
+        page = context.new_page()
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=20000)
+        except PlaywrightError as error:
+            message = str(error)
+            if trust_state == "untrusted" and "ERR_CERT_AUTHORITY_INVALID" in message:
+                print("PASS: Chrome rejected the untrusted Setup root CA")
+                raise SystemExit(0)
+            raise SystemExit(f"Chrome navigation failed unexpectedly: {message}") from error
+
+        title = page.title()
+        if trust_state == "untrusted":
+            raise SystemExit(
+                "Chrome accepted the Setup certificate without its matching root CA "
+                f"(page title: {title!r})"
+            )
+        if title != "Euryphos Setup":
+            raise SystemExit(f"Chrome loaded an unexpected page after trust import: {title!r}")
+        body = page.locator("body").inner_text(timeout=5000)
+        if "Install to a remote server" not in body:
+            raise SystemExit("Chrome did not render the expected Setup UI body")
+        print("PASS: Chrome loaded the local Setup UI with the exact ML-DSA root trusted")
+    finally:
+        context.close()
+PY
 }
 
 expect_untrusted() {
-  browser_load
-  if grep -Fq "<title>Euryphos Setup</title>" "$BROWSER_HTML"; then
-    fail "Chrome trusted Setup without the matching public root CA in its NSS database"
-  fi
-  if ! grep -Eqi 'ERR_CERT_AUTHORITY_INVALID|Your connection is not private|privacy-error' "$BROWSER_HTML"; then
-    echo "Chrome exit status: $BROWSER_EXIT_STATUS" >&2
-    echo "Chrome stderr:" >&2
-    cat "$BROWSER_STDERR" >&2
-    echo "Chrome DOM (first 100 lines):" >&2
-    sed -n '1,100p' "$BROWSER_HTML" >&2
-    fail "Chrome did not fail specifically on the untrusted Setup certificate"
-  fi
+  browser_load "untrusted"
 }
 
 expect_trusted() {
-  browser_load
-  grep -Fq "<title>Euryphos Setup</title>" "$BROWSER_HTML" || {
-    echo "Chrome exit status: $BROWSER_EXIT_STATUS" >&2
-    echo "Chrome stderr:" >&2
-    cat "$BROWSER_STDERR" >&2
-    echo "Chrome DOM (first 100 lines):" >&2
-    sed -n '1,100p' "$BROWSER_HTML" >&2
-    fail "Chrome could not load the Setup UI through the imported ML-DSA root CA"
-  }
-  if grep -Eqi 'ERR_CERT_AUTHORITY_INVALID|Your connection is not private|privacy-error' "$BROWSER_HTML"; then
-    fail "Chrome reported a certificate warning after the root CA was imported"
-  fi
+  browser_load "trusted"
 }
 
 import_setup_root() {
