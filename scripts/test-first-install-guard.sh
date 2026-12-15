@@ -285,8 +285,7 @@ pass "production installer lock enforces exclusive non-blocking ownership, descr
 fifo_lock_dir="$WORK/fifo-lock"
 mkdir -m 0700 "$fifo_lock_dir"
 mkfifo "$fifo_lock_dir/lock"
-if timeout 2 bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ \\
-  "$WORK/installer-lock-function.sh" "$fifo_lock_dir/lock" >"$WORK/fifo-lock.log" 2>&1; then
+if timeout 2 bash -c 'source "$1"; euryphos_acquire_installer_lock "$2"' _ "$WORK/installer-lock-function.sh" "$fifo_lock_dir/lock" >"$WORK/fifo-lock.log" 2>&1; then
   fail "FIFO installer lock path was accepted"
 else
   fifo_status=$?
