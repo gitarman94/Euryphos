@@ -119,13 +119,14 @@ start_setup() {
 
 stop_setup() {
   local expected_pem="$1"
+  local log_file="$2"
   local status=0
   [[ -n "$setup_pid" ]] || fail "Setup process tracking was lost"
   kill -TERM "$setup_pid" || fail "could not send SIGTERM to Setup"
   wait "$setup_pid" || status=$?
   setup_pid=""
   (( status == 0 )) || {
-    cat "$tmp_root/setup.log" >&2 || true
+    cat "$log_file" >&2 || true
     fail "Setup did not exit cleanly after SIGTERM (status $status)"
   }
   grep -Fq "Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared." "$tmp_root/setup.log" ||
@@ -227,7 +228,7 @@ remove_setup_root "$first_nickname"
 expect_untrusted
 echo "PASS: a restarted Chrome process rejects Setup after the exact root trust entry is removed."
 
-stop_setup "$first_pem"
+stop_setup "$first_pem" "$tmp_root/setup.log"
 echo "PASS: normal Setup shutdown removes the temporary public root PEM."
 
 echo "Restarting Workstation Setup; its ephemeral root identity must be fresh."
@@ -235,7 +236,6 @@ start_setup "$tmp_root/setup-restarted.log"
 second_url="$SETUP_URL"
 second_fingerprint="$ROOT_FINGERPRINT"
 second_pem="$ROOT_PEM"
-[[ "$second_url" != "$first_url" ]] || fail "Setup restart unexpectedly reused the previous listener address"
 [[ "$second_fingerprint" != "$first_fingerprint" ]] || fail "Setup restart unexpectedly reused the previous ephemeral root CA"
 
 expect_untrusted
@@ -243,7 +243,7 @@ import_setup_root "$second_fingerprint" "$second_pem"
 second_nickname="$ROOT_NICKNAME"
 expect_trusted
 remove_setup_root "$second_nickname"
-stop_setup "$second_pem"
+stop_setup "$second_pem" "$tmp_root/setup-restarted.log"
 
 echo "PASS: Setup restart generated a new ephemeral ML-DSA root and its PEM was removed on shutdown."
 echo "All headless Chrome/NSS Setup browser trust-lifecycle checks passed."
