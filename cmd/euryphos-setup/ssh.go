@@ -841,49 +841,53 @@ func remoteOutputWithTimeout(client *ssh.Client, command string, timeout time.Du
 	if timeout <= 0 {
 		return "", errors.New("remote command timeout must be positive")
 	}
-	session, err := client.NewSession()
-	if err != nil {
-		return "", err
-	}
-	defer session.Close()
 
-	var stdout, stderr bytes.Buffer
-	session.Stdout = &stdout
-	session.Stderr = &stderr
-	if err := session.Start(command); err != nil {
-		return stdout.String(), err
+	type commandResult struct {
+		output string
+		err    error
 	}
-
-	done := make(chan error, 1)
-	go func() {
-		done <- session.Wait()
-	}()
+	done := make(chan commandResult, 1)
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 
-	finish := func(waitErr error) (string, error) {
-		if waitErr != nil {
-			if stderr.Len() > 0 {
-				return stdout.String(), fmt.Errorf("%w: %s", waitErr, strings.TrimSpace(stderr.String()))
-			}
-			return stdout.String(), waitErr
+	go func() {
+		session, err := client.NewSession()
+		if err != nil {
+			done <- commandResult{err: err}
+			return
 		}
-		return stdout.String(), nil
-	}
+		defer session.Close()
+
+		var stdout, stderr bytes.Buffer
+		session.Stdout = &stdout
+		session.Stderr = &stderr
+		if err := session.Run(command); err != nil {
+			if stderr.Len() > 0 {
+				err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+			}
+			done <- commandResult{output: stdout.String(), err: err}
+			return
+		}
+		done <- commandResult{output: stdout.String()}
+	}()
 
 	select {
-	case waitErr := <-done:
-		return finish(waitErr)
+	case result := <-done:
+		return result.output, result.err
 	case <-timer.C:
 		// Prefer a just-completed command over reporting a timeout when both
 		// events became ready at the deadline.
 		select {
-		case waitErr := <-done:
-			return finish(waitErr)
+		case result := <-done:
+			return result.output, result.err
 		default:
 		}
-		_ = session.Close()
-		return "", fmt.Errorf("remote command timed out after %s; SSH session was closed", timeout)
+		// The deadline also bounds SSH channel creation and the initial exec
+		// acknowledgement, not only command execution. Close the connection to
+		// unblock any of those stages; reconnect and reverify the host key before
+		// attempting another inspection or mutation.
+		_ = client.Close()
+		return "", fmt.Errorf("remote command timed out after %s; SSH connection was closed", timeout)
 	}
 }
 
