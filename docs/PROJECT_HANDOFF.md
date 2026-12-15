@@ -112,3 +112,8 @@ Server PR [#192](https://github.com/gitarman94/Euryphos/pull/192) remains draft/
 ## 2026-12-15 continuation — minimal-image installer lock prerequisites
 
 Server PR #192 adds an automated seven-image CI matrix for the prerequisites required before the installer takes its mutex: Debian 13 slim, RHEL UBI 9/10 minimal, Rocky Linux 9/10 minimal and AlmaLinux 9/10 minimal. Each image must provide `flock` and `stat`, and demonstrate root-owned mode-0600 lock creation plus exclusive non-blocking contention behavior. The matrix is a guard against a bootstrap deadlock caused by depending on `flock` before package installation; it is not native Debian/RHEL host qualification. The latest exact-head run must pass all seven images before marking that CI criterion complete. P0-A remains open pending actual supported-host installer matrix and runbook review.
+
+
+## 2026-12-15 continuation — minimal-image matrix test correction
+
+The seven-image lock-prerequisite matrix's first run exposed a test-harness issue: the competing `flock` process inherited FD 9 from the owner shell, so its result was not a reliable independent-lock contention test. Debian 13 slim and Rocky Linux 9/10 reported success; four RHEL UBI/AlmaLinux entries reported a false-positive contender. The workflow was corrected to close FD 9 in a separate shell before probing the same lock. Corrected exact-head push/PR runs [#49632543154](https://github.com/gitarman94/Euryphos/actions/runs/49632543154) and [#49632557419](https://github.com/gitarman94/Euryphos/actions/runs/49632557419) are pending. Do not mark the matrix complete based on the first run; real Debian/RHEL host qualification remains separate.
