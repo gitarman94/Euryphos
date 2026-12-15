@@ -127,3 +127,8 @@ The first actionable image checks established that the default AlmaLinux 9/10 mi
 ## 2026-12-15 continuation — Rocky minimal DNF prerequisite
 
 Rocky Linux 9/10 minimal images already include `flock` but do not include the full `dnf` frontend used by the existing RHEL package adapter. The production prerequisite helper detects this separately and invokes `microdnf install dnf`; for minimal RHEL/Alma images lacking both it installs `util-linux` and `dnf`. The first-install regression now exercises both mocked production-helper paths, and the image matrix checks all required tools before validating the lock. The matrix test no longer skips DNF installation merely because `flock` is present. Exact-head CI is pending; no host qualification is claimed.
+
+
+## 2026-12-15 continuation — seven-image prerequisite CI passed
+
+All seven installer lock-prerequisite image jobs passed on the source/workflow head `c11f1ec8024c8dc31badf30d6110f0c018dfdf08` in PR workflow [#49634741771](https://github.com/gitarman94/Euryphos/actions/runs/49634741771): Debian 13 slim, RHEL UBI 9/10 minimal, Rocky Linux 9/10 minimal and AlmaLinux 9/10 minimal. The result covers availability after the pre-lock package bootstrap, DNF frontend provisioning where required, root-owned mode-0600 lock creation, and independent non-blocking lock contention. The workflow's Go validation and OpenSSH jobs were cancelled during later branch updates, so a new exact-head full validation run is required. This image result is not a native-host install/upgrade/recovery qualification. P0-A remains open pending full exact-head CI, actual supported Debian/RHEL host tests and runbook review.
