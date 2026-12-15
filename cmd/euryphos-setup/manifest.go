@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"strconv"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -13,6 +14,8 @@ import (
 const (
 	setupRemoteManifestPath = "/var/lib/euryphos/deployment/manifest.json"
 	setupRemoteManifestMax  = 1 << 20
+	setupRemoteManifestInspectionTimeout = 2 * time.Minute
+	setupRemoteManifestInspectionOutputLimit = setupRemoteManifestMax + 4096
 	setupManifestMetaMarker = "__EURYPHOS_MANIFEST_META__="
 )
 
@@ -204,10 +207,21 @@ func parseSetupManifestOutput(output string) (setupDeploymentManifest, error) {
 
 // inspectRemoteDeploymentManifest reads the deployment manifest from the verified remote target.
 func inspectRemoteDeploymentManifest(client *ssh.Client, useSudo bool) (setupDeploymentManifest, error) {
+	return inspectRemoteDeploymentManifestWithTimeout(client, useSudo, setupRemoteManifestInspectionTimeout)
+}
+
+// inspectRemoteDeploymentManifestWithTimeout bounds both SSH channel setup and
+// command execution, and caps the remote response before manifest parsing.
+func inspectRemoteDeploymentManifestWithTimeout(client *ssh.Client, useSudo bool, timeout time.Duration) (setupDeploymentManifest, error) {
 	if client == nil {
 		return setupDeploymentManifest{}, errors.New("remote SSH session is not connected")
 	}
-	output, err := remoteOutput(client, setupManifestReadCommand(useSudo))
+	output, err := remoteOutputWithDeadline(
+		client,
+		setupManifestReadCommand(useSudo),
+		timeout,
+		setupRemoteManifestInspectionOutputLimit,
+	)
 	if err != nil {
 		return setupDeploymentManifest{}, fmt.Errorf("read the Master deployment manifest over SSH: %w", err)
 	}
