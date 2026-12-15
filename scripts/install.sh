@@ -665,6 +665,12 @@ remove_installation() {
 INSTALLER_LOCK_FILE="/run/lock/euryphos-installer.lock"
 euryphos_acquire_installer_lock "$INSTALLER_LOCK_FILE" || exit 1
 
+# Keep FD 9 (the lock) in this parent shell only. The worker subshell closes
+# it immediately so helper/build/systemctl children cannot accidentally retain
+# the lock after the installer body has exited.
+(
+  exec 9>&-
+
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 bootstrap_deployment_helpers
 trap '[[ -z "${BOOTSTRAP_DIR:-}" ]] || rm -rf -- "$BOOTSTRAP_DIR"' EXIT
@@ -1633,3 +1639,4 @@ log "Service status: systemctl status $SERVICE"
 log "Logs: journalctl -u $SERVICE -f"
 show_web_access
 offer_container_reboot
+)
