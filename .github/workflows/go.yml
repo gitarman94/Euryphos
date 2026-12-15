@@ -532,24 +532,51 @@ jobs:
           IMAGE: ${{ matrix.image }}
         run: |
           docker run --rm "$IMAGE" sh -ec '
-            echo "PATH=$PATH"
-            if ! command -v flock; then
-              echo "flock missing initially; exercising the same minimal bootstrap contract as install.sh."
-              if command -v microdnf; then
-                microdnf install -y util-linux dnf
-              elif command -v dnf; then
-                dnf install -y --setopt=gpgcheck=1 util-linux
-              elif command -v apt-get; then
-                apt-get update
-                apt-get install -y --no-install-recommends util-linux
-              else
-                echo "FAIL: no package manager is available to bootstrap flock." >&2
-                exit 10
-              fi
+            . /etc/os-release
+            need_flock=0
+            need_stat=0
+            need_dnf=0
+            command -v flock >/dev/null 2>&1 || need_flock=1
+            command -v stat >/dev/null 2>&1 || need_stat=1
+            case "$ID" in
+              rhel|rocky|almalinux)
+                command -v dnf >/dev/null 2>&1 || need_dnf=1
+                ;;
+            esac
+            if test "$need_flock" -ne 0 || test "$need_stat" -ne 0 || test "$need_dnf" -ne 0; then
+              case "$ID" in
+                debian)
+                  packages=""
+                  test "$need_flock" -eq 0 || packages="$packages util-linux"
+                  test "$need_stat" -eq 0 || packages="$packages coreutils"
+                  apt-get update
+                  # shellcheck disable=SC2086
+                  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $packages
+                  ;;
+                rhel|rocky|almalinux)
+                  packages=""
+                  test "$need_flock" -eq 0 || packages="$packages util-linux"
+                  test "$need_stat" -eq 0 || packages="$packages coreutils"
+                  if command -v dnf >/dev/null 2>&1; then
+                    # shellcheck disable=SC2086
+                    dnf install -y --setopt=gpgcheck=1 $packages
+                  elif command -v microdnf >/dev/null 2>&1; then
+                    test "$need_dnf" -eq 0 || packages="$packages dnf"
+                    # shellcheck disable=SC2086
+                    microdnf install -y $packages
+                  else
+                    echo "FAIL: no supported DNF frontend is available to bootstrap lock prerequisites." >&2
+                    exit 10
+                  fi
+                  ;;
+                *)
+                  echo "FAIL: unsupported OS ID for lock prerequisite bootstrap: $ID." >&2
+                  exit 10
+                  ;;
+              esac
             fi
             command -v flock >/dev/null || { echo "FAIL: flock unavailable after package bootstrap." >&2; exit 11; }
             command -v stat >/dev/null || { echo "FAIL: stat unavailable after package bootstrap." >&2; exit 12; }
-            . /etc/os-release
             case "$ID" in
               rhel|rocky|almalinux)
                 command -v dnf >/dev/null || { echo "FAIL: DNF frontend unavailable after minimal-image bootstrap." >&2; exit 13; }
@@ -577,7 +604,7 @@ jobs:
             fi
             exec 9>&-
             rm -rf "$lock_dir"
-            echo "PASS: bootstrap supplied lock tools; DNF available where required; mode-0600 lock and independent contention validated."
+            echo "PASS: package bootstrap supplied lock tools and required DNF; mode-0600 lock and independent contention validated."
           '
 
 
