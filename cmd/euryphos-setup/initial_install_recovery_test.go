@@ -191,6 +191,31 @@ func TestInitialInstallRecoveryKeepsPartialTargetBlocked(t *testing.T) {
 	}
 }
 
+func TestInitialInstallRecoveryRejectsOversizedManifestOutput(t *testing.T) {
+	artifacts := strings.Join([]string{
+		"install_root", "active_release", "master_binary", "pki_helper", "nats_runtime",
+		"config_root", "nats_config", "data_root", "manifest", "nats_data",
+		"master_unit", "nats_unit", "euryphos_user", "euryphos_group", "nats_user", "nats_group",
+	}, ",")
+	fixture := &firstInstallSSHFixture{
+		initialInstallArtifacts: artifacts,
+		manifestOutput: []byte(strings.Repeat("X", setupRemoteManifestInspectionOutputLimit+1)),
+	}
+	app, target, operationID := restartFirstInstallAppForRecovery(t, fixture, "192.0.2.10")
+
+	status, response := inspectRecoveredFirstInstall(t, app, operationID)
+	if status != http.StatusConflict || response["disposition"] != "partial" {
+		t.Fatalf("oversized-manifest recovery status=%d response=%v", status, response)
+	}
+	operation := app.journal.list()[0]
+	if operation.Status != setupOperationInterrupted || !operation.RequiresInspection {
+		t.Fatalf("oversized manifest must leave the operation quarantined: %+v", operation)
+	}
+	if app.installed || target.state.ExistingInstallation {
+		t.Fatal("oversized remote manifest must not restore installed state or unlock PKI")
+	}
+}
+
 func TestInitialInstallRecoveryRestoresOnlyFullyVerifiedInstalledState(t *testing.T) {
 	fixture := &firstInstallSSHFixture{
 		initialInstallArtifacts: strings.Join([]string{
