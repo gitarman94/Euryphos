@@ -82,14 +82,14 @@ This is not a full-rewrite authorization and is no longer a hard gate in front o
 
 ### P0.0 — Mandatory PQC foundation (owner requirement; Server #183)
 
-**Status: GATE 0 IN PROGRESS — initial source inventory recorded; Gate 0 is NOT closed.** Source/CI work can continue, but real-host Gate 0 execution is blocked until P0-A installer/operator readiness provides a repeatable installed deployment and instructions. The cross-repository findings and exact remaining closure items are in the [Server continuation handoff](PROJECT_HANDOFF.md#gate-0-initial-cross-repository-inventory-2026-12-11). PQC remains an immediate development prerequisite, not a future enhancement. Follow the ordered gates in [Server issue #183](https://github.com/gitarman94/Euryphos/issues/183).
+**Status: Gate 0 OPEN; Gate 1 BLOCKED.** P0-A installer readiness must provide a repeatable, maintainer-approved installed deployment before real-host Gate 0 qualification. The [Cryptographic Transport Profile](CRYPTO_TRANSPORT_PROFILE.md) is authoritative for exact endpoint groups, source/runtime inventory, trust/MITM requirements, exception dispositions and closure evidence.
 
-- **Gate 0 — inventory/profile (IN PROGRESS; OPEN):** The canonical source/algorithm inventory and exception register are in [CRYPTO_TRANSPORT_PROFILE.md](CRYPTO_TRANSPORT_PROFILE.md). Owner policy requires TLS 1.3 with the assigned hybrid group on every Euryphos TLS leg, including inter-server/NATS links and private networks; no classical TLS fallback or downgrade is allowed. Current endpoint groups remain `SecP384r1MLKEM1024` on Agent↔NATS and Server↔NATS, and `X25519MLKEM768` on browser/admin and local Setup HTTPS. The local Setup HTTPS identity uses an ephemeral ML-DSA-44 root CA signing a separate ML-DSA-44 localhost leaf; only the public root PEM is written temporarily, and no ECDSA certificate fallback is allowed. The headless Chrome/NSS trust-lifecycle regression passes on Chrome 159.0.8154.59 and Playwright 1.66.0 at Server PR #190 head `646a11f95613fd813a62a49f04cd1cad5f65fea8`; owner-workstation/profile qualification remains open.
-- **Gate 1 — transport baseline (blocked until Gate 0 closes):** after all Gate 0 owner, source/runtime, trust/exception and disposable-host acceptance criteria pass, prove negotiated hybrid ML-KEM TLS 1.3 on Agent-to-NATS WSS and every deployed Server/NATS leg. The current generated single-node broker has no cluster/leaf-node/gateway routes; any future broker or Server interconnection must use TLS 1.3 and an approved hybrid group even on private networks. Keep endpoint-specific groups: `SecP384r1MLKEM1024` on Agent↔NATS WSS and Server↔NATS TCP, and `X25519MLKEM768` on browser/admin and local Setup HTTPS. Capture actual negotiated TLS version/group and authenticated peer identity with secret-safe diagnostics; reject classical-only peers against the real pinned broker. Verify reconnect, broker restart/rotation and performance. A TLS handshake on Windows can be tested independently, but production certificate-authenticated Windows Agent sessions remain blocked until Gate 2 defines and implements PQ-ready device key storage and identity support; do not add a new ECDSA-only Windows identity path. Gate 1 must not be merged or deployed ahead of Gate 0 closure.
-- **Gate 2 — signatures and identity:** implement/evaluate ML-DSA certificates and signatures for device/Server/recovery PKI, CRL, updates/packages and recovery artifacts; resolve NATS NKEY/JWT Ed25519 compatibility through a supported ecosystem design. This gate precedes expanding identity, PKI, recovery, trust and signing features.
-- **Gate 3 — qualification:** complete end-to-end lifecycle, downgrade/replay/rollback, recovery, performance, supported-platform and applicable FIPS 140-3/government-profile evidence before production.
-- No silent downgrade, automatic classical-only fallback, proprietary cryptography or unowned indefinite classical exception. Do not rotate existing live hierarchies until the corresponding proof and rollback are complete.
-- Independent product work may continue only where it does not deepen classical-only assumptions. New cryptographic interfaces must be crypto-agile and align with the approved profile.
+- **Gate 0:** reconcile every TLS/SSH/identity consumer, trust store, provider/runtime and classical dependency; enforce TLS 1.3 with the assigned hybrid group on every TLS leg, including private networks; reject downgrade/classical fallback. The Setup local browser root/leaf uses ephemeral ML-DSA-44; its headless Chrome/NSS trust lifecycle is CI-tested, but owner-workstation qualification remains open.
+- **Gate 1 (blocked):** prove negotiated hybrid TLS 1.3 and downgrade rejection on the installed NATS WSS and all deployed Server/NATS legs; capture version/group/peer identity; qualify reconnect, restart, rotation and performance. Future cluster/route/leaf/gateway links require an approved hybrid group.
+- **Gate 2:** modernize device/service/recovery PKI, CRL, update/package signatures and NATS NKEY/JWT identity signatures through supported standards/ecosystem designs. Do not migrate live key/certificate formats before interoperability and rollback are proven.
+- **Gate 3:** complete lifecycle, recovery, platform, performance and deployment-specific assurance evidence before production claims.
+
+No proprietary cryptography, silent downgrade, automatic classical fallback or indefinite unowned exception. Algorithm availability and CI do not establish FIPS 140-3 validation, CNSA 2.0 compliance or government authorization. See Server [issue #183](https://github.com/gitarman94/Euryphos/issues/183).
 
 ### P0.1 — Full source and specification audit
 **Status: IN PROGRESS.** Initial repository/source map and major requirement mismatches are identified; the file-level audit and dependency/test matrix are not yet complete.
@@ -716,127 +716,32 @@ Acceptance requires supported-platform interoperability, protocol downgrade reje
 **Ordering:** Add trust-store and MITM inventory to Gate 0 now. Gate 0 cannot close until the default trust model and interception threat tests are specified. Enterprise inspection support is a separate design/implementation item and must not delay direct PQC transport proof; it remains disabled by default until qualified.
 
 
-## 2026-12-12 direct-ingress implementation review
+## Direct NATS ingress — implemented boundary and remaining work
 
-The Server/Agent direct-WSS PR pair is merged: Server #188 and Agent #82. Final PR-head validation passed. The source code closed the Setup-to-runtime binding gaps identified during review; deployed host qualification remains separate:
+Server PR #188 and Agent PR #82 are merged. Setup uses an explicit TCP4 Master management bind; Agent WSS terminates directly in NATS on a dedicated ingress IPv4 at TCP 443; local native NATS TCP remains private/loopback. The plan and installer validate address assignment, IP:port collisions, DNS/SAN identity, service capability and SELinux policy. No TLS-terminating reverse proxy is the default.
 
-1. Master HTTPS Setup now requires an explicit local IPv4:port. The value is part of the immutable plan digest and durable Setup journal, is validated against the target's assigned IPv4 interfaces and exact TCP listener table, and is passed to the installer.
-2. Master HTTPS and optional Agent mTLS listeners use the preferred TCP4 network. Master HTTPS IPv6, hostname, wildcard and incomplete bind addresses are rejected for this release.
-3. The installer verifies that the chosen IPv4 is assigned locally and that the required `iproute2` tools are present; `iproute2` is now an explicit APT/DNF prerequisite.
-4. Post-install health probes connect to the selected management IPv4 while preserving HTTPS server-name and certificate validation.
-5. Setup's undefined `port80`/`port8080` renderer references were removed. APT and DNF plan steps are now package-manager-specific.
-6. Pinned NATS integration now exercises direct WSS on a real non-loopback interface at an ephemeral port, asserts the live hybrid TLS 1.3 group and rejects a classical-only TLS client. This is broker-level integration evidence but not privileged TCP 443, systemd, SELinux or external network qualification.
+The current generator supports one Agent-ingress IP per NATS process and the supported co-located Master + SQLite + NATS profile. Multi-NIC/multi-broker placement, topology-aware Setup, clustering, shared database, JetStream and HA remain disabled/future work under #171. Repository/CI integration on a non-loopback ephemeral port does not qualify privileged TCP 443, public DNS/firewall/routing, systemd or SELinux Enforcing on a real host. Those remain under #22/#53/#183.
 
-Do not treat the merged source or hosted CI as Gate 0 closure. Recheck the final default-branch workflows and complete the actual disposable Debian 13/systemd/enforcing-SELinux and public-network qualification before closing Gate 0. The direct ingress currently supports one selected ingress IP per NATS process only. Multiple NICs/address distribution, multiple independent NATS systems, multi-node topology and topology-aware Setup orchestration remain tracked by issue #171. The disposable Debian 13/systemd/SELinux enforcing host qualification and real external TCP 443 reachability are still mandatory and cannot be claimed from CI.
+## Open system gates — concise status
 
-Other open system work remains independently release-blocking: NATS-only Agent HTTP path retirement (#173), restricted enrollment (#53), explicit CRL freshness/active-session policy and full consumer qualification (#107), Recovery Mode (#182), full-system installation/activation qualification (#22) and the cross-repository regression/readiness inventory (#108). PQC identity/signature modernization and the complete exception register remain Gate 2 work; the current transport increment must not be represented as post-quantum device identity or signing.
+- **#171 topology:** one selected ingress IP per NATS process and the single-node profile are implemented. Multi-NIC distribution, multiple NATS systems, multiple Masters, shared transactional data, cluster/JetStream/Object Store, topology-aware Setup and distributed recovery are not implemented.
+- **#173 Agent data plane:** all active management paths migrated so far use authenticated per-device NATS. Remaining task is retire unused Agent HTTP URL/client/config compatibility and Server device-mTLS routes/listener only after source/caller audit proves they are unused.
+- **#22 → #53:** full Debian 13/systemd/SELinux host activation/recovery first; then Agent NATS-only installer/enrollment/retry/interrupt qualification. No Proxmox LXC substitution.
+- **#107:** owner decisions for CRL freshness and established-session behavior, complete TLS consumer inventory and host qualification.
+- **#182:** independent Certificate Recovery Safe Mode remains unimplemented; design/credential/action decisions remain gates.
+- **#108:** keep regression evidence classified by unit, CI, live broker, host, Windows-native and load/failure levels.
+- **#183:** hybrid TLS key establishment is distinct from PQ signature/identity migration. ECDSA X.509/CRL and Ed25519 NKEY/JWT remain classical dependencies; preserve no-live-identity-migration rule.
+- **At-rest:** Server SQLite currently relies on restrictive filesystem permissions/WAL, not SQLCipher/application-level database encryption. Decide host/volume/backup encryption before security-sensitive deployment.
 
+Issue/PR chronology and superseded validation snapshots are retained in Git history; active acceptance lives in P0 sections and the Current Work Queue.
 
-## 2026-12-12 merged direct-ingress code increment and open blockers
+## Setup SSH interoperability — current disposition
 
-Merged:
-- Server direct-ingress/Setup TCP4 contract: PR #188, merge `1874b617c05d8fcc53f8146e2d03a436711932c0`.
-- Agent installer TCP 443 requirement: PR #82, merge `021c74bec888893cb231abb7e1a3bcb69a75bc17`.
+Server PR #190 uses hybrid KEX `mlkem768x25519-sha256` and composite ML-DSA-44/Ed25519 host and public-key user signatures `ssh-mldsa44-ed25519` only; classical-only KEX/host/user signatures fail closed. The checksum-pinned OpenSSH 10.6p1 CI harness passed and runs an authenticated Setup client command using composite keys. Debian 13 stable OpenSSH 10.0p1 is below this requirement; use a verified 10.6+ target such as the documented backports candidate, with explicit host/user key migration and rollback.
 
-Final PR-head validation:
-- Server Go/packaging/static policy/supply-chain run #48974186021 passed.
-- Server live pinned-NATS integration run #48974186033 passed.
-- Agent Go/platform/installer/Windows/supply-chain run #48973395123 passed.
+This is upstream interoperability evidence only. Actual supported target daemon/key migration, workstation SSH-agent compatibility and rollback remain host qualification. Setup must not replace the target daemon or keys automatically. Agents never use SSH.
 
-Post-merge main checks, latest observed at update time:
-- Server Go run #48974605935 in progress; supply-chain job passed.
-- Server live NATS integration #48974605947 passed.
-- Agent Go run #48974621869 in progress; Windows process-tree and supply-chain jobs passed.
-Recheck these post-merge runs before declaring both default branches green.
+## Completed installer implementation history
 
-The following remain release or design blockers and are not completed by the direct-ingress merge or the Setup SSH source increment:
-1. **#171 scale-out:** the current code supports one ingress IPv4 per NATS process and one supported single-node profile. Multi-NIC/address distribution, multiple NATS systems, multiple Masters, shared transactional data, NATS cluster/JetStream/Object Store, topology-aware Setup and distributed recovery are not implemented. Keep unsupported profiles disabled.
-2. **#173 NATS-only cleanup:** Agent production call-sites no longer appear to use the legacy `Client.request` method, but its compatibility config (`ServerURL`, `AgentAPIURL`), HTTP clients, device-mTLS transport, and associated obsolete test fixtures remain in source. Server's optional Agent device-mTLS listener/routes remain. Perform an explicit paired retirement and route-absence/source-audit increment; do not abruptly remove handlers still shared by NATS transactional logic.
-3. **#53 restricted enrollment:** the NATS bootstrap design is implemented, but full first-install, retry, failed credential, interruption/recovery, package and Windows qualification remain.
-4. **#107 CRL lifecycle:** owner decisions are still required for acceptable CRL staleness/refresh cadence and established-session revocation behavior. Complete all TLS consumer inventory and disposable Debian 13/systemd qualification.
-5. **#182 Recovery Mode:** independent recovery identity, restricted allowlist/session, recovery-specific fleet state, remediation workflows and audit visibility remain unimplemented.
-6. **#22 full-system setup:** perform the primary full Debian 13 VM/bare-metal install, ordered broker/Master activation, failure injection, rollback, reboot and interrupted-activation qualification. Proxmox LXC/cloud checks are separate.
-7. **#108 regression readiness:** keep exact source/test/CI/host evidence and distinguish unit, CI, live broker, systemd/SELinux host, Windows-native and load/failure levels.
-8. **#183 PQC:** hybrid ML-KEM TLS key establishment is required and now exercised against the pinned broker, but device/service cert and CRL signatures remain ECDSA, NATS NKEY/JWT signatures remain Ed25519, and the optional enterprise TLS inspection trust model is not implemented. Complete the classical exception register and MITM/trust policy. Do not claim PQ identity or signature migration.
-9. **At-rest data protection:** Server SQLite currently uses restrictive filesystem permissions/WAL but not SQLCipher/application-level database encryption; document and decide host/volume/backup encryption policy before security-sensitive customer use.
-
-Gate 0 remains open. Do not begin Gate 1 or claim production readiness until the P0.0 Gate 0 acceptance in issue #183 is supported by actual disposable Debian 13 enforcing-SELinux host evidence and external reachability tests.
-
-
-## 2026-12-12 OpenSSH PQC interoperability investigation
-
-- Server PR #190 qualifies Setup SSH against checksum-pinned OpenSSH 10.6p1, with hybrid `mlkem768x25519-sha256` KEX and composite `ssh-mldsa44-ed25519` host/user signatures only. It remains a draft PR and is not a production-target qualification or a classical SSH exception.
-- The hosted effective-daemon configuration check initially failed because OpenSSH prints mixed-case directive names; case-insensitive parsing now verifies exact singleton KEX, host-signature and user-signature allowlists. A separate attempt reached authentication but used an invalid runner OS account. The harness now provisions a unique disposable account with a random password hash, keeps password authentication disabled, installs the generated composite key in the account's owned `.ssh/authorized_keys`, and removes the account during cleanup.
-- This corrected harness passed against upstream OpenSSH 10.6p1 at Server PR head `ce15c8870bd07e114f515bc3de9c317f8c090cbc`: Go validation, OpenSSH interoperability and supply-chain checks passed in run [#49002617991](https://github.com/gitarman94/Euryphos/actions/runs/49002617991); pinned-NATS Agent/certificate integration passed in [#49002623805](https://github.com/gitarman94/Euryphos/actions/runs/49002623805). Effective policy was exactly `mlkem768x25519-sha256` for KEX and `ssh-mldsa44-ed25519` for both host and user signatures. The Go Setup client completed a `true` command using public-key-only authentication. This is the first successful upstream interoperability proof for the Setup SSH client.
-- Evidence-enhanced commit `017d4c16a12b6313226883200778ad9fc79b9be4` passed exact-head Go validation, supply-chain, and the OpenSSH interoperability job in [run #49003163739](https://github.com/gitarman94/Euryphos/actions/runs/49003163739); pinned-NATS Agent/certificate integration passed in [run #49003168575](https://github.com/gitarman94/Euryphos/actions/runs/49003168575). Retained OpenSSH output records KEX `mlkem768x25519-sha256`, host signature `ssh-mldsa44-ed25519`, both directions using `aes128-gcm@openssh.com`, empty MAC fields because the negotiated cipher is AEAD, and successful public-key authentication using composite signature `ssh-mldsa44-ed25519` followed by the authenticated `true` command. The script diagnostics now use correct newline escaping.
-- Next, qualify actual supported target installations: Debian 13 stable OpenSSH 10.0p1 is insufficient; verify a supported OpenSSH 10.6+ build (for example, the documented trixie-backports 10.6p2 package), perform explicit host/user composite-key migration and rollback, and test installed client/server peers. Setup must never replace the target daemon or keys automatically.
-- Require retained evidence for negotiated KEX, composite host signature, composite public-key user signature, both ciphers/MACs, and classical-only KEX/host/user peers failing closed. If the Go SSH library cannot meet the required profile on any supported peer, record a hard blocker; do not silently fall back.
-- Gate 0 remains open. This upstream test does not qualify Debian 13/systemd/SELinux/TCP 443, and does not close the full crypto inventory, runtime/provider reconciliation or owner approval requirements.
-
-## 2026-12-14 P0-A installer clean-target preflight hardening
-
-**Finding:** The interrupted-install recovery scanner enumerated partial Euryphos/NATS state, but the ordinary clean-install planning route relied on the smaller connection-time complete-install marker. The approved install path also did not repeat the full scanner immediately before approval. A host containing only NATS data/configuration, service identities, or another partial Euryphos artifact could therefore evade the earlier marker; a footprint created after plan review could also escape the planning-time check.
-
-**Implemented on Server PR #190 (branch pqc-gate0-implementation):**
-- createPlan now performs the full read-only initial-install artifact inventory before downloading/pinning installer content or creating a plan. Any Euryphos/NATS path, unit, or service identity blocks the clean-install path; inspection failure also blocks planning.
-- install repeats the full inventory after the target resource/network preflight and immediately before persisting approval or starting remote changes. A dirty or uninspectable target consumes the reviewed plan, persists needs_inspection / requires_inspection, and routes the operator to the existing exact-host-key read-only recovery inspection. No installer transfer/execution occurs.
-- The journal quarantine verifies operation kind, planned state and exact plan digest before mutation. It clears the in-memory plan even if persistence fails, and reports failure closed.
-- Added regressions for a partial NATS data directory at plan creation, a new partial footprint after plan review, and malformed scan output. Tests assert no replacement plan, durable inspection blocking, and no installer transfer.
-
-Code commits: 26b9edf9d91f256de81d1e38a76562b293975d32 (journal quarantine helper), b3af254fe53becf67ea843e90b0e01aaa9adb840 (plan and pre-execution scans), 0229ecbc4d704d0e68158ad1d7851fa089b30869 (regressions), and 51ef53369da871b9b685b0fc1f06ab27191aabad (Go formatting). The operator runbook pins the source candidate and remains DRAFT.
-
-**Validation status:** The source implementation is committed to the active PR branch. Exact-head Go validation and paired pinned-NATS integration must pass before this increment is called CI-validated; the current exact-head results are recorded on PR #190. These tests do not provide workstation/browser qualification or a disposable Debian 13/systemd/SELinux host result.
-
-**Cross-repository check:** Agent main remains at 5bfc2f04dc22c61801b1e12381e0eb70fa3a7bae; its Go validation #49002542964 passed. Agent PR #84 is documentation-only at 4db4e8b5086b5529c5f435c9c75a65dbe63beaa, with push #49341086475 and PR #49341106072 passed. Agent runtime remains SSH-free; no Agent runtime code, credentials or trust material were changed by this Server installer increment.
-
-**Still blocking P0-A / Gate 0:** Maintainer review of the DRAFT runbook; manual workstation Setup browser ML-DSA root/leaf trust, TLS 1.3 hybrid handshake, trust removal and process restart/reconnect qualification; and a disposable full Debian 13 systemd VM/bare-metal install with SELinux enforcing, NATS/Master mTLS readiness, first-admin gate, external Agent WSS/TCP 443, interruption and reboot/recovery. #22 full-system activation qualification remains before #53 enrollment qualification. Gate 0 remains open; Gate 1 remains blocked. Do not authorize operator execution or claim production readiness from hosted CI.
-
-### Follow-up: durable plan-creation inspection recovery
-
-The plan-creation gate now has a complete operator recovery path. If no prior reviewed plan exists, Setup records a dedicated initial_install_inspection journal operation with the exact target and verified SSH fingerprint, and without invented plan/source/installer hashes. The Recent Setup operations UI exposes the existing read-only Inspect first-install outcome action for this record. If a reviewed plan for the same in-memory target exists, Setup consumes and quarantines that existing plan rather than adding a duplicate inspection record. A partial read-only result remains blocked; a clean result persists inspected_clean and releases the target for a new plan. The new journal kind is validated and survives restart.
-
-Additional source/test commits: 5472274f2f5856c309e9bf577c5f0fda805e429b (inspection-only operation model), 91439d83514ed45c888289119cd90f91183c00d2 (journal validation), a64090b6fec91779ab48e35427a4f4691c87dc2f (plan scan persistence and response), 1f2ee16a1088157d6a02a4a337db8f1008aab1f7 and 9d6a2e27656ac26aa6d02dc84b4fa73dc3292684 (UI recovery rendering), 69a53c2a9054cf63ebf8bd1a24252e8f8f1c6610 (recoverability regressions), 82e00d42b650dac577e6d98b304547c1489dbf2e (quarantine a superseded same-target plan), 56a73c975f2327a0ebd8654efb44a0f1fec1726f (new and superseded-plan tests), 4892dbaddf154c0735a5a8c055ca5a57b0ea0a8d (formatting), and 3dc2c95d007a8a4695b75c94788ee07de1d1768c (journal restart-persistence regression). The runbook now pins that Setup source candidate.
-
-Exact-head CI for final source candidate 3dc2c95d007a8a4695b75c94788ee07de1d1768c must pass before reporting the increment as CI-validated. No workstation browser/restart qualification or disposable Debian 13/systemd/SELinux host evidence has been produced. The operator runbook remains DRAFT; no operator execution is authorized.
-
-### Final UI recovery visibility and consumed-plan behavior
-
-The Setup browser client refreshes the durable operation list after plan-generation and approval failures. The API preserves structured HTTP status and response data. When the server marks a plan inspection-required, the client clears and disables the stale approval control; the operation history exposes the exact-target read-only recovery action. The second-scan failure response identifies the consumed operation ID and inspection requirement. Regression assertions cover both response fields and UI wiring.
-
-Additional code/test commits: 4c1b7fa6d8961d1a41b6a106582697339b9764e1 (structured second-scan response), 4666e337a0d8d46fc81440495d66b1ba0e4d4f15 (UI structured error and refresh handling), 3fa226fff12183f8af26b6d406ec87ae55b70cc1 (second-scan metadata regressions), and 0b887f51e0838fc535e6949eaaf9aca9c92713ee (UI contract regression assertions). The operator runbook pins this final Setup source candidate.
-
-Exact-head CI for final source candidate 0b887f51e0838fc535e6949eaaf9aca9c92713ee must complete before declaring the final increment validated. The prior branch state had successful Go tests/vet and NATS integration, but that validation preceded this UI refresh increment and must not be substituted. The operator runbook remains DRAFT; workstation/browser qualification and disposable Debian 13/systemd/SELinux host acceptance remain outstanding.
-
-### Final journal lifecycle edge case
-
-Inspection-only operations can represent a previously verified installation that is later interrupted by Setup restart. A subsequent read-only scan may find that the installation has been removed and classify the host as clean. The journal validator now preserves the historical InstalledAt timestamp in that inspected_clean state while clearing the inspection gate; it no longer treats the historical timestamp as unresolved current state. Regression covers installed → interrupted-on-restart → inspected_clean → journal reload.
-
-Final code/test commits: e6940737441089bfa40923bb43dfd04d646b5f18 (journal lifecycle validation) and b61f45231b943356af3867b647fa2d64ad88f36c (restart regression). Final Setup source candidate pinned in the runbook: b61f45231b943356af3867b647fa2d64ad88f36c. Exact-head Go validation and pinned-NATS integration for this candidate are still required before calling the full increment CI-validated.
-
-### Final recovery state reset
-
-When read-only inspection proves the target has no Euryphos footprint, Setup now clears stale in-memory installed/admin-created state, deployment identity, operation ID, plan and the target's existing-installation marker as well as clearing the journal inspection gate. This prevents a removed deployment from remaining visible as installed within the same Setup process. Regression covers this state reset.
-
-Final code/test commits: fb7c82decb64e9f78bc7f89832dc0fb0bfb9b59d (clean-inspection state reset) and e29529281f789421edfcb941a8c201808090ff8c plus 4d56f45493c27df50be747d165a8a9fc14172643 (regression and required test import). Final Setup source candidate pinned in the runbook: 4d56f45493c27df50be747d165a8a9fc14172643. Exact-head tests/vet, packaging, hybrid OpenSSH and pinned-NATS workflows must complete before the source increment is treated as validated.
-
-### 2026-12-14 independent shell first-install guard and mode validation
-
-**Finding:** Setup's full scan and approval-time rescan are necessary but not sufficient when an operator or automation invokes the downloaded remote scripts/install.sh directly. Before this change, the shell entrypoint trusted Setup and could create Euryphos/NATS identities and protected directories on a partially provisioned host.
-
-**Implemented on Server PR #190:**
-- Added scripts/first-install-guard.sh as a pinned/bootstrap deployment helper and source dependency.
-- The guard checks all corresponding Setup artifact paths: /opt/euryphos and active binaries/NATS runtime; /etc/euryphos and NATS configuration; /var/lib/euryphos, deployment manifest and /var/lib/nats; systemd service units and enablement links under /etc and /usr/lib; and Euryphos/NATS passwd and group identities.
-- The shell installer runs the read-only inventory before OS prerequisite/package changes and repeats it immediately before creating Euryphos/NATS service identities or protected application paths. It fails closed if getent is absent or the identity database returns an error other than the documented missing-key result.
-- The entrypoint validates caller-facing modes before helper downloads or host probes. Unknown modes and direct upgrade are rejected. The only route to internal upgrade is reinstall --preserve-data; reinstall --purge removes the prior state and then enters guarded clean-install mode. Upgrade/preserve-data behavior is not blocked by the first-install guard.
-- Added scripts/test-first-install-guard.sh and Go-validation workflow wiring. Isolated tests accept a clean temporary root and reject every inventoried partial path (including dangling symlinks), all four service identities, and identity-database failures. Static assertions verify both guard invocations bracket prerequisite installation and service identity creation, and validate the mode contract.
-
-Source commits: 2d9ac8516e068390e628920e8ab782b76bae7390 (guard, script, CI integration), 99462ce07a9078ac63b33b741e85f483425853d9 (fix shell variable expansion), 572893144f1bd0f3c67fcf16e082e7d1514c62e1 (guard all non-upgrade install-sequence paths), 3a86f563e02861f5f9e30910cbde77b2a1c1e6fe (mode/guard regressions) and 4124fd8396a60404f264430ea4f4cbc573673d4f (reject unknown and direct upgrade modes). The operator runbook pins 4124fd8396a60404f264430ea4f4cbc573673d4f.
-
-**Validation:** On the immediately preceding Server candidate 99462ce07a9078ac63b33b741e85f483425853d9, exact-head Go validation, Linux packaging/build/cross-compilation, OpenSSH 10.6p1 hybrid/composite interoperability, supply-chain checks and pinned-NATS Agent/certificate lifecycle integration passed (Server runs #49380354704, #49380341787 and #49380354603 respectively). That is not validation of the later mode-hardening commits. Exact-head PR workflows for 4124fd8396a60404f264430ea4f4cbc573673d4f are in progress; require a successful current-head result before calling this increment CI-validated.
-
-**Remaining blockers:** DRAFT runbook maintainer review; manual Setup workstation browser root/leaf trust, TLS 1.3 hybrid handshake, trust removal and process restart/reconnect qualification; and disposable Debian 13 systemd/SELinux-enforcing end-to-end installation, NATS/Master mTLS readiness, first-admin gate, external Agent WSS/TCP 443, interruption and reboot/recovery. P0-A and Gate 0 remain open; #22 remains before #53; Gate 1 remains blocked. Hosted CI is not host qualification; no operator execution is authorized.
-
-### Exact-head mode-validation test correction
-
-The first exact-head Go workflow on source candidate 4124fd8396a60404f264430ea4f4cbc573673d4f failed in the new shell-guard test's static message assertion: the installer diagnostic begins with uppercase “Reinstall”, while the test expected lowercase. The functional fixture checks before that assertion passed, but the workflow is correctly recorded as failed. Commit 4fe52c10b7dce2972b5ccb3f14dee55521326910 corrects the case-sensitive expected string. Exact-head Go, package/build, OpenSSH 10.6p1, supply-chain and pinned-NATS workflows must pass on this updated candidate before marking the increment validated.
+The detailed PR #190 development chronology, superseded candidate SHAs, intermediate failed/passed workflows and per-commit recovery UI changes are retained in Git commit history and the [PR #190 conversation](https://github.com/gitarman94/Euryphos/pull/190). Current implementation, validation and outstanding acceptance criteria are maintained once in the P0-A section near the top of this backlog. Do not copy older candidate SHAs or historical CI states back into the active queue.
 
