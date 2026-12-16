@@ -502,32 +502,44 @@ func classifySetupTarget(id, version string, hasSystemd, hasAPT, hasDNF bool, se
 	}
 }
 
+const (
+	targetUIDMarker          = "__EURYPHOS_UID__="
+	targetSudoUIDMarker      = "__EURYPHOS_SUDO_UID__="
+	targetPlatformIDMarker   = "__EURYPHOS_PLATFORM_ID__="
+	targetPlatformVersionMarker = "__EURYPHOS_PLATFORM_VERSION__="
+	targetSystemdMarker      = "__EURYPHOS_SYSTEMD__="
+	targetAPTMarker          = "__EURYPHOS_APT__="
+	targetDNFMarker          = "__EURYPHOS_DNF__="
+	targetSELinuxModeMarker  = "__EURYPHOS_SELINUX_MODE__="
+	targetExistingMarker     = "__EURYPHOS_EXISTING__="
+)
+
 // inspectTarget collects the remote host facts required by Setup.
 func inspectTarget(client *ssh.Client, host string, port int, username string) (targetState, bool, error) {
 	command := "set -eu; " +
-		"printf '__EURYPHOS_UID__='; id -u; " +
-		"printf '__EURYPHOS_SUDO_UID__='; sudo -n id -u 2>/dev/null || true; " +
+		"printf '" + targetUIDMarker + "'; id -u; " +
+		"printf '" + targetSudoUIDMarker + "'; sudo -n id -u 2>/dev/null || true; " +
 		". /etc/os-release; " +
-		"printf '__EURYPHOS_PLATFORM_ID__=%s\\n' \"${ID:-}\"; " +
-		"printf '__EURYPHOS_PLATFORM_VERSION__=%s\\n' \"${VERSION_ID:-}\"; " +
-		"printf '__EURYPHOS_SYSTEMD__='; command -v systemctl || true; " +
-		"printf '__EURYPHOS_APT__='; command -v apt-get || true; " +
-		"printf '__EURYPHOS_DNF__='; command -v dnf || true; " +
-		"printf '__EURYPHOS_SELINUX_MODE__='; if command -v getenforce >/dev/null 2>&1; then getenforce; else echo unavailable; fi; " +
-		"printf '__EURYPHOS_EXISTING__='; if [ -x /opt/euryphos/current/euryphos-server ] || [ -f /etc/systemd/system/euryphos.service ] || [ -s /var/lib/euryphos/deployment/manifest.json ]; then echo yes; else echo no; fi"
+		"printf '" + targetPlatformIDMarker + "%s\\n' \"${ID:-}\"; " +
+		"printf '" + targetPlatformVersionMarker + "%s\\n' \"${VERSION_ID:-}\"; " +
+		"printf '" + targetSystemdMarker + "'; command -v systemctl || true; " +
+		"printf '" + targetAPTMarker + "'; command -v apt-get || true; " +
+		"printf '" + targetDNFMarker + "'; command -v dnf || true; " +
+		"printf '" + targetSELinuxModeMarker + "'; if command -v getenforce >/dev/null 2>&1; then getenforce; else echo unavailable; fi; " +
+		"printf '" + targetExistingMarker + "'; if [ -x /opt/euryphos/current/euryphos-server ] || [ -f /etc/systemd/system/euryphos.service ] || [ -s /var/lib/euryphos/deployment/manifest.json ]; then echo yes; else echo no; fi"
 	output, err := remoteOutput(client, command)
 	if err != nil {
 		return targetState{}, false, fmt.Errorf("could not inspect the remote server: %w", err)
 	}
-	uid := captureValue(output, "__EURYPHOS_UID__")
-	sudoUID := captureValue(output, "__EURYPHOS_SUDO_UID__")
+	uid := captureValue(output, targetUIDMarker)
+	sudoUID := captureValue(output, targetSudoUIDMarker)
 	canRoot := uid == "0" || sudoUID == "0"
-	id := captureValue(output, "__EURYPHOS_PLATFORM_ID__")
-	version := captureValue(output, "__EURYPHOS_PLATFORM_VERSION__")
-	hasSystemd := strings.HasPrefix(captureValue(output, "__EURYPHOS_SYSTEMD__"), "/")
-	hasAPT := strings.HasPrefix(captureValue(output, "__EURYPHOS_APT__"), "/")
-	hasDNF := strings.HasPrefix(captureValue(output, "__EURYPHOS_DNF__"), "/")
-	selinuxMode := captureValue(output, "__EURYPHOS_SELINUX_MODE__")
+	id := captureValue(output, targetPlatformIDMarker)
+	version := captureValue(output, targetPlatformVersionMarker)
+	hasSystemd := strings.HasPrefix(captureValue(output, targetSystemdMarker), "/")
+	hasAPT := strings.HasPrefix(captureValue(output, targetAPTMarker), "/")
+	hasDNF := strings.HasPrefix(captureValue(output, targetDNFMarker), "/")
+	selinuxMode := captureValue(output, targetSELinuxModeMarker)
 	osName, packageManager, platformErr := classifySetupTarget(id, version, hasSystemd, hasAPT, hasDNF, selinuxMode)
 	if platformErr != nil {
 		return targetState{}, false, platformErr
@@ -543,7 +555,7 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 	if !canRoot {
 		return targetState{}, false, errors.New("the SSH account must be root or have non-interactive sudo access to root")
 	}
-	existing := captureValue(output, "__EURYPHOS_EXISTING__") == "yes"
+	existing := captureValue(output, targetExistingMarker) == "yes"
 	state := targetState{
 		Host: host, Port: port, Username: username, OS: osName,
 		Distribution: id, Version: version, PackageManager: packageManager,
