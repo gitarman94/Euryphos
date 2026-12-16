@@ -316,7 +316,8 @@ func validateSetupInitialCRLInventory(
 		inventory.CRLRevokedCount != metadata.RevokedCount {
 		return errors.New("protected CRL inventory status or metadata differs from the helper receipt")
 	}
-	if len(fingerprint) != 64 || !validSetupPKIFingerprint(fingerprint) ||
+	digest, digestErr := hex.DecodeString(fingerprint)
+	if digestErr != nil || len(digest) != 32 ||
 		!strings.EqualFold(inventory.CRLSHA256, fingerprint) {
 		return errors.New("protected CRL inventory SHA-256 does not match the exact helper receipt")
 	}
