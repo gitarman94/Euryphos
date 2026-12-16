@@ -521,4 +521,4 @@ echo "[setup-ci] PASS: Setup rejected wrong fingerprints, recovered failed NATS 
 echo "[setup-ci] PASS: Setup retained a Master journal after rollback failure, exercised pre-start recovery and reconciled a lost Master response."
 echo "[setup-ci] PASS: killed NATS and Master activation helpers left durable journals and exercised fail-closed/systemd pre-start recovery."
 echo "[setup-ci] PASS: Setup created exactly one first administrator after NATS and Master mTLS readiness."
-echo "[setup-ci] LIMIT: systemd pre-start restart recovery is exercised in a privileged Debian 13 container; a real VM/bare-metal reboot, SELinux-Enforcing host, owner-workstation trust and SSH loss during install remain unqualified.
+echo "[setup-ci] LIMIT: systemd pre-start restart recovery is exercised in a privileged Debian 13 container; a real VM/bare-metal reboot, SELinux-Enforcing host, owner-workstation trust and SSH loss during install remain unqualified."
