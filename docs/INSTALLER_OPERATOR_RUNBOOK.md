@@ -4,7 +4,7 @@
 
 This is the qualification procedure for one disposable Linux Server host. It does not replace installer implementation. The immediate implementation priority is Server PR #192: a repeatable clean install of Master + local SQLite + mandatory co-located NATS.
 
-PR #192 remains draft/open, stacked on PR #190. Current branch head 9e32d7c70249bd5cf96807a46f687d7379928ffe passed exact-head push [#49684207446](https://github.com/gitarman94/Euryphos/actions/runs/49684207446) and PR [#49684216154](https://github.com/gitarman94/Euryphos/actions/runs/49684216154) CI. This is hosted CI/fixture evidence, not a successful full-system installation or permission to execute draft code on an owner/production host.
+PR #192 remains draft/open, stacked on PR #190. Installer source/test candidate 5cb29b9a9b3fd2ebe4fbf988ba32a1ec8a7c7d06 passed exact-head push [#49666509417](https://github.com/gitarman94/Euryphos/actions/runs/49666509417) and PR [#49666524882](https://github.com/gitarman94/Euryphos/actions/runs/49666524882), all ten jobs in each. Later PR #192 commits changed documentation only; hosted CI/fixture evidence is not a successful full-system installation or permission to execute draft code on an owner/production host.
 
 Do not begin operator qualification until implementation is complete, the exact source is independently reviewed, and this runbook is explicitly approved for disposable-host execution. A command exit code or green CI is not proof that a deployment is Ready.
 
@@ -129,7 +129,7 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-Build the exact reviewed source head; do not follow a moving branch. Current draft branch head: 9e32d7c70249bd5cf96807a46f687d7379928ffe. This exact head passed push/PR CI but remains unmerged draft code. Re-run exact-head validation and obtain independent review before using it for qualification.
+Build the exact reviewed source/test candidate; do not follow a moving branch. Installer source/test candidate: 5cb29b9a9b3fd2ebe4fbf988ba32a1ec8a7c7d06. This code-bearing candidate passed the exact-head workflows listed above; the active PR has later documentation-only commits. It remains unmerged draft code. Re-run exact-head validation and obtain independent review before using it for qualification.
 
 Setup uses a temporary ML-DSA-44 root CA and separately keyed ML-DSA-44 localhost leaf. Only the public root PEM is written to disk; the CA private key remains in process memory. Setup attempts to remove its temporary PEM on exit. Browser trust-store entries require separate manual removal. Remote recovery is inspection-only, bound to the exact SSH host/port/account/fingerprint; consumed plans are not replayed.
 
@@ -139,9 +139,9 @@ Build exactly this source revision; do not follow a moving branch.
 git clone --single-branch --branch p0a-installer-serialization \
   https://github.com/gitarman94/Euryphos.git
 cd Euryphos
-git checkout --detach 273d75b2a3d000049ed4202f594f50c544b0b199
+git checkout --detach 5cb29b9a9b3fd2ebe4fbf988ba32a1ec8a7c7d06
 
-test "$(git rev-parse HEAD)" = "273d75b2a3d000049ed4202f594f50c544b0b199"
+test "$(git rev-parse HEAD)" = "5cb29b9a9b3fd2ebe4fbf988ba32a1ec8a7c7d06"
 go version
 
 mkdir -p bin

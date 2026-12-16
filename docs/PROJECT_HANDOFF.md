@@ -34,8 +34,7 @@ Work order:
 
 - Server PR [#190](https://github.com/gitarman94/Euryphos/pull/190): draft/open; Setup/PQC source work.
 - Server PR [#192](https://github.com/gitarman94/Euryphos/pull/192): draft/open; active installer implementation stream, stacked on #190.
-- Current PR #192 head: 9e32d7c70249bd5cf96807a46f687d7379928ffe.
-- Exact-head push [#49684207446](https://github.com/gitarman94/Euryphos/actions/runs/49684207446) and PR [#49684216154](https://github.com/gitarman94/Euryphos/actions/runs/49684216154) workflows passed all jobs.
+- Current installer source/test candidate: 5cb29b9a9b3fd2ebe4fbf988ba32a1ec8a7c7d06; exact-head push [#49666509417](https://github.com/gitarman94/Euryphos/actions/runs/49666509417) and PR [#49666524882](https://github.com/gitarman94/Euryphos/actions/runs/49666524882) passed all ten jobs. Later PR #192 commits are documentation-only; consult the PR Checks tab for the latest docs-head validation.
 - This is hosted CI/fixture evidence. No complete end-to-end native-host installation has been proven; PRs remain draft.
 - Agent PR [#86](https://github.com/gitarman94/Euryphos-Agent/pull/86) remains draft/open. Its strict DEC-086 scanner-tool license gate fails on 11 scanner-only dependencies; no policy exception is approved. This separate Agent issue does not displace Server installer work.
 

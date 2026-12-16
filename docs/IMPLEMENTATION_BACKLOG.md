@@ -35,9 +35,9 @@ This backlog is the canonical active to-do list across the Server and Agent repo
 
 The immediate implementation priority is the functional single-node Master + local SQLite + co-located NATS installer in Server PR #192. Continue source development while reviewer, workstation and host evidence is pending. After implementation is ready, complete #22 host qualification before #53 Agent enrollment. PQC Gate 0 remains open; Gate 1 remains blocked.
 
-## P0-A — Installer / first-install rea## P0-A — Functional Server installer prototype (TOP IMPLEMENTATION PRIORITY)
+## P0-A — Functional Server installer prototype (TOP IMPLEMENTATION PRIORITY)
 
-**Active implementation PR:** [#192](https://github.com/gitarman94/Euryphos/pull/192), stacked on Setup/PQC PR [#190](https://github.com/gitarman94/Euryphos/pull/190). Both remain draft/open. Current #192 head is 9e32d7c70249bd5cf96807a46f687d7379928ffe; exact-head push [#49684207446](https://github.com/gitarman94/Euryphos/actions/runs/49684207446) and PR [#49684216154](https://github.com/gitarman94/Euryphos/actions/runs/49684216154) passed all jobs. These are hosted CI/fixture results, not a successful full-system installation.
+**Active implementation PR:** [#192](https://github.com/gitarman94/Euryphos/pull/192), stacked on Setup/PQC PR [#190](https://github.com/gitarman94/Euryphos/pull/190). Both remain draft/open. Installer source/test candidate 5cb29b9a9b3fd2ebe4fbf988ba32a1ec8a7c7d06 passed exact-head push [#49666509417](https://github.com/gitarman94/Euryphos/actions/runs/49666509417) and PR [#49666524882](https://github.com/gitarman94/Euryphos/actions/runs/49666524882), all ten jobs in each. Later PR #192 changes are documentation-only. These are hosted CI/fixture results, not a successful full-system installation.
 
 ### Fixed scope
 
