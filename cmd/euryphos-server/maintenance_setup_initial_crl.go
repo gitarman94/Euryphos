@@ -50,7 +50,7 @@ func initialSetupPKICRLTargetMatchesManifest(manifest deploymentManifest, target
 // is bound to the manifest, Setup SSH target, host-key fingerprint and exact
 // initial-CRL operation; it cannot authorize general Maintenance actions.
 func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWriter, r *http.Request) {
-	if !loopbackRequest(r) {
+	if !localHostRequest(r) {
 		write(w, http.StatusForbidden, response{"error": "initial_setup_pki_capability_requires_verified_ssh_loopback"})
 		return
 	}
@@ -160,7 +160,7 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 // submitInitialSetupPKICRLAudit accepts only the started/result lifecycle for
 // the one initial CRL operation authorized by the scoped bootstrap capability.
 func (s *Server) submitInitialSetupPKICRLAudit(w http.ResponseWriter, r *http.Request) {
-	if !loopbackRequest(r) {
+	if !localHostRequest(r) {
 		write(w, http.StatusForbidden, response{"error": "initial_setup_pki_audit_requires_verified_ssh_loopback"})
 		return
 	}
