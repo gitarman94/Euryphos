@@ -290,7 +290,8 @@ func (s *Server) submitInitialSetupPKICRLAudit(w http.ResponseWriter, r *http.Re
 		}
 		if event.Phase == "reconciled" {
 			var priorOutcome string
-			if err := tx.QueryRowContext(r.Context(), "SELECT outcome FROM setup_pki_audit_receipts WHERE operation_id=? AND phase='result'", event.OperationID).Scan(&priorOutcome); err != nil || priorOutcome != "unknown" {
+			err := tx.QueryRowContext(r.Context(), "SELECT outcome FROM setup_pki_audit_receipts WHERE operation_id=? AND phase='result'", event.OperationID).Scan(&priorOutcome)
+			if err == nil && priorOutcome != "unknown" || err != nil && !errors.Is(err, sql.ErrNoRows) {
 				write(w, http.StatusConflict, response{"error": "initial_setup_pki_audit_reconciliation_not_permitted"})
 				return
 			}
