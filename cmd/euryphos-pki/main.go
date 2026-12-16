@@ -498,11 +498,12 @@ func runInstallIntermediate(args []string) error {
 	// intermediate operation. The helper never refreshes or replaces an
 	// existing CRL; later lifecycle mutations use Setup's centrally audited
 	// Maintenance workflow.
-	// Only the CA installation transaction that had to publish at least one
-	// previously absent CA file may create a missing CRL. A later call against
-	// an already-installed CA with a missing CRL is an existing-deployment
-	// recovery, not first-install bootstrap, and remains centrally audited.
-	allowInitialCRLCreation := chainErr != nil || rootsErr != nil
+	// Only a transaction installing a previously absent issuing CA chain may
+	// create a missing CRL. Missing trust-root material alone is not proof of a
+	// clean install: an existing deployment may have lost only that file.
+	// A later call against an already-installed CA with a missing CRL is an
+	// existing-deployment recovery and remains centrally audited.
+	allowInitialCRLCreation := chainErr != nil
 	crlStore, issuer, crlKey, err := loadCRLIssuer()
 	if err != nil {
 		return fmt.Errorf("load installed issuing CA for initial CRL bootstrap: %w", err)
