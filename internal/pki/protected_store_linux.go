@@ -126,6 +126,7 @@ func (s *ProtectedStore) EnsureLayout() error {
 		{filepath.Join(servicesDirectory, "agent-internal_service_client"), s.rootUID, s.serviceGID, 0750},
 		{filepath.Join(servicesDirectory, "nats-internal_service_server"), s.rootUID, s.rootGID, 0755},
 		{filepath.Join(servicesDirectory, "nats-internal_service_client"), s.rootUID, s.rootGID, 0755},
+		{filepath.Join(servicesDirectory, "nats-auth-internal_service_client"), s.rootUID, s.serviceGID, 0750},
 	} {
 		path := filepath.Join(s.rootPath, directory.name)
 		var err error
@@ -529,7 +530,7 @@ func (s *ProtectedStore) identityPublicFileMode(identity Identity) (uint32, erro
 	if identity.Service == "nats" {
 		return 0644, nil
 	}
-	if identity.Service == "master" || identity.Service == "agent" {
+	if identity.Service == "master" || identity.Service == "agent" || identity.Service == "nats-auth" {
 		return 0640, nil
 	}
 	return 0, errors.New("unknown internal service identity")
@@ -543,7 +544,7 @@ func (s *ProtectedStore) identityGroup(identity Identity) (uint32, error) {
 	if identity.Service == "nats" {
 		return s.natsGID, nil
 	}
-	if identity.Service == "master" || identity.Service == "agent" {
+	if identity.Service == "master" || identity.Service == "agent" || identity.Service == "nats-auth" {
 		return s.serviceGID, nil
 	}
 	return 0, errors.New("unknown internal service identity")

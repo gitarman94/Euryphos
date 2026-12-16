@@ -298,7 +298,8 @@ jobs:
           grep -Fq 'ProtectSystem=strict' deploy/euryphos-nats.service
           grep -Fq 'ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/services/nats-internal_service_server/tls.key' deploy/euryphos-nats.service
           grep -Fq 'ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/trust/trust-roots.pem' deploy/euryphos-nats.service
-          grep -Fq 'ExecStartPre=/usr/bin/test ! -e /etc/euryphos/nats/activation.pending' deploy/euryphos-nats.service
+          grep -Fq 'ExecStartPre=+/opt/euryphos/current/euryphos-pki authorize-nats-start' deploy/euryphos-nats.service
+          ! grep -Fq 'ExecStartPre=/usr/bin/test ! -e /etc/euryphos/nats/activation.pending' deploy/euryphos-nats.service
           ! grep -Eq 'systemctl (enable|start) .*NATS_SERVICE' scripts/install.sh
 
       - name: Verify protected NATS configuration remains fail-closed
