@@ -277,9 +277,10 @@ CA_CHAIN="$(jq -er '.ca_chain_pem' "$RESPONSE")"
 unset ROOT_PASSPHRASE ROOT_KEY_AGE ROOT_CERT INTERMEDIATE_CSR SIGN_REQUEST
 
 post_expect 200 /api/pki/install-intermediate "$(jq -cn --arg chain "$CA_CHAIN" '{ca_chain_pem:$chain}')" 120
-INTERMEDIATE_INSTALL_RECEIPT="$RESPONSE"
-jq -e '.installed == true and .initial_crl.number == "1" and .initial_crl.revoked_count == 0 and .initial_crl_created == true and (.initial_crl_sha256 | test("^[[:xdigit:]]{64}$"))' <<<"$INTERMEDIATE_INSTALL_RECEIPT" >/dev/null || fail "Setup did not confirm the signed initial CRL during intermediate installation"
-INITIAL_CRL_SHA256="$(jq -er '.initial_crl_sha256' <<<"$INTERMEDIATE_INSTALL_RECEIPT")"
+INTERMEDIATE_INSTALL_RECEIPT="$WORK/intermediate-install-response.json"
+cp -- "$RESPONSE" "$INTERMEDIATE_INSTALL_RECEIPT"
+jq -e '.installed == true and .initial_crl.number == "1" and .initial_crl.revoked_count == 0 and .initial_crl_created == true and (.initial_crl_sha256 | test("^[[:xdigit:]]{64}$"))' "$INTERMEDIATE_INSTALL_RECEIPT" >/dev/null || fail "Setup did not confirm the signed initial CRL during intermediate installation"
+INITIAL_CRL_SHA256="$(jq -er '.initial_crl_sha256' "$INTERMEDIATE_INSTALL_RECEIPT")"
 unset CA_CHAIN
 
 issue_service_certificate() {
@@ -313,7 +314,7 @@ AUTH_FP="$(issue_service_certificate "$AUTH_IDENTITY")"
 # audit through POST /api/pki/ensure-crl.
 # Read the saved intermediate-install receipt, not the shared RESPONSE file:
 # subsequent service-certificate calls have overwritten that file.
-jq -e '.installed == true and .initial_crl.number == "1" and .initial_crl.revoked_count == 0 and .initial_crl_created == true and (.initial_crl_sha256 | test("^[[:xdigit:]]{64}$"))' <<<"$INTERMEDIATE_INSTALL_RECEIPT" >/dev/null || fail "saved Setup initial CRL receipt was lost or invalid"
+jq -e '.installed == true and .initial_crl.number == "1" and .initial_crl.revoked_count == 0 and .initial_crl_created == true and (.initial_crl_sha256 | test("^[[:xdigit:]]{64}$"))' "$INTERMEDIATE_INSTALL_RECEIPT" >/dev/null || fail "saved Setup initial CRL receipt was lost or invalid"
 get_expect 200 /api/pki/crl
 jq -e --arg digest "$INITIAL_CRL_SHA256" '.status == "current" and .number == "1" and .revoked_count == 0 and .refresh_available == false and .sha256 == $digest' "$RESPONSE" >/dev/null || fail "Setup's remote PKI inventory did not confirm the exact initial CRL bytes"
 echo "[setup-ci] PASS: Setup installed the intermediate and bootstrapped/inspected the signed initial CRL through its verified SSH workflow."
