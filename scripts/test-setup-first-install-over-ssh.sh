@@ -93,7 +93,6 @@ PubkeyAuthentication yes
 AuthenticationMethods publickey
 PasswordAuthentication no
 KbdInteractiveAuthentication no
-UsePAM no
 PermitRootLogin no
 AllowUsers $SSH_USER
 AuthorizedKeysFile .ssh/authorized_keys
