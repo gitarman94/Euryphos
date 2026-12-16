@@ -15,16 +15,17 @@
 
 **Active implementation:** [Server PR #192](https://github.com/gitarman94/Euryphos/pull/192), branch `p0a-installer-serialization`, stacked on Setup/PQC PR #190.
 **Latest implementation code:** `0f12d92f66497d889df254a1cf99342cdb58f341`.
-**Latest PR branch head:** `ae9134c0b49a451d6cf3d5429f6e06909b2047ec` (documentation synchronization after the code commit).
+**Validated source/test head:** `ae9134c0b49a451d6cf3d5429f6e06909b2047ec`.
+**Current PR branch head:** `cac31a09f9f0bdd751c05cf665bc5d4df54122b2` (documentation-only synchronization after the validated source/test head; exact-head validation is pending).
 
-The supported P0-A increment remains one Linux host running Master, embedded SQLite and mandatory co-located NATS. The exact PR-head push workflow [#49918920369](https://github.com/gitarman94/Euryphos/actions/runs/49918920369) passed all 11 jobs, including Go tests/vet, supply-chain validation, seven minimal-image prerequisite jobs, strict OpenSSH 10.6p1 hybrid/composite interoperability, and the production Debian 13/systemd installer integration. The paired live pinned-NATS integration [#49918931865](https://github.com/gitarman94/Euryphos/actions/runs/49918931865) also passed. The duplicate PR-triggered Go run [#49918931866](https://github.com/gitarman94/Euryphos/actions/runs/49918931866) was cancelled; the exact same head's push validation passed.
+The supported P0-A increment remains one Linux host running Master, embedded SQLite and mandatory co-located NATS. The validated source/test-head push workflow [#49918920369](https://github.com/gitarman94/Euryphos/actions/runs/49918920369) passed all 11 jobs, including Go tests/vet, supply-chain validation, seven minimal-image prerequisite jobs, strict OpenSSH 10.6p1 hybrid/composite interoperability, and the production Debian 13/systemd installer integration. The paired live pinned-NATS integration [#49918931865](https://github.com/gitarman94/Euryphos/actions/runs/49918931865) also passed. The duplicate PR-triggered Go run [#49918931866](https://github.com/gitarman94/Euryphos/actions/runs/49918931866) was cancelled; the exact same head's push validation passed.
 
 The production integration exercised the complete pinned Setup-over-verified-SSH first-install: Master + SQLite + staged NATS, Setup-managed offline CA/intermediate/service issuance, signed initial CRL #1 bootstrap and independent protected-inventory/hash verification, fingerprint-confirmed NATS/Master mTLS activation, readiness and first-admin gating. It also passed activation failure/lost-response/helper-interruption recovery, live TCP SSH-session loss detection, durable `needs_inspection`, active-installer inspection blocking, exact approved-host-key reconnect and read-only clean recovery. These results are privileged Debian 13/systemd **container CI**, not full-system host qualification.
 
 ## Current repository state
 
 - PR #192 remains open/draft and stacked on PR #190; it is not merged or authorized for operator/production execution.
-- The previous outstanding source/CI blocker (SSH transport-loss detection and active-installer recovery guard) is now passed on the exact PR head. No further P0-A implementation blocker is identified by the current CI evidence.
+- The previous outstanding source/CI blocker (SSH transport-loss detection and active-installer recovery guard) passed on validated source/test head `ae9134c0`. No further P0-A implementation blocker is identified by the current CI evidence.
 - PR #190 remains a prerequisite for the stack. Do not merge or advance the dependent work independently of its review/acceptance.
 - The qualification runbook remains DRAFT. Independent maintainer review and explicit runbook approval are still required before owner-workstation or disposable-host execution.
 - Hosted CI results do not establish full-system systemd/SELinux-Enforcing, reboot, native distro lifecycle or owner-workstation trust qualification.
@@ -75,4 +76,4 @@ Start from live branch/PR state. Follow the backlog order. Implement one coheren
 
 ## Installer implementation status — 2026-12-16
 
-P0-A's automated implementation checkpoint is green on PR head `ae9134c0b49a451d6cf3d5429f6e06909b2047ec`: [exact-head push CI #49918920369](https://github.com/gitarman94/Euryphos/actions/runs/49918920369) and [live pinned-NATS integration #49918931865](https://github.com/gitarman94/Euryphos/actions/runs/49918931865). The normal first-install, CRL bootstrap, NATS/Master readiness, durable activation recovery, actual TCP SSH loss and exact-host read-only recovery assertions passed in the privileged Debian 13/systemd container job. Keep the host/review gates above open.
+P0-A's automated implementation checkpoint is green on validated source/test head `ae9134c0b49a451d6cf3d5429f6e06909b2047ec`: [exact-head push CI #49918920369](https://github.com/gitarman94/Euryphos/actions/runs/49918920369) and [live pinned-NATS integration #49918931865](https://github.com/gitarman94/Euryphos/actions/runs/49918931865). The normal first-install, CRL bootstrap, NATS/Master readiness, durable activation recovery, actual TCP SSH loss and exact-host read-only recovery assertions passed in the privileged Debian 13/systemd container job. Keep the host/review gates above open.
