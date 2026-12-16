@@ -126,6 +126,12 @@ func installIntermediateBundle(
 	if rootsErr != nil && !isPKIPathMissing(rootsErr) {
 		return empty, false, "", fmt.Errorf("inspect existing trust roots: %w", rootsErr)
 	}
+	// A trust-root marker without its matching issuing chain is inconsistent
+	// existing state, not an interrupted first install. Fail before publishing
+	// anything so this path cannot complete or bootstrap a partial old CA.
+	if chainErr != nil && rootsErr == nil {
+		return empty, false, "", errors.New("trusted root exists but the issuing CA chain is missing; inspect PKI state and use the centrally audited recovery workflow")
+	}
 	if chainErr == nil && !bytes.Equal(existingChain, chain) {
 		return empty, false, "", errors.New("a different CA chain is already installed; CA replacement is a separately approved operation")
 	}
@@ -144,10 +150,11 @@ func installIntermediateBundle(
 	}
 	issuerCertificatePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuerBlock.Bytes})
 
-	// Missing chain or trust-root markers identify an in-progress first-install
-	// publication. Existing complete CA state with a missing CRL must use the
-	// centrally audited Maintenance recovery path instead.
-	allowInitialCRLCreation := chainErr != nil || rootsErr != nil
+	// Only a missing trust-root marker identifies an in-progress first-install
+	// publication (new install, or chain/CRL written before root publication).
+	// Complete or inconsistent existing CA state must use central Maintenance
+	// recovery instead.
+	allowInitialCRLCreation := rootsErr != nil
 	metadata, created, fingerprint, err := initializeInitialCRL(
 		store, issuerCertificatePEM, intermediatePrivateKeyPEM, now, allowInitialCRLCreation,
 	)
