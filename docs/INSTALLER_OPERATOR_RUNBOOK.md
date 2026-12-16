@@ -143,9 +143,9 @@ Build exactly this source revision; do not follow a moving branch.
 git clone --single-branch --branch p0a-installer-serialization \
   https://github.com/gitarman94/Euryphos.git
 cd Euryphos
-git checkout --detach 10b678ff4d202456c9a4d27a3bd9af0f6e5fbf83
+git checkout --detach acb551c262c119f2139837678c4533c2181de381
 
-test "$(git rev-parse HEAD)" = "10b678ff4d202456c9a4d27a3bd9af0f6e5fbf83"
+test "$(git rev-parse HEAD)" = "acb551c262c119f2139837678c4533c2181de381"
 go version
 
 mkdir -p bin
