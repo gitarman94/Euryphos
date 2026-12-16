@@ -458,54 +458,9 @@ func runInstallIntermediate(args []string) error {
 	}
 	defer zero(key)
 	now := time.Now().UTC()
-	root, _, err := pki.ValidateIntermediateBundle(chain, key, now)
+	initialCRL, created, fingerprint, err := installIntermediateBundle(store, chain, key, now)
 	if err != nil {
 		return err
-	}
-
-	// Each public file is individually atomic/no-replace. If a low-disk or
-	// filesystem error interrupts the pair, a retry may fill only the missing
-	// matching file. A different existing chain or root is never overwritten.
-	existingChain, chainErr := store.ReadCAChain()
-	if chainErr != nil && !isPKIPathMissing(chainErr) {
-		return fmt.Errorf("inspect existing CA chain: %w", chainErr)
-	}
-	existingRoots, rootsErr := store.ReadTrustedRoots()
-	if rootsErr != nil && !isPKIPathMissing(rootsErr) {
-		return fmt.Errorf("inspect existing trust roots: %w", rootsErr)
-	}
-	if chainErr == nil && !bytes.Equal(existingChain, chain) {
-		return errors.New("a different CA chain is already installed; CA replacement is a separately approved operation")
-	}
-	if rootsErr == nil && !bytes.Equal(existingRoots, root) {
-		return errors.New("a different trust root is already installed; trust replacement is a separately approved operation")
-	}
-	if chainErr != nil {
-		if err := store.StoreCAChain(chain, key, now); err != nil {
-			return err
-		}
-	}
-	// The root is published only after the initial CRL is durably written and
-	// read back. If the process is interrupted after the CA chain is stored,
-	// rootsErr remains non-nil on retry and permits only this same first-install
-	// bootstrap to resume. Existing deployments must use the audited recovery
-	// path; Setup additionally requires a durable initial_install operation.
-	allowInitialCRLCreation := chainErr != nil || rootsErr != nil
-	crlStore, issuer, crlKey, err := loadCRLIssuer()
-	if err != nil {
-		return fmt.Errorf("load installed issuing CA for initial CRL bootstrap: %w", err)
-	}
-	defer zero(crlKey)
-	initialCRL, created, fingerprint, err := initializeInitialCRL(
-		crlStore, issuer, crlKey, now, allowInitialCRLCreation,
-	)
-	if err != nil {
-		return fmt.Errorf("initialize first-install CRL: %w", err)
-	}
-	if rootsErr != nil {
-		if err := store.StoreTrustedRoots(root, now); err != nil {
-			return fmt.Errorf("publish trust root after initial CRL verification: %w", err)
-		}
 	}
 
 	return json.NewEncoder(os.Stdout).Encode(struct {
