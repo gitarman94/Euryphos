@@ -236,7 +236,9 @@ func (a *setupApp) installIntermediatePKI(w http.ResponseWriter, r *http.Request
 				time.Now().UTC(),
 				"Initial CRL bootstrap outcome requires target inspection: "+reason,
 			)
+			operation.Status = setupOperationNeedsInspection
 			operation.RequiresInspection = true
+			operation.LastError = reason
 			return nil
 		})
 	}
