@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"strings"
 	"time"
@@ -327,6 +328,13 @@ func validateSetupInitialCRLInventory(
 	return nil
 }
 
+// validSetupPositiveCRLNumber accepts only canonical positive CRL numbers
+// within the X.509 CRLNumber bound used by the PKI package.
+func validSetupPositiveCRLNumber(value string) bool {
+	number, ok := new(big.Int).SetString(value, 10)
+	return ok && number.Sign() > 0 && len(number.Bytes()) <= 20 && number.Text(10) == value
+}
+
 // validateSetupInitialCRLReceipt binds the initial-CRL helper receipt to the
 // exact offline-signed intermediate supplied by Setup and its current validity.
 func validateSetupInitialCRLReceipt(
@@ -353,7 +361,7 @@ func validateSetupInitialCRLReceipt(
 	if metadata.Issuer == "" || metadata.Issuer != issuer.Subject.String() {
 		return errors.New("initial CRL issuer does not match the supplied intermediate")
 	}
-	if !validPositiveDecimal(metadata.Number) || metadata.RevokedCount < 0 || metadata.RevokedCount > pki.MaxCRLEntries {
+	if !validSetupPositiveCRLNumber(metadata.Number) || metadata.RevokedCount < 0 || metadata.RevokedCount > pki.MaxCRLEntries {
 		return errors.New("initial CRL number or revoked-entry count is invalid")
 	}
 	if metadata.ThisUpdate.IsZero() || metadata.NextUpdate.IsZero() ||
