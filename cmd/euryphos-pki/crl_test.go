@@ -333,3 +333,24 @@ func TestInstallIntermediateBundleRefusesMissingCRLOnCompleteExistingCA(t *testi
 		t.Fatal("refused existing-deployment bootstrap nevertheless created a CRL")
 	}
 }
+
+func TestInstallIntermediateBundleRejectsTrustedRootWithoutChainBeforeMutation(t *testing.T) {
+	store, chain, key, now := newIntermediateInstallTestFixture(t)
+	defer zero(key)
+	root, _, err := pki.ValidateIntermediateBundle(chain, key, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreTrustedRoots(root, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := installIntermediateBundle(store, chain, key, now); err == nil {
+		t.Fatal("trusted-root-only state was treated as an interrupted first install")
+	}
+	if _, err := store.ReadCAChain(); err == nil {
+		t.Fatal("refused inconsistent state nevertheless published a CA chain")
+	}
+	if _, err := store.ReadCertificateRevocationList(); err == nil {
+		t.Fatal("refused inconsistent state nevertheless created an initial CRL")
+	}
+}
