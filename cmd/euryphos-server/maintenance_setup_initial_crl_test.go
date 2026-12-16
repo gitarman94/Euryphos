@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -163,11 +162,17 @@ func TestInitialSetupPKICRLAuditIsRestrictedReplaySafeAndCentral(t *testing.T) {
 	}
 	refresh := start
 	refresh.Action = "crl.refresh"
+	refresh.PriorCRLNumber = "1"
 	if response := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", token, refresh); response.Code != http.StatusBadRequest {
 		t.Fatalf("bootstrap capability authorized CRL refresh status=%d want=400", response.Code)
 	}
 	revocation := start
 	revocation.Action = "certificate.revocation"
+	revocation.Slot = "nats-server"
+	revocation.SerialNumber = "ABCD1234"
+	revocation.FingerprintSHA256 = strings.Repeat("a", 64)
+	revocation.ReasonCode = 1
+	revocation.PriorCRLNumber = "1"
 	if response := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", token, revocation); response.Code != http.StatusBadRequest {
 		t.Fatalf("bootstrap capability authorized certificate revocation status=%d want=400", response.Code)
 	}
@@ -256,4 +261,3 @@ func TestInitialSetupPKICRLAuditWriteFailureRollsBackReceipt(t *testing.T) {
 	}
 }
 
-var _ = sql.ErrNoRows
