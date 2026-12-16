@@ -30,6 +30,7 @@ type setupPKIBootstrapCRLAuditState struct {
 	TargetHost   string
 	HostKey      string
 	ExpiresAt    time.Time
+	StartedEvent setupPKIAuditEvent
 }
 
 // requestInitialSetupPKICRLBootstrapCapability obtains a narrowly scoped
@@ -167,6 +168,7 @@ func (a *setupApp) submitSetupPKICRLAudit(
 				Token: capability.Token, OperationID: capability.OperationID,
 				DeploymentID: capability.DeploymentID, MasterNodeID: capability.MasterNodeID,
 				TargetHost: target.Host, HostKey: target.Fingerprint, ExpiresAt: capability.ExpiresAt,
+				StartedEvent: event,
 			}
 			a.mu.Lock()
 			if a.target != connection || connection.client != client || !connection.state.Connected ||
