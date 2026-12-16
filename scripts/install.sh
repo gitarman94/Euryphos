@@ -487,9 +487,7 @@ show_web_access() {
     ui_warn "The updated service remains stopped because it was inactive before maintenance."
     ui_warn "Start it when ready with: systemctl start $SERVICE"
   fi
-  if [[ "$MODE" == "install" ]]; then
-    ui_warn "The initial deployment is not Ready until Setup completes required NATS and Master mTLS activation."
-  fi
+  ui_warn "Master HTTPS health alone does not prove deployment readiness; Setup must verify NATS and Master mTLS before first-administrator creation."
   printf '  Service:            systemctl status %s\n' "$SERVICE"
   printf '  Logs:               journalctl -u %s -f\n' "$SERVICE"
   printf '  Management Console: %s/login\n' "$url"

@@ -602,8 +602,8 @@ grep -Fq 'Management Console: https://master.example.test/login' "$WORK/operator
   fail "installer did not identify the Master HTTPS address as the Management Console"
 grep -Fq 'Agent transport:    authenticated NATS WSS/TLS on TCP 443' "$WORK/operator-endpoints.log" ||
   fail "installer did not identify NATS WSS/TLS as the Agent transport"
-grep -Fq 'initial deployment is not Ready until Setup completes required NATS and Master mTLS activation' "$WORK/operator-endpoints.log" ||
-  fail "clean-install output did not disclose the mandatory pending activation gate"
+grep -Fq 'Master HTTPS health alone does not prove deployment readiness; Setup must verify NATS and Master mTLS before first-administrator creation' "$WORK/operator-endpoints.log" ||
+  fail "installer completion output did not disclose the separate NATS/Master mTLS readiness gate"
 grep -Fq 'administrator browsers only' "$WORK/operator-endpoints.log" ||
   fail "self-signed Master certificate guidance does not restrict trust to administrator browsers"
 grep -Fq 'Never use the Master HTTPS Console/API as an Agent transport or fallback' "$WORK/operator-endpoints.log" ||
