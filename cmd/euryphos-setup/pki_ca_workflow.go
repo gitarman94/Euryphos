@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
@@ -39,7 +42,10 @@ type intermediateCSROutput struct {
 }
 
 type intermediateInstallOutput struct {
-	Installed bool `json:"installed"`
+	Installed         bool                  `json:"installed"`
+	InitialCRL        setupPKICRLMetadata  `json:"initial_crl"`
+	InitialCRLCreated bool                  `json:"initial_crl_created"`
+	InitialCRLSHA256  string                `json:"initial_crl_sha256"`
 }
 
 // createOfflineRoot creates the offline root CA material for the deployment.
@@ -180,9 +186,52 @@ func (a *setupApp) installIntermediatePKI(w http.ResponseWriter, r *http.Request
 		writeSetupPKIError(w, http.StatusConflict, err)
 		return
 	}
+
+	// A new install has no Maintenance-issued audit capability yet: first-admin
+	// creation is gated on NATS mTLS readiness, while NATS activation requires
+	// the initial CRL. Record this one-time bootstrap inside the durable local
+	// initial-install operation before the only remote mutation. Existing-
+	// deployment refresh/revocation continues through the centrally audited
+	// /api/pki/ensure-crl workflow and is never routed through this exception.
+	a.mu.Lock()
+	operationID := a.operationID
+	journalAvailable := a.journal != nil
+	a.mu.Unlock()
+	if operationID == "" || !journalAvailable {
+		writeSetupPKIError(w, http.StatusConflict, errors.New("initial CRL bootstrap is available only during a journaled first installation; use the centrally audited Maintenance PKI workflow for an existing deployment"))
+		return
+	}
+	startedAt := time.Now().UTC()
+	if err := a.updateOperation(operationID, func(operation *setupOperation) error {
+		if operation.Kind != "initial_install" || operation.Status != setupOperationInstalled {
+			return errors.New("initial CRL bootstrap requires the verified, completed base-install operation")
+		}
+		operation.Events = appendSetupOperationEvent(
+			operation.Events,
+			startedAt,
+			"Setup started the one-time empty-CRL bootstrap as part of the verified SSH install-intermediate operation; existing CRL state will not be refreshed or replaced.",
+		)
+		return nil
+	}); err != nil {
+		writeSetupPKIError(w, http.StatusServiceUnavailable, fmt.Errorf("persist initial CRL bootstrap intent before remote mutation: %w", err))
+		return
+	}
+	recordUncertain := func(reason string) {
+		_ = a.updateOperation(operationID, func(operation *setupOperation) error {
+			operation.Events = appendSetupOperationEvent(
+				operation.Events,
+				time.Now().UTC(),
+				"Initial CRL bootstrap outcome requires target inspection: "+reason,
+			)
+			operation.RequiresInspection = true
+			return nil
+		})
+	}
+
 	output, err := runSetupPKIHelper(client, "install-intermediate", useSudo, chain, 64<<10)
 	if err != nil {
-		writeSetupPKIError(w, http.StatusBadGateway, err)
+		recordUncertain("the verified SSH helper did not return a confirmed result; no automatic retry was issued.")
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("intermediate/initial-CRL helper outcome is uncertain; inspect the protected CA chain, CRL and Setup journal before retrying"))
 		return
 	}
 	var result intermediateInstallOutput
@@ -190,9 +239,82 @@ func (a *setupApp) installIntermediatePKI(w http.ResponseWriter, r *http.Request
 		if err == nil {
 			err = errors.New("remote PKI helper did not confirm intermediate installation")
 		}
-		writeSetupPKIError(w, http.StatusBadGateway, err)
+		recordUncertain("the helper response was malformed or incomplete; the target must be inspected before retrying.")
+		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote PKI helper returned an invalid intermediate/initial-CRL receipt: %w", err))
 		return
 	}
+	if err := validateSetupInitialCRLReceipt(chain, result.InitialCRL, result.InitialCRLCreated, result.InitialCRLSHA256, time.Now().UTC()); err != nil {
+		recordUncertain("the CRL receipt failed issuer, freshness, number, entry-count or digest validation.")
+		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote PKI helper returned an invalid initial CRL receipt: %w", err))
+		return
+	}
+	completedAt := time.Now().UTC()
+	if err := a.updateOperation(operationID, func(operation *setupOperation) error {
+		operation.Events = appendSetupOperationEvent(
+			operation.Events,
+			completedAt,
+			fmt.Sprintf(
+				"Verified the initial CRL receipt over the pinned SSH connection (issuer=%q number=%s revoked=%d next_update=%s created=%t sha256=%s). Subsequent CRL refresh and revocation remain subject to central Maintenance audit.",
+				result.InitialCRL.Issuer,
+				result.InitialCRL.Number,
+				result.InitialCRL.RevokedCount,
+				result.InitialCRL.NextUpdate.UTC().Format(time.RFC3339),
+				result.InitialCRLCreated,
+				result.InitialCRLSHA256,
+			),
+		)
+		return nil
+	}); err != nil {
+		writeSetupPKIError(w, http.StatusServiceUnavailable, errors.New("the initial CRL was installed and verified, but the durable Setup journal could not record its receipt; inspect the target before further PKI operations"))
+		return
+	}
+	a.appendLog(fmt.Sprintf("Verified the target's initial CRL metadata and SHA-256 fingerprint (number %s, %d revoked entries).", result.InitialCRL.Number, result.InitialCRL.RevokedCount))
 	writeSetupPKIJSON(w, http.StatusOK, result)
+}
+
+// validateSetupInitialCRLReceipt binds the initial-CRL helper receipt to the
+// exact offline-signed intermediate supplied by Setup and its current validity.
+func validateSetupInitialCRLReceipt(
+	caChain []byte,
+	metadata setupPKICRLMetadata,
+	created bool,
+	fingerprint string,
+	now time.Time,
+) error {
+	if now.IsZero() {
+		return errors.New("initial CRL validation time is required")
+	}
+	block, rest := pem.Decode(caChain)
+	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) == 0 {
+		return errors.New("signed CA chain does not contain the issuing intermediate and root")
+	}
+	issuer, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return fmt.Errorf("parse issuing intermediate: %w", err)
+	}
+	if !issuer.IsCA || !issuer.BasicConstraintsValid || issuer.KeyUsage&x509.KeyUsageCRLSign == 0 {
+		return errors.New("installed intermediate is not a valid CRL-signing CA")
+	}
+	if metadata.Issuer == "" || metadata.Issuer != issuer.Subject.String() {
+		return errors.New("initial CRL issuer does not match the supplied intermediate")
+	}
+	if !validPositiveDecimal(metadata.Number) || metadata.RevokedCount < 0 || metadata.RevokedCount > pki.MaxCRLEntries {
+		return errors.New("initial CRL number or revoked-entry count is invalid")
+	}
+	if metadata.ThisUpdate.IsZero() || metadata.NextUpdate.IsZero() ||
+		metadata.ThisUpdate.After(now.Add(5*time.Minute)) ||
+		!metadata.NextUpdate.After(now) ||
+		!metadata.NextUpdate.After(metadata.ThisUpdate) ||
+		metadata.NextUpdate.Sub(metadata.ThisUpdate) > pki.MaxCRLValidity {
+		return errors.New("initial CRL validity window is not current or exceeds the permitted maximum")
+	}
+	digest, err := hex.DecodeString(fingerprint)
+	if err != nil || len(digest) != 32 {
+		return errors.New("initial CRL SHA-256 fingerprint is invalid")
+	}
+	if created && (metadata.Number != "1" || metadata.RevokedCount != 0) {
+		return errors.New("a newly created initial CRL must be number 1 with no revoked entries")
+	}
+	return nil
 }
 
