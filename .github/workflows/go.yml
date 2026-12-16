@@ -67,6 +67,7 @@ jobs:
           bash -n scripts/test-openssh-pqc.sh
           bash -n scripts/test-qualify-pqc-gate0-inputs.sh
           bash -n scripts/test-source-toolchain-selection.sh
+          bash -n scripts/test-installer-debian13-systemd.sh
           bash -n scripts/test-setup-browser.sh
           grep -Fq -- '-groups SecP384r1MLKEM1024' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq -- '-groups secp384r1' scripts/qualify-pqc-gate0-debian13.sh

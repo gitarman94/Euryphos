@@ -28,8 +28,8 @@ fail() {
 [[ -x /sbin/init ]] || fail "the target image does not contain systemd init"
 [[ "$(stat -c '%u %a' /run)" == "0 755" ]] || fail "/run must be root-owned mode 0755"
 
-BIND_IP="$(ip -o -4 addr show scope global | awk 'NR == 1 { sub(/\\/.*/, "", $4); print $4 }')"
-[[ "$BIND_IP" =~ ^([0-9]{1,3}\\.){3}[0-9]{1,3}$ ]] || fail "could not determine the target's assigned management IPv4 address"
+BIND_IP="$(ip -o -4 addr show scope global | awk 'NR == 1 { sub(/\/.*/, "", $4); print $4 }')"
+[[ "$BIND_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || fail "could not determine the target's assigned management IPv4 address"
 
 echo "[ci] Running the production installer from the checked-out source at $EURYPHOS_SOURCE_SHA."
 echo "[ci] Management HTTPS bind: $BIND_IP:18443"
@@ -59,8 +59,8 @@ NATS_BINARY=/opt/euryphos/components/nats/v2.15.3/nats-server
 [[ "$(stat -c '%U:%G %a' /etc/euryphos/euryphos.env)" == "root:root 600" ]] || fail "Master environment file is not root-owned mode 0600"
 [[ "$(stat -c '%U:%G %a' /etc/euryphos/nats)" == "root:nats 750" ]] || fail "NATS configuration directory has incorrect ownership or mode"
 [[ "$(stat -c '%U:%G %a' /var/lib/nats)" == "nats:nats 700" ]] || fail "NATS data directory has incorrect ownership or mode"
-id -nG euryphos | tr ' ' '\\n' | grep -qx nats && fail "Master service identity must not belong to the NATS group"
-id -nG nats | tr ' ' '\\n' | grep -qx euryphos && fail "NATS service identity must not belong to the Master group"
+id -nG euryphos | tr ' ' '\n' | grep -qx nats && fail "Master service identity must not belong to the NATS group"
+id -nG nats | tr ' ' '\n' | grep -qx euryphos && fail "NATS service identity must not belong to the Master group"
 
 read_setting() {
   awk -F= -v key="$1" '$1 == key { value=substr($0,index($0,"=")+1) } END { print value }' /etc/euryphos/euryphos.env
