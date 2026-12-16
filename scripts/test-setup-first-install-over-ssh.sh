@@ -377,6 +377,8 @@ kill -KILL "$INTERRUPTED_NATS_HELPER_PID"
 wait "$INTERRUPTED_NATS_CURL_PID" || true
 [[ "$(cat "$WORK/nats-interrupted-status" 2>/dev/null || true)" == 502 ]] || fail "killed NATS helper did not return the expected uncertain HTTP 502 outcome"
 [[ -f /etc/euryphos/nats/activation.pending ]] || fail "killed NATS helper removed its unfinished activation journal"
+post_expect 409 /api/bootstrap-admin "$ADMIN"
+[[ "$(sqlite3 -readonly "$DB" 'SELECT count(*) FROM users;')" == 0 ]] || fail "admin was created while NATS activation recovery was pending"
 rm -f /etc/systemd/system/euryphos-nats.service.d/90-ci-interrupt.conf
 systemctl daemon-reload
 INTERRUPTED_NATS_SLEEP_PID="$(ps -eo pid=,args= | awk '$2 == "/usr/bin/sleep" && $3 == "30" {print $1; exit}')"
@@ -481,6 +483,8 @@ kill -KILL "$INTERRUPTED_MASTER_HELPER_PID"
 wait "$INTERRUPTED_MASTER_CURL_PID" || true
 [[ "$(cat "$WORK/master-interrupted-status" 2>/dev/null || true)" == 502 ]] || fail "killed Master helper did not return the expected uncertain HTTP 502 outcome"
 [[ -f /etc/euryphos/master-nats-activation.pending ]] || fail "killed Master helper removed its unfinished activation journal"
+post_expect 409 /api/bootstrap-admin "$ADMIN"
+[[ "$(sqlite3 -readonly "$DB" 'SELECT count(*) FROM users;')" == 0 ]] || fail "administrator was created while Master activation recovery was pending"
 rm -f /etc/systemd/system/euryphos.service.d/90-ci-interrupt.conf
 systemctl daemon-reload
 INTERRUPTED_MASTER_SLEEP_PID="$(ps -eo pid=,args= | awk '$2 == "/usr/bin/sleep" && $3 == "30" {print $1; exit}')"
