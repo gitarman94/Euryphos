@@ -73,3 +73,10 @@ Keep evidence levels separate: unit/API/SQLite tests; CI/static/package/build ch
 
 Start from live branch/PR state. Follow the backlog order. Implement one coherent change at a time, add focused regression tests, run exact-head CI, update the owning issue and keep this handoff limited to current state. Do not claim completion without the required evidence.
 
+
+
+## 2026-12-16 Setup PKI integration expansion
+
+Server PR #192 commit `6cd62d9e71d70cc62bcd65ae8cbcb1a464aab7bd` corrects the Setup NATS configuration receipt parser: the remote helper's `websocket_authentication` field was previously rejected as an unknown field by Setup's strict decoder. The handler now requires `mutual_tls_uri_san_mapping` for both broker and WebSocket authentication; unit regression cases cover valid, missing and weakened receipt values. The preceding Setup-over-SSH CI reached installation and failed on this exact contract mismatch at `/api/pki/configure-nats`, HTTP 502.
+
+The next test increment replaces direct CA/leaf fixture seeding with the real Setup API flow for offline-root creation, target-held intermediate CSR, offline signing, chain installation, and NATS server/Master client/NATS auth responder CSR issuance. The helper only seeds the initial CRL because the current Setup CRL endpoint requires a central Maintenance handoff which does not yet exist during first install. This exception remains a known blocker, not accepted production behavior; preserve existing-deployment central audit requirements. Exact-head validation for the new increment is pending.

@@ -12,7 +12,6 @@ CODE=""
 BASE=https://127.0.0.1:17443
 SOURCE_SHA="${EURYPHOS_SOURCE_SHA:-}"
 SETUP=/usr/local/bin/euryphos-setup
-SEEDER=/usr/local/bin/euryphos-seed-nats-activation
 
 fail() {
   echo "[setup-ci] FAIL: $*" >&2
@@ -36,7 +35,7 @@ trap 'rc=$?; echo "[setup-ci] failed line $LINENO (exit $rc): $BASH_COMMAND" >&2
 
 [[ "$EUID" -eq 0 ]] || fail "must run as root in the disposable systemd target"
 [[ "$SOURCE_SHA" =~ ^[[:xdigit:]]{40}$ ]] || fail "EURYPHOS_SOURCE_SHA is not a full commit SHA"
-[[ -x "$SETUP" && -x "$SEEDER" ]] || fail "pinned Setup or disposable service-identity fixture is missing"
+[[ -x "$SETUP" ]] || fail "pinned Setup binary is missing"
 [[ "$(systemctl is-system-running 2>/dev/null || true)" =~ ^(running|degraded)$ ]] || fail "systemd is not running"
 BIND_IP="$(ip -o -4 addr show scope global | awk 'NR == 1 { sub(/\/.*/, "", $4); print $4 }')"
 [[ "$BIND_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || fail "no target management IPv4 address"
@@ -251,17 +250,65 @@ READY="$(curl --silent --show-error --noproxy '*' --cacert "$TRUST" --connect-to
   -o "$WORK/ready-before.json" -w '%{http_code}' "$MASTER_URL/api/ready")"
 [[ "$READY" == 503 ]] || fail "Master readiness was not denied before activation"
 
-# Test-only fixture generates target-held leaf keys and certificates. The actual
-# NATS configure/activate/recover and Master activate/inspect/bootstrap calls
-# below are all made through Setup's authenticated HTTPS API over SSH.
-FIXTURE="$("$SEEDER" "$DEPLOYMENT_ID" "$NODE_ID" "$BIND_IP")"
-IDENTITY="$(jq -ce '.identity' <<<"$FIXTURE")"
-NATS_FP="$(jq -er '.server_fingerprint' <<<"$FIXTURE")"
-MASTER_FP="$(jq -er '.master_client_fingerprint' <<<"$FIXTURE")"
-[[ "$NATS_FP" =~ ^[[:xdigit:]]{64}$ && "$MASTER_FP" =~ ^[[:xdigit:]]{64}$ ]] || fail "invalid fixture certificate fingerprint"
+# Exercise the production Setup CA and internal-service issuance workflow. The
+# offline root key is age-encrypted at the Setup workstation; the intermediate
+# private key and all service private keys are generated and retained on target.
+echo "[setup-ci] Creating the offline root and target-held intermediate through Setup."
+ROOT_PASSPHRASE="$(openssl rand -hex 32)"
+ROOT_REQUEST="$(jq -cn --arg pass "$ROOT_PASSPHRASE" '{passphrase:$pass,confirm_passphrase:$pass}')"
+post_expect 200 /api/pki/create-offline-root "$ROOT_REQUEST" 120
+ROOT_CERT="$(jq -er '.root_certificate_pem' "$RESPONSE")"
+ROOT_KEY_AGE="$(jq -er '.encrypted_root_key_age_base64' "$RESPONSE")"
+[[ "$ROOT_CERT" == *"-----BEGIN CERTIFICATE-----"* && "$ROOT_KEY_AGE" =~ ^[A-Za-z0-9+/]+=*$ ]] || fail "Setup did not return a public root certificate and encrypted root-key export"
+unset ROOT_REQUEST
+
+post_expect 200 /api/pki/create-intermediate-csr '{}' 120
+INTERMEDIATE_CSR="$(jq -er '.csr_pem' "$RESPONSE")"
+[[ "$INTERMEDIATE_CSR" == *"-----BEGIN CERTIFICATE REQUEST-----"* ]] || fail "target did not generate an intermediate CSR"
+SIGN_REQUEST="$(jq -cn --arg root "$ROOT_CERT" --arg encrypted "$ROOT_KEY_AGE" --arg csr "$INTERMEDIATE_CSR" --arg pass "$ROOT_PASSPHRASE" '{root_certificate_pem:$root,encrypted_root_key_age_base64:$encrypted,csr_pem:$csr,passphrase:$pass}')"
+post_expect 200 /api/pki/sign-intermediate "$SIGN_REQUEST" 180
+CA_CHAIN="$(jq -er '.ca_chain_pem' "$RESPONSE")"
+[[ "$CA_CHAIN" == *"-----BEGIN CERTIFICATE-----"* ]] || fail "Setup did not return the signed intermediate/root chain"
+unset ROOT_PASSPHRASE ROOT_KEY_AGE ROOT_CERT INTERMEDIATE_CSR SIGN_REQUEST
+
+post_expect 200 /api/pki/install-intermediate "$(jq -cn --arg chain "$CA_CHAIN" '{ca_chain_pem:$chain}')" 120
+jq -e '.installed == true' "$RESPONSE" >/dev/null || fail "target did not confirm installation of the Setup-issued intermediate"
+unset CA_CHAIN
+
+issue_service_certificate() {
+  local identity_request="$1" csr issue_request fingerprint
+  post_expect 200 /api/pki/create-service-csr "$identity_request" 120
+  csr="$(jq -er '.csr_pem' "$RESPONSE")"
+  [[ "$csr" == *"-----BEGIN CERTIFICATE REQUEST-----"* ]] || fail "target returned a malformed service CSR"
+  issue_request="$(jq -cn --argjson identity "$identity_request" --arg csr "$csr" '$identity + {csr_pem:$csr}')"
+  post_expect 200 /api/pki/issue-service-certificate "$issue_request" 120
+  fingerprint="$(jq -er '.fingerprint_sha256' "$RESPONSE")"
+  [[ "$fingerprint" =~ ^[[:xdigit:]]{64}$ ]] || fail "Setup returned an invalid service-certificate fingerprint"
+  printf '%s' "$fingerprint"
+}
+
+IDENTITY="$(jq -cn --arg deployment "$DEPLOYMENT_ID" --arg node "$NODE_ID" --arg ip "$BIND_IP" \
+  '{service:"nats",purpose:"internal_service_server",deployment_id:$deployment,node_id:$node,dns_names:["nats.euryphos.invalid"],ip_addresses:["127.0.0.1",$ip]}')"
+MASTER_IDENTITY="$(jq -cn --arg deployment "$DEPLOYMENT_ID" --arg node "$NODE_ID" \
+  '{service:"master",purpose:"internal_service_client",deployment_id:$deployment,node_id:$node,dns_names:[],ip_addresses:[]}')"
+AUTH_IDENTITY="$(jq -cn --arg deployment "$DEPLOYMENT_ID" --arg node "$NODE_ID" \
+  '{service:"nats-auth",purpose:"internal_service_client",deployment_id:$deployment,node_id:$node,dns_names:[],ip_addresses:[]}')"
+NATS_FP="$(issue_service_certificate "$IDENTITY")"
+MASTER_FP="$(issue_service_certificate "$MASTER_IDENTITY")"
+AUTH_FP="$(issue_service_certificate "$AUTH_IDENTITY")"
+[[ "$NATS_FP" =~ ^[[:xdigit:]]{64}$ && "$MASTER_FP" =~ ^[[:xdigit:]]{64}$ && "$AUTH_FP" =~ ^[[:xdigit:]]{64}$ ]] || fail "Setup PKI issuance returned an invalid NATS, Master or auth-responder fingerprint"
+
+# Initial CRL creation is the one remaining bootstrap gap: the Setup refresh
+# endpoint requires the central Maintenance audit handoff, which does not exist
+# on a brand-new installation. Use the installed root-owned helper for this
+# one-time clean-install initialization; the normal Setup API remains mandatory
+# for existing-deployment refresh and revocation audit.
+CRL="$("/opt/euryphos/current/euryphos-pki" ensure-crl)"
+jq -e '(.number | tostring) == "1" and .revoked_count == 0' <<<"$CRL" >/dev/null || fail "clean-install PKI helper did not create the expected initial CRL"
+echo "[setup-ci] PASS: Setup created the offline root, target-held intermediate, and NATS/Master/auth service certificates; clean-install initial CRL seeded by the protected PKI helper."
 ID_REQUEST="$(jq -cn --argjson id "$IDENTITY" '{service:$id.service,purpose:$id.purpose,deployment_id:$id.deployment_id,node_id:$id.node_id,dns_names:$id.dns_names,ip_addresses:$id.ip_addresses}')"
 post_expect 200 /api/pki/configure-nats "$ID_REQUEST"
-jq -e '.ready==true and .config_path=="/etc/euryphos/nats/nats.conf" and .listen=="127.0.0.1:4222" and .service_started==false' "$RESPONSE" >/dev/null || fail "Setup NATS configuration receipt is invalid"
+jq -e '.ready==true and .config_path=="/etc/euryphos/nats/nats.conf" and .listen=="127.0.0.1:4222" and .service_started==false and .authentication=="mutual_tls_uri_san_mapping" and .websocket_authentication=="mutual_tls_uri_san_mapping"' "$RESPONSE" >/dev/null || fail "Setup NATS configuration receipt is invalid"
 
 ADMIN_PASSWORD="$(openssl rand -hex 24)"
 ADMIN="$(jq -cn --arg user setup-ci-admin --arg password "$ADMIN_PASSWORD" '{username:$user,password:$password}')"
