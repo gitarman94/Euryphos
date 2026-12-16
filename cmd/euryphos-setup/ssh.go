@@ -519,14 +519,14 @@ type targetInspectionFacts struct {
 
 func parseTargetInspectionFacts(output string) targetInspectionFacts {
 	return targetInspectionFacts{
-		UID: captureValue(output, "__EURYPHOS_UID__="),
-		SudoUID: captureValue(output, "__EURYPHOS_SUDO_UID__="),
-		Distribution: captureValue(output, "__EURYPHOS_PLATFORM_ID__="),
-		Version: captureValue(output, "__EURYPHOS_PLATFORM_VERSION__="),
-		SystemdPath: captureValue(output, "__EURYPHOS_SYSTEMD__="),
-		APTPath: captureValue(output, "__EURYPHOS_APT__="),
-		DNFPath: captureValue(output, "__EURYPHOS_DNF__="),
-		SELinuxMode: captureValue(output, "__EURYPHOS_SELINUX_MODE__="),
+		UID:                  captureValue(output, "__EURYPHOS_UID__="),
+		SudoUID:              captureValue(output, "__EURYPHOS_SUDO_UID__="),
+		Distribution:         captureValue(output, "__EURYPHOS_PLATFORM_ID__="),
+		Version:              captureValue(output, "__EURYPHOS_PLATFORM_VERSION__="),
+		SystemdPath:          captureValue(output, "__EURYPHOS_SYSTEMD__="),
+		APTPath:              captureValue(output, "__EURYPHOS_APT__="),
+		DNFPath:              captureValue(output, "__EURYPHOS_DNF__="),
+		SELinuxMode:          captureValue(output, "__EURYPHOS_SELINUX_MODE__="),
 		ExistingInstallation: captureValue(output, "__EURYPHOS_EXISTING__="),
 	}
 }
