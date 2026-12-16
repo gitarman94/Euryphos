@@ -28,7 +28,7 @@ find_proc_pid() {
     mapfile -d '' -t argv <"$proc/cmdline" 2>/dev/null || continue
     (("${#argv[@]}" >= 2)) || continue
     [[ "${argv[0]##*/}" == "$expected_argv0" && "${argv[1]}" == "$expected_argv1" ]] || continue
-    printf '%s\\n' "${proc##*/}"
+    printf '%s' "${proc##*/}"
     return 0
   done
   return 1
