@@ -337,3 +337,48 @@ func TestValidateSetupInitialCRLInventoryRequiresExactMetadataAndFileDigest(t *t
 		})
 	}
 }
+
+func TestMarkInitialCRLBootstrapUncertainUsesRecoverableInspectionState(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	operation := &setupOperation{
+		ID: "0123456789abcdef0123456789abcdef",
+		Kind: "initial_install",
+		Status: setupOperationInstalled,
+	}
+	const reason = "helper response was lost after remote mutation"
+	if err := markInitialCRLBootstrapUncertain(operation, reason, now); err != nil {
+		t.Fatalf("mark uncertain initial CRL state: %v", err)
+	}
+	if operation.Status != setupOperationNeedsInspection || !operation.RequiresInspection || operation.LastError != reason {
+		t.Fatalf("uncertain operation does not enter durable inspection state: %#v", operation)
+	}
+	if !isInitialInstallInspectionPending(*operation) {
+		t.Fatal("uncertain CRL operation is not discoverable by the existing initial-install recovery endpoint")
+	}
+	if len(operation.Events) != 1 || !strings.Contains(operation.Events[0].Message, reason) {
+		t.Fatalf("uncertain state did not record its journal event: %#v", operation.Events)
+	}
+}
+
+func TestMarkInitialCRLBootstrapUncertainRejectsInvalidOperation(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		operation *setupOperation
+		reason string
+		at time.Time
+	}{
+		{name: "nil operation", operation: nil, reason: "lost response", at: now},
+		{name: "wrong operation kind", operation: &setupOperation{Kind: "maintenance", Status: setupOperationInstalled}, reason: "lost response", at: now},
+		{name: "wrong operation status", operation: &setupOperation{Kind: "initial_install", Status: setupOperationPlanned}, reason: "lost response", at: now},
+		{name: "empty reason", operation: &setupOperation{Kind: "initial_install", Status: setupOperationInstalled}, reason: " ", at: now},
+		{name: "missing timestamp", operation: &setupOperation{Kind: "initial_install", Status: setupOperationInstalled}, reason: "lost response", at: time.Time{}},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if err := markInitialCRLBootstrapUncertain(test.operation, test.reason, test.at); err == nil {
+				t.Fatal("invalid uncertainty journal transition was accepted")
+			}
+		})
+	}
+}
