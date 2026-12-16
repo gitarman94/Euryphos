@@ -351,14 +351,14 @@ For the NATS listener identity, use the single DNS name that the Agent will conn
 2. Click **Validate and write protected NATS configuration**. The expected target config path is `/etc/euryphos/nats/nats.conf`; Setup must report direct NATS TLS termination, local native listener `127.0.0.1:4222`, and the selected dedicated WSS ingress IP on TCP 443. This action writes configuration; it does not itself start the service.
 3. Copy the SHA-256 fingerprint of the NATS server leaf certificate from the issuance/import result.
 4. Enter that exact 64-character fingerprint and select **Confirm fingerprint and activate NATS service**.
-5. Require Setup to report the NATS service enabled/active and the authorized mTLS publish/subscribe probe successful. If activation fails or is interrupted, use the explicit Setup recovery/inspection flow; do not hand-edit the activation journal or simply re-run activation.
+5. Require Setup to report the NATS service enabled/active and the authorized mTLS publish/subscribe probe successful. The implementation uses a short-lived, one-use systemd start permit bound to the pending activation journal; systemd consumes it automatically for the intended start. Operators must not create, copy, or modify permits. If activation fails or is interrupted, use the explicit Setup recovery/inspection flow; do not hand-edit the activation journal or simply re-run activation.
 
 ### 6.5 Activate the Master mTLS client
 
 1. Copy the exact SHA-256 fingerprints for the NATS server leaf and the Master→NATS client leaf.
 2. Enter both in **Master NATS client activation**.
 3. Select **Confirm both fingerprints and enable Master NATS client**.
-4. Require the receipt to confirm `euryphos.service` active, `messaging=nats-mtls`, both exact fingerprints and a fresh authorized mTLS publish/subscribe probe.
+4. Require the receipt to confirm `euryphos.service` active, `messaging=nats-mtls`, both exact fingerprints and a fresh authorized mTLS publish/subscribe probe. The one-use systemd permit is bound to the durable journal and exact enabled protected environment; systemd consumes it automatically. After restart or reboot with an incomplete journal and no volatile permit, the pre-start recovery hook restores the prior disabled environment.
 5. Select **Inspect NATS readiness**. The deployment must not proceed to primary-admin creation while any readiness field is false or an activation journal is pending.
 
 ### 6.6 Create the first primary administrator
@@ -457,7 +457,7 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 
 ## 10. Current execution instruction
 
-Installer coding continues on PR #192. The production base `install` stage now has a passing Debian 13/systemd container integration; Setup's fingerprint-confirmed NATS/Master mTLS activation and rollback are still the next implementation/automation gap. Review and native-host execution remain gated; do not run draft code on an owner or production host.
+Installer coding continues on PR #192. The production base `install` stage passed Debian 13/systemd container integration at the preceding head. The current head adds real production-helper NATS configuration, fingerprint checks, NATS and Master mTLS activation, readiness and first-admin automation; exact-head workflow #49766898556 is running and must be reviewed before the activation extension is called passing. A systemd pre-start journal deadlock found during this work is addressed using journal-bound, one-use runtime permits. Failure-injection/rollback/reboot coverage and the full-system SELinux-Enforcing #22 qualification remain open. Review and native-host execution remain gated; do not run draft code on an owner or production host.
 
 After implementation is complete:
 1. Obtain independent maintainer review of this runbook and the exact Setup/installer source head.

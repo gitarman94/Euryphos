@@ -577,8 +577,9 @@ func runRecoverMasterNATS(args []string)error{
 	if err!=nil{return fmt.Errorf("read Master NATS activation journal: %w",err)}
 	if preStart {
 		journalBytes,marshalErr:=json.Marshal(journal);if marshalErr!=nil{return marshalErr}
-		enabledEnvironment,settingErr:=setMasterNATSSetting(journal.PreviousEnvironment,"true");if settingErr!=nil{return settingErr}
-		consumed,permitErr:=consumeSystemActivationPermit(masterNATSActivationPermitName,journalBytes,enabledEnvironment,time.Now().UTC())
+		currentEnvironment,environmentErr:=readProtectedMasterEnvironment()
+		if environmentErr!=nil{return fmt.Errorf("read current Master environment for activation permit: %w",environmentErr)}
+		consumed,permitErr:=consumeSystemActivationPermit(masterNATSActivationPermitName,journalBytes,currentEnvironment,time.Now().UTC())
 		if permitErr!=nil && !errors.Is(permitErr,errActivationPermitContextMismatch){return fmt.Errorf("Master NATS pre-start permit was rejected: %w",permitErr)}
 		if consumed{return json.NewEncoder(os.Stdout).Encode(masterNATSRecoveryReceipt{Service:masterNATSActivationService,State:"authorized_activation_start"})}
 		// No permit means interrupted/rebooted activation. A context mismatch
