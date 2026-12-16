@@ -310,8 +310,9 @@ AUTH_FP="$(issue_service_certificate "$AUTH_IDENTITY")"
 # deployment refresh and revocation continue to require central Maintenance
 # audit through POST /api/pki/ensure-crl.
 jq -e '.installed == true and .initial_crl.number == "1" and .initial_crl.revoked_count == 0 and .initial_crl_created == true and (.initial_crl_sha256 | test("^[[:xdigit:]]{64}$"))' "$RESPONSE" >/dev/null || fail "Setup did not verify the clean-install initial CRL receipt"
+INITIAL_CRL_SHA256="$(jq -er '.initial_crl_sha256' "$RESPONSE")"
 get_expect 200 /api/pki/crl
-jq -e '.status == "current" and .number == "1" and .revoked_count == 0 and .refresh_available == false' "$RESPONSE" >/dev/null || fail "Setup's remote PKI inventory did not confirm the initial signed CRL"
+jq -e --arg digest "$INITIAL_CRL_SHA256" '.status == "current" and .number == "1" and .revoked_count == 0 and .refresh_available == false and .sha256 == $digest' "$RESPONSE" >/dev/null || fail "Setup's remote PKI inventory did not confirm the exact initial CRL bytes"
 echo "[setup-ci] PASS: Setup installed the intermediate and bootstrapped/inspected the signed initial CRL through its verified SSH workflow."
 ID_REQUEST="$(jq -cn --argjson id "$IDENTITY" '{service:$id.service,purpose:$id.purpose,deployment_id:$id.deployment_id,node_id:$id.node_id,dns_names:$id.dns_names,ip_addresses:$id.ip_addresses}')"
 post_expect 200 /api/pki/configure-nats "$ID_REQUEST"
