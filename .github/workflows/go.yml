@@ -757,6 +757,64 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+
+      - name: Start a fresh disposable target for SSH-loss recovery qualification
+        run: |
+          docker run --detach \\
+            --name euryphos-setup-ssh-loss-debian13 \\
+            --hostname euryphos-setup-ssh-loss-ci \\
+            --privileged \\
+            --cgroupns=host \\
+            --memory=5g \\
+            --cpus=2 \\
+            --tmpfs /run:rw,nosuid,nodev,size=64m,mode=755 \\
+            --tmpfs /run/lock:rw,nosuid,nodev,size=16m,mode=1777 \\
+            --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \\
+            --volume "${GITHUB_WORKSPACE}:/workspace:ro" \\
+            --volume "${RUNNER_TEMP}/euryphos-setup:/usr/local/bin/euryphos-setup:ro" \\
+            euryphos-debian13-systemd:ci
+          ready=0
+          for attempt in $(seq 1 90); do
+            state="$(docker exec euryphos-setup-ssh-loss-debian13 systemctl is-system-running 2>/dev/null || true)"
+            case "$state" in
+              running|degraded) ready=1; echo "Setup SSH-loss target systemd state: $state"; break ;;
+            esac
+            sleep 2
+          done
+          if [[ "$ready" -ne 1 ]]; then
+            docker logs euryphos-setup-ssh-loss-debian13
+            exit 1
+          fi
+
+      - name: Inject live SSH transport loss and verify read-only recovery
+        run: |
+          docker exec \\
+            --env EURYPHOS_SOURCE_SHA="$INSTALLER_SOURCE_SHA" \\
+            --env EURYPHOS_SETUP_SSH_FAULT_INJECTION=ssh-loss \\
+            euryphos-setup-ssh-loss-debian13 \\
+            bash /workspace/scripts/test-setup-first-install-over-ssh.sh
+
+      - name: Collect SSH-loss recovery qualification logs
+        if: always()
+        run: |
+          mkdir -p "${RUNNER_TEMP}/euryphos-setup-ssh-loss"
+          docker cp euryphos-setup-ssh-loss-debian13:/var/tmp/euryphos-setup-ssh-systemd.log "${RUNNER_TEMP}/euryphos-setup-ssh-loss/" 2>/dev/null || true
+          docker cp euryphos-setup-ssh-loss-debian13:/var/tmp/euryphos-setup.log "${RUNNER_TEMP}/euryphos-setup-ssh-loss/" 2>/dev/null || true
+          docker logs euryphos-setup-ssh-loss-debian13 > "${RUNNER_TEMP}/euryphos-setup-ssh-loss/container.log" 2>&1 || true
+
+      - name: Retain SSH-loss recovery qualification logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-debian13-setup-ssh-loss-recovery
+          path: ${{ runner.temp }}/euryphos-setup-ssh-loss/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Remove SSH-loss recovery disposable target
+        if: always()
+        run: docker rm --force euryphos-setup-ssh-loss-debian13 2>/dev/null || true
+
       - name: Remove Setup-over-SSH disposable target
         if: always()
         run: docker rm --force euryphos-setup-ssh-debian13 2>/dev/null || true

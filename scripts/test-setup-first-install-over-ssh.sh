@@ -11,6 +11,7 @@ RESPONSE="$WORK/response.json"
 CODE=""
 BASE=https://127.0.0.1:17443
 SOURCE_SHA="${EURYPHOS_SOURCE_SHA:-}"
+FAULT_INJECTION="${EURYPHOS_SETUP_SSH_FAULT_INJECTION:-0}"
 SETUP=/usr/local/bin/euryphos-setup
 
 # Find a process by its kernel comm name and first two argv entries.
@@ -33,6 +34,40 @@ find_proc_pid() {
   done
   return 1
 }
+# Locate the live OpenSSH session worker for this temporary test account. The
+# listener stays alive so Setup can reconnect to the same host key after we kill
+# only the authenticated session that owns the install command.
+find_setup_ssh_session_pid() {
+  local proc comm command_line
+  for proc in /proc/[0-9]*; do
+    [[ -r "$proc/comm" && -r "$proc/cmdline" ]] || continue
+    IFS= read -r comm <"$proc/comm" || continue
+    [[ "$comm" == "sshd-session" ]] || continue
+    command_line="$(tr '\\0' ' ' <"$proc/cmdline" 2>/dev/null || true)"
+    [[ "$command_line" == *"$SSH_USER"* ]] || continue
+    printf '%s' "${proc##*/}"
+    return 0
+  done
+  return 1
+}
+
+find_setup_installer_pid() {
+  local proc comm
+  local -a argv
+  for proc in /proc/[0-9]*; do
+    [[ -r "$proc/comm" && -r "$proc/cmdline" ]] || continue
+    IFS= read -r comm <"$proc/comm" || continue
+    [[ "$comm" == "bash" ]] || continue
+    argv=()
+    mapfile -d '' -t argv <"$proc/cmdline" 2>/dev/null || continue
+    (("${#argv[@]}" >= 3)) || continue
+    [[ "${argv[0]##*/}" == "bash" && "${argv[1]}" == /tmp/euryphos-setup-*.sh && "${argv[2]}" == "install" ]] || continue
+    printf '%s' "${proc##*/}"
+    return 0
+  done
+  return 1
+}
+
 
 fail() {
   echo "[setup-ci] FAIL: $*" >&2
@@ -240,7 +275,73 @@ INDEPENDENT_SHA="$(sha256sum "$WORK/installer.sh" | awk '{print $1}')"
 [[ "${INDEPENDENT_SHA,,}" == "${INSTALLER_SHA,,}" ]] || fail "plan installer SHA-256 differs from the pinned artifact"
 
 echo "[setup-ci] Approving plan $PLAN_ID and starting the remote install."
+
 post_expect 202 /api/install "$(jq -cn --arg id "$PLAN_ID" --arg digest "$PLAN_DIGEST" '{plan_id:$id,digest:$digest}')"
+
+if [[ "$FAULT_INJECTION" == "ssh-loss" ]]; then
+  echo "[setup-ci] Waiting for the remote installer command and its authenticated SSH session."
+  INSTALLER_PID=""
+  SESSION_PID=""
+  for _ in $(seq 1 600); do
+    INSTALLER_PID="$(find_setup_installer_pid || true)"
+    if [[ -n "$INSTALLER_PID" ]]; then
+      SESSION_PID="$(find_setup_ssh_session_pid || true)"
+      [[ -n "$SESSION_PID" ]] && break
+    fi
+    get_status
+    [[ "$CODE" == 200 ]] || fail "Setup status polling failed during SSH-loss injection"
+    if jq -e '.installing == false' "$RESPONSE" >/dev/null; then
+      fail "the first-install command completed before the SSH-loss injection point was reached"
+    fi
+    sleep 0.1
+  done
+  [[ "$INSTALLER_PID" =~ ^[0-9]+$ && "$SESSION_PID" =~ ^[0-9]+$ ]] || fail "could not identify the live installer process and its OpenSSH session worker"
+  echo "[setup-ci] Killing only the active OpenSSH session worker (pid=$SESSION_PID) while installer pid=$INSTALLER_PID is running."
+  kill -KILL "$SESSION_PID" || fail "could not interrupt the OpenSSH session worker"
+  STOPPED=0
+  for _ in $(seq 1 300); do
+    get_status
+    [[ "$CODE" == 200 ]] || fail "Setup status polling failed after SSH transport loss"
+    if jq -e --arg id "$PLAN_ID" '.installing == false and (.operations | any(.[]; .id == $id and .status == "needs_inspection" and .requires_inspection == true))' "$RESPONSE" >/dev/null; then
+      STOPPED=1
+      break
+    fi
+    sleep 1
+  done
+  [[ "$STOPPED" == 1 ]] || fail "Setup did not durably quarantine the interrupted install after SSH transport loss"
+  jq -e '.target.connected == false' "$RESPONSE" >/dev/null || fail "Setup still reported the lost SSH target as connected"
+  [[ "$(jq -er --arg id "$PLAN_ID" '.operations[] | select(.id == $id) | .steps[] | select(.name == "installer_execution") | .status' "$RESPONSE")" == "unknown" ]] || fail "interrupted installer step was not marked unknown"
+
+  echo "[setup-ci] Reconnecting to the exact SSH endpoint and fingerprint."
+  post_expect 200 /api/connect "$CONNECT"
+  jq -e --arg fingerprint "$PRESENTED_FP" '.target.connected == true and .target.fingerprint == $fingerprint and .target.ssh_key_exchange == "mlkem768x25519-sha256" and .target.ssh_host_key_algorithm == "ssh-mldsa44-ed25519" and .target.ssh_user_auth_algorithm == "ssh-mldsa44-ed25519"' "$RESPONSE" >/dev/null || fail "Setup reconnect did not preserve the verified target identity and PQC SSH algorithms"
+
+  INSPECTION_REQUEST="$(jq -cn --arg id "$PLAN_ID" '{operation_id:$id}')"
+  api POST /api/inspect-initial-install "$INSPECTION_REQUEST" 180
+  [[ "$CODE" == 200 || "$CODE" == 409 ]] || fail "read-only interrupted-install inspection returned unexpected HTTP $CODE"
+  DISPOSITION="$(jq -er '.disposition' "$RESPONSE")"
+  case "$DISPOSITION" in
+    clean|installed|partial) ;;
+    *) fail "read-only inspection returned an unknown disposition: $DISPOSITION" ;;
+  esac
+  echo "[setup-ci] PASS: live SSH session loss during remote installation was detected; Setup durably blocked retry and reconnected only to the exact approved host key."
+  case "$DISPOSITION" in
+    clean)
+      jq -e '.status == "inspection_complete" and .disposition == "clean"' "$RESPONSE" >/dev/null || fail "clean-target recovery receipt is invalid"
+      ;;
+    installed)
+      jq -e '.status == "inspection_complete" and .disposition == "installed"' "$RESPONSE" >/dev/null || fail "installed-target recovery receipt is invalid"
+      ;;
+    partial)
+      jq -e '.disposition == "partial"' "$RESPONSE" >/dev/null || fail "partial-target recovery receipt is invalid"
+      echo "[setup-ci] PASS: partial installation remains quarantined for manual recovery; no automatic continuation was attempted."
+      ;;
+  esac
+  echo "[setup-ci] PASS: Setup completed exact-host read-only recovery inspection with disposition=$DISPOSITION."
+  echo "[setup-ci] LIMIT: this transport interruption runs in a privileged Debian 13 systemd container; native VM/bare-metal reboot and SELinux-Enforcing qualification remain separate gates."
+  exit 0
+fi
+
 DONE=0
 for _ in $(seq 1 900); do
   get_status
