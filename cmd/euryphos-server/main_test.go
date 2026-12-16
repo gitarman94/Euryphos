@@ -3181,7 +3181,7 @@ func TestInitialAdministratorBootstrapRequiresNATSReadiness(t *testing.T) {
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&users); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM audit_log WHERE event_type='auth.setup.failure' AND outcome='denied' AND details LIKE '%required_nats_mtls_not_ready%'").Scan(&deniedEvents); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM audit_log WHERE event_type='auth.setup.failure' AND outcome='denied' AND details_json LIKE '%required_nats_mtls_not_ready%'").Scan(&deniedEvents); err != nil {
 		t.Fatal(err)
 	}
 	if users != 0 || deniedEvents != 1 {
