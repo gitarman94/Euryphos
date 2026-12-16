@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -288,4 +289,51 @@ func pemFirstCertificate(t *testing.T, data []byte) []byte {
 		t.Fatal("certificate PEM is malformed")
 	}
 	return block.Bytes
+}
+
+func TestValidateSetupInitialCRLInventoryRequiresExactMetadataAndFileDigest(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	metadata := setupPKICRLMetadata{
+		Issuer: "CN=Euryphos Online Issuing Intermediate",
+		Number: "1",
+		ThisUpdate: now.Add(-time.Minute),
+		NextUpdate: now.Add(7 * 24 * time.Hour),
+		RevokedCount: 0,
+	}
+	fingerprint := hex.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))
+	inventory := setupPKIInventory{
+		GeneratedAt: now,
+		CRLStatus: "current",
+		CRLIssuer: metadata.Issuer,
+		CRLNumber: metadata.Number,
+		CRLNextUpdate: metadata.NextUpdate,
+		CRLRevokedCount: metadata.RevokedCount,
+		CRLSHA256: fingerprint,
+		PrivateKeysExposed: false,
+	}
+	if err := validateSetupInitialCRLInventory(metadata, fingerprint, inventory, now); err != nil {
+		t.Fatalf("matching protected CRL readback rejected: %v", err)
+	}
+	tests := []struct {
+		name string
+		mutate func(*setupPKIInventory)
+	}{
+		{name: "not current", mutate: func(v *setupPKIInventory) { v.CRLStatus = "stale" }},
+		{name: "wrong issuer", mutate: func(v *setupPKIInventory) { v.CRLIssuer = "CN=other" }},
+		{name: "wrong number", mutate: func(v *setupPKIInventory) { v.CRLNumber = "2" }},
+		{name: "wrong next update", mutate: func(v *setupPKIInventory) { v.CRLNextUpdate = v.CRLNextUpdate.Add(time.Second) }},
+		{name: "wrong revoked count", mutate: func(v *setupPKIInventory) { v.CRLRevokedCount = 1 }},
+		{name: "wrong file digest", mutate: func(v *setupPKIInventory) { v.CRLSHA256 = strings.Repeat("0", 64) }},
+		{name: "malformed file digest", mutate: func(v *setupPKIInventory) { v.CRLSHA256 = "bad" }},
+		{name: "missing inventory timestamp", mutate: func(v *setupPKIInventory) { v.GeneratedAt = time.Time{} }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			candidate := inventory
+			test.mutate(&candidate)
+			if err := validateSetupInitialCRLInventory(metadata, fingerprint, candidate, now); err == nil {
+				t.Fatal("mismatched protected CRL inventory was accepted")
+			}
+		})
+	}
 }
