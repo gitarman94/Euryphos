@@ -186,7 +186,19 @@ func (a *setupApp) submitSetupPKICRLAudit(
 		return errors.New("the initial-CRL audit capability is missing, expired or bound to another target")
 	}
 	if _, err := postInitialSetupPKICRLAuditOverSSH(client, bootstrap.Token, event); err != nil {
-		return err
+		if event.Phase != "result" || event.Outcome != "success" {
+			return err
+		}
+		// The helper result may be durable even when its first central receipt
+		// response was lost. A fresh post-operation inventory is the caller's
+		// prerequisite for using this reconciliation phase.
+		reconciled := event
+		reconciled.Phase = "reconciled"
+		reconciled.EventID = setupPKIAuditEventID(reconciled.OperationID, reconciled.Phase)
+		reconciled.OccurredAt = time.Now().UTC().Format(time.RFC3339Nano)
+		if _, reconcileErr := postInitialSetupPKICRLAuditOverSSH(client, bootstrap.Token, reconciled); reconcileErr != nil {
+			return fmt.Errorf("initial CRL result receipt failed (%v) and reconciliation failed: %w", err, reconcileErr)
+		}
 	}
 	if event.Phase == "reconciled" || event.Phase == "result" && event.Outcome != "unknown" {
 		a.mu.Lock()
