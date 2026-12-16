@@ -136,7 +136,7 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 		return
 	}
 	if err := auditEvent(r.Context(), tx, r, "bootstrap", "initial-setup",
-		"setup.initial_pki_crl_capability.issued", "success", "deployment", manifest.DeploymentID,
+		"maintenance.setup.initial_pki_crl_capability.issued", "success", "deployment", manifest.DeploymentID,
 		map[string]any{
 			"operation_id": input.OperationID, "master_node_id": manifest.MasterNodeID,
 			"target_host": input.TargetHost, "host_key_fingerprint": input.HostKeyFingerprint,
@@ -315,7 +315,7 @@ func (s *Server) submitInitialSetupPKICRLAudit(w http.ResponseWriter, r *http.Re
 		write(w, http.StatusConflict, response{"error": "initial_setup_pki_audit_receipt_conflict"})
 		return
 	}
-	eventType := "setup.initial.pki.crl.initialization." + event.Phase
+	eventType := "maintenance.setup.initial.pki.crl.initialization." + event.Phase
 	details := map[string]any{
 		"operation_id": event.OperationID, "event_id": event.EventID, "phase": event.Phase,
 		"action": event.Action, "master_node_id": masterNodeID.String,
