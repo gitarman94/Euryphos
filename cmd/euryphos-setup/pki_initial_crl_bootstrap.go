@@ -23,7 +23,7 @@ type setupPKIBootstrapCRLCapability struct {
 }
 
 type setupPKIBootstrapCRLAuditState struct {
-	Token        string
+	Token        string `json:"-"`
 	OperationID  string
 	DeploymentID string
 	MasterNodeID string
@@ -68,15 +68,29 @@ func requestInitialSetupPKICRLBootstrapCapability(
 	if err := decoder.Decode(&capability); err != nil || decoder.Decode(new(any)) != io.EOF {
 		return setupPKIBootstrapCRLCapability{}, errors.New("Master returned an invalid initial-CRL audit capability response")
 	}
-	if capability.Status != "issued" ||
+	if err := validateSetupPKIBootstrapCRLCapability(capability, operationID, manifest, time.Now().UTC()); err != nil {
+		return setupPKIBootstrapCRLCapability{}, err
+	}
+	return capability, nil
+}
+
+// validateSetupPKIBootstrapCRLCapability verifies the one-operation response
+// against the exact operation and deployment manifest requested by Setup.
+func validateSetupPKIBootstrapCRLCapability(
+	capability setupPKIBootstrapCRLCapability,
+	operationID string,
+	manifest setupDeploymentManifest,
+	now time.Time,
+) error {
+	if now.IsZero() || capability.Status != "issued" ||
 		!setupMaintenanceHandoffCodePattern.MatchString(capability.Token) ||
 		capability.OperationID != operationID ||
 		capability.DeploymentID != manifest.DeploymentID ||
 		capability.MasterNodeID != manifest.MasterNodeID ||
-		capability.ExpiresAt.IsZero() || !capability.ExpiresAt.After(time.Now().UTC()) {
-		return setupPKIBootstrapCRLCapability{}, errors.New("Master returned an invalid or mismatched initial-CRL audit capability")
+		capability.ExpiresAt.IsZero() || !capability.ExpiresAt.After(now) {
+		return errors.New("Master returned an invalid or mismatched initial-CRL audit capability")
 	}
-	return capability, nil
+	return nil
 }
 
 // postInitialSetupPKICRLAuditOverSSH submits the initial-CRL audit receipt
