@@ -100,7 +100,135 @@ jq -e '.error == "required_nats_mtls_not_ready"' /var/tmp/euryphos-bootstrap.jso
   fail "first-admin request was not rejected specifically by the NATS mTLS readiness gate"
 [[ "$(sqlite3 -readonly "$DB_PATH" "SELECT count(*) FROM users;")" == "0" ]] || fail "rejected pre-activation request changed the administrator table"
 
+# Continue through the real Setup PKI helper operations. The fixture builder
+# creates a temporary test CA and target-held service keys only in this
+# disposable container; the installed production helper performs all signing
+# validation, NATS configuration, activation and Master mTLS activation.
+SEEDER=/usr/local/bin/euryphos-seed-nats-activation
+PKI=/opt/euryphos/current/euryphos-pki
+[[ -x "$SEEDER" ]] || fail "the disposable NATS activation fixture builder is missing"
+[[ -x "$PKI" ]] || fail "the installed PKI helper is missing"
+DEPLOYMENT_ID="$(jq -er '.deployment_id' /var/lib/euryphos/deployment/manifest.json)" || fail "deployment ID is missing from the manifest"
+MASTER_NODE_ID="$(jq -er '.master_node_id' /var/lib/euryphos/deployment/manifest.json)" || fail "Master node ID is missing from the manifest"
+
+echo "[ci] Creating ephemeral service identities and a current CRL in the disposable target."
+ACTIVATION_FIXTURE="$("$SEEDER" "$DEPLOYMENT_ID" "$MASTER_NODE_ID" "$BIND_IP")" || fail "could not prepare disposable service identities"
+NATS_IDENTITY="$(jq -ce '.identity' <<< "$ACTIVATION_FIXTURE")" || fail "fixture did not return the approved NATS identity"
+NATS_SERVER_FP="$(jq -er '.server_fingerprint' <<< "$ACTIVATION_FIXTURE")" || fail "fixture did not return the NATS leaf fingerprint"
+MASTER_CLIENT_FP="$(jq -er '.master_client_fingerprint' <<< "$ACTIVATION_FIXTURE")" || fail "fixture did not return the Master client fingerprint"
+[[ "$NATS_SERVER_FP" =~ ^[[:xdigit:]]{64}$ && "$MASTER_CLIENT_FP" =~ ^[[:xdigit:]]{64}$ ]] || fail "fixture returned an invalid SHA-256 certificate fingerprint"
+
+NATS_CONFIG_REQUEST="$(jq -cn --argjson identity "$NATS_IDENTITY" '{identity:$identity}')"
+NATS_CONFIG_RECEIPT="$(printf '%s' "$NATS_CONFIG_REQUEST" | "$PKI" configure-nats)" || fail "production helper could not configure NATS"
+jq -e --arg listen "$BIND_IP:443" '
+  .ready == true and
+  .config_path == "/etc/euryphos/nats/nats.conf" and
+  .listen == "127.0.0.1:4222" and
+  .websocket_listen == $listen and
+  .websocket_exposure == "direct_nats_tls" and
+  .authentication == "mutual_tls_uri_san_mapping" and
+  .service_started == false and
+  .allowed_subjects == ["euryphos.v1.health.probe"]
+' <<< "$NATS_CONFIG_RECEIPT" >/dev/null || fail "NATS configuration receipt does not match the approved single-node profile"
+[[ "$(systemctl is-active euryphos-nats.service 2>/dev/null || true)" == "inactive" ]] || fail "NATS configuration unexpectedly started the broker"
+
+NATS_ACTIVATION_REQUEST="$(jq -cn --argjson identity "$NATS_IDENTITY" --arg fingerprint "$NATS_SERVER_FP" '{identity:$identity,confirm_fingerprint:$fingerprint}')"
+WRONG_FINGERPRINT="$(printf '%064d' 0)"
+[[ "$WRONG_FINGERPRINT" != "$NATS_SERVER_FP" ]] || WRONG_FINGERPRINT="$(printf '%064d' 1)"
+WRONG_NATS_REQUEST="$(jq -cn --argjson identity "$NATS_IDENTITY" --arg fingerprint "$WRONG_FINGERPRINT" '{identity:$identity,confirm_fingerprint:$fingerprint}')"
+if printf '%s' "$WRONG_NATS_REQUEST" | "$PKI" activate-nats >/var/tmp/euryphos-wrong-nats-fingerprint.log 2>&1; then
+  fail "NATS activation accepted an incorrect server certificate fingerprint"
+fi
+[[ "$(systemctl is-active euryphos-nats.service 2>/dev/null || true)" == "inactive" ]] || fail "wrong NATS fingerprint changed broker active state"
+[[ "$(systemctl is-enabled euryphos-nats.service 2>/dev/null || true)" == "disabled" ]] || fail "wrong NATS fingerprint changed broker enablement"
+[[ ! -e /etc/euryphos/nats/activation.pending ]] || fail "wrong NATS fingerprint created an activation journal"
+
+echo "[ci] Activating NATS with the exact operator-confirmed server fingerprint."
+NATS_ACTIVATION_RECEIPT="$(printf '%s' "$NATS_ACTIVATION_REQUEST" | "$PKI" activate-nats)" || fail "production NATS activation transaction failed"
+jq -e --arg fingerprint "$NATS_SERVER_FP" '
+  .Activated == true and
+  .Service == "euryphos-nats.service" and
+  .Enabled == true and
+  .Active == true and
+  .ServerFingerprint == $fingerprint and
+  .Probe == "mTLS_authorized_publish_subscribe"
+' <<< "$NATS_ACTIVATION_RECEIPT" >/dev/null || fail "NATS activation did not return the required verified receipt"
+systemctl is-active --quiet euryphos-nats.service || fail "NATS service did not remain active after activation"
+systemctl is-enabled --quiet euryphos-nats.service || fail "NATS service did not remain enabled after activation"
+[[ ! -e /etc/euryphos/nats/activation.pending ]] || fail "successful NATS activation left a pending journal"
+
+MASTER_ACTIVATION_REQUEST="$(jq -cn \
+  --argjson identity "$NATS_IDENTITY" \
+  --arg server_fingerprint "$NATS_SERVER_FP" \
+  --arg client_fingerprint "$MASTER_CLIENT_FP" \
+  '{identity:$identity,confirm_fingerprint:$server_fingerprint,confirm_client_fingerprint:$client_fingerprint}')"
+WRONG_MASTER_REQUEST="$(jq -cn \
+  --argjson identity "$NATS_IDENTITY" \
+  --arg server_fingerprint "$NATS_SERVER_FP" \
+  --arg client_fingerprint "$WRONG_FINGERPRINT" \
+  '{identity:$identity,confirm_fingerprint:$server_fingerprint,confirm_client_fingerprint:$client_fingerprint}')"
+if printf '%s' "$WRONG_MASTER_REQUEST" | "$PKI" activate-master-nats >/var/tmp/euryphos-wrong-master-fingerprint.log 2>&1; then
+  fail "Master activation accepted an incorrect client certificate fingerprint"
+fi
+[[ "$(read_setting EURYPHOS_NATS_ENABLED)" == "false" ]] || fail "wrong Master fingerprint changed EURYPHOS_NATS_ENABLED"
+[[ "$(systemctl is-active euryphos.service 2>/dev/null || true)" == "active" ]] || fail "wrong Master fingerprint changed the Master service state"
+[[ ! -e /etc/euryphos/master-nats-activation.pending ]] || fail "wrong Master fingerprint created an activation journal"
+
+echo "[ci] Activating the Master NATS client with both exact certificate fingerprints."
+MASTER_ACTIVATION_RECEIPT="$(printf '%s' "$MASTER_ACTIVATION_REQUEST" | "$PKI" activate-master-nats)" || fail "production Master mTLS activation transaction failed"
+jq -e --arg server "$NATS_SERVER_FP" --arg client "$MASTER_CLIENT_FP" '
+  .activated == true and
+  .service == "euryphos.service" and
+  .enabled == true and
+  .active == true and
+  .server_fingerprint == $server and
+  .client_fingerprint == $client and
+  .messaging == "nats-mtls" and
+  .probe == "mTLS_authorized_publish_subscribe"
+' <<< "$MASTER_ACTIVATION_RECEIPT" >/dev/null || fail "Master activation did not return the required verified receipt"
+systemctl is-active --quiet euryphos.service || fail "Master service did not remain active after mTLS activation"
+systemctl is-enabled --quiet euryphos.service || fail "Master service did not remain enabled after mTLS activation"
+[[ "$(read_setting EURYPHOS_NATS_ENABLED)" == "true" ]] || fail "Master mTLS activation did not persist EURYPHOS_NATS_ENABLED=true"
+[[ ! -e /etc/euryphos/master-nats-activation.pending ]] || fail "successful Master activation left a pending journal"
+
+MASTER_INSPECTION="$("$PKI" inspect-master-nats)" || fail "could not inspect the activated Master NATS state"
+jq -e '
+  .journal_pending == false and
+  .environment_enabled == true and
+  .service == "euryphos.service" and
+  .unit_file_state == "enabled" and
+  .active_state == "active" and
+  .messaging == "nats-mtls"
+' <<< "$MASTER_INSPECTION" >/dev/null || fail "Master NATS inspection did not report the complete activated state"
+NATS_RECOVERY="$("$PKI" recover-nats-activation)" || fail "NATS no-pending recovery inspection failed"
+MASTER_RECOVERY="$("$PKI" recover-master-nats)" || fail "Master no-pending recovery inspection failed"
+jq -e '.Recovered == false and .Service == "euryphos-nats.service" and .State == "no_pending_activation"' <<< "$NATS_RECOVERY" >/dev/null || fail "NATS recovery did not report a clean journal state"
+jq -e '.recovered == false and .service == "euryphos.service" and .state == "no_pending_activation"' <<< "$MASTER_RECOVERY" >/dev/null || fail "Master recovery did not report a clean journal state"
+
+HEALTH_AFTER_ACTIVATION="$(curl --silent --show-error --noproxy '*' --cacert "$TRUST_BUNDLE" \
+  --connect-to "$CONNECT_TO" --connect-timeout 3 --max-time 15 "$BASE_URL/api/health")"
+jq -e '.status == "ok" and .ready == true and .messaging == "nats-mtls"' <<< "$HEALTH_AFTER_ACTIVATION" >/dev/null || \
+  fail "Master health did not report ready NATS mTLS messaging after activation: $HEALTH_AFTER_ACTIVATION"
+READY_AFTER_ACTIVATION="$(curl --silent --show-error --noproxy '*' --cacert "$TRUST_BUNDLE" \
+  --connect-to "$CONNECT_TO" --connect-timeout 3 --max-time 15 \
+  --output /var/tmp/euryphos-ready-after-activation.json --write-out '%{http_code}' "$BASE_URL/api/ready")"
+[[ "$READY_AFTER_ACTIVATION" == "200" ]] || fail "readiness endpoint returned HTTP $READY_AFTER_ACTIVATION after successful mTLS activation"
+jq -e '.ready == true and .messaging == "nats-mtls"' /var/tmp/euryphos-ready-after-activation.json >/dev/null || \
+  fail "readiness response did not confirm active NATS mTLS"
+
+ADMIN_PAYLOAD="$(jq -cn --arg username "ci-installer-admin" --arg password "Disposable-Installer-Admin-Only-2026!" '{username:$username,password:$password}')"
+ADMIN_STATUS="$(printf '%s' "$ADMIN_PAYLOAD" | curl --silent --show-error --noproxy '*' --cacert "$TRUST_BUNDLE" \
+  --connect-to "$CONNECT_TO" --connect-timeout 3 --max-time 15 \
+  --header 'Content-Type: application/json' --data-binary @- \
+  --output /var/tmp/euryphos-bootstrap-after-activation.json --write-out '%{http_code}' \
+  "$BASE_URL/api/v1/auth/setup")"
+[[ "$ADMIN_STATUS" == "200" ]] || fail "first administrator was not created after successful NATS mTLS activation (HTTP $ADMIN_STATUS)"
+jq -e '.status == "account_created"' /var/tmp/euryphos-bootstrap-after-activation.json >/dev/null || \
+  fail "first-administrator endpoint returned an unexpected success receipt"
+[[ "$(sqlite3 -readonly "$DB_PATH" "SELECT count(*) FROM users;")" == "1" ]] || fail "successful first-admin bootstrap did not create exactly one user"
+
 echo "[ci] PASS: production installer provisioned Debian 13 systemd Master + SQLite + pinned NATS runtime."
-echo "[ci] PASS: service identities, protected configuration, manifest, and SQLite integrity verified."
-echo "[ci] PASS: NATS remains staged/disabled; health is live, readiness is closed, and same-host first-admin is blocked until mTLS activation."
-echo "[ci] NOTE: disposable systemd container integration only; it does not satisfy full VM/bare-metal Debian 13 + SELinux host qualification issue #22."
+echo "[ci] PASS: protected service identities, trust chain, current CRL, deployment manifest, ownership/modes and SQLite integrity verified."
+echo "[ci] PASS: production NATS configuration, exact fingerprint activation and authorized mTLS publish/subscribe probe succeeded."
+echo "[ci] PASS: exact-fingerprint Master mTLS activation, health/readiness transition, no-pending recovery inspection and first-admin gating succeeded."
+echo "[ci] NOTE: disposable systemd container integration only; it does not satisfy full VM/bare-metal Debian 13 + SELinux-Enforcing host qualification issue #22."
