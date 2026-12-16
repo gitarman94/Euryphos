@@ -106,9 +106,26 @@ LogLevel VERBOSE
 EOF
 "$SSHD" -t -f "$WORK/sshd_config"
 EFFECTIVE="$("$SSHD" -T -f "$WORK/sshd_config")"
-grep -Fxq 'kexalgorithms mlkem768x25519-sha256' <<<"$EFFECTIVE" || fail "sshd KEX is not strictly hybrid"
-grep -Fxq 'hostkeyalgorithms ssh-mldsa44-ed25519' <<<"$EFFECTIVE" || fail "sshd host signatures are not composite-only"
-grep -Fxq 'pubkeyacceptedalgorithms ssh-mldsa44-ed25519' <<<"$EFFECTIVE" || fail "sshd user signatures are not composite-only"
+effective_algorithm_value() {
+  local name="$1"
+  awk -v expected_name="$name" '
+    tolower($1) == expected_name {
+      sub(/^[^[:space:]]+[[:space:]]+/, "")
+      print
+      found = 1
+    }
+    END { if (!found) exit 1 }
+  ' <<<"$EFFECTIVE"
+}
+ACTUAL_KEX="$(effective_algorithm_value kexalgorithms)" || fail "sshd did not report its effective KEX policy"
+ACTUAL_HOST_KEYS="$(effective_algorithm_value hostkeyalgorithms)" || fail "sshd did not report its effective host-key policy"
+ACTUAL_USER_SIGNATURES="$(effective_algorithm_value pubkeyacceptedalgorithms)" || fail "sshd did not report its effective user-signature policy"
+echo "[setup-ci] OpenSSH effective KEX policy: $ACTUAL_KEX"
+echo "[setup-ci] OpenSSH effective host-key policy: $ACTUAL_HOST_KEYS"
+echo "[setup-ci] OpenSSH effective user-signature policy: $ACTUAL_USER_SIGNATURES"
+[[ "$ACTUAL_KEX" == "mlkem768x25519-sha256" ]] || fail "sshd KEX is not strictly hybrid"
+[[ "$ACTUAL_HOST_KEYS" == "ssh-mldsa44-ed25519" ]] || fail "sshd host signatures are not composite-only"
+[[ "$ACTUAL_USER_SIGNATURES" == "ssh-mldsa44-ed25519" ]] || fail "sshd user signatures are not composite-only"
 HOST_FP="$("$KEYGEN" -lf "$WORK/host_key.pub" | awk '{print $2}')"
 "$SSHD" -D -E "$WORK/sshd.log" -f "$WORK/sshd_config" &
 SSHD_PID=$!
