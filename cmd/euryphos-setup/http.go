@@ -54,6 +54,13 @@ type setupApp struct {
 
 var setupAdminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{3,64}$")
 var setupCommitPattern = regexp.MustCompile("^[a-fA-F0-9]{40}$")
+
+// setupInstallerSourceCommit is normally empty, so release builds resolve
+// the current main commit. Qualification builds may pin Setup and the
+// downloaded installer to the same reviewed source commit with:
+// -ldflags "-X main.setupInstallerSourceCommit=<full-commit-sha>".
+// This is a build-time setting, not a runtime environment override.
+var setupInstallerSourceCommit string
 var setupPlanIDPattern = regexp.MustCompile("^[a-f0-9]{32}$")
 var setupPlanDigestPattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
@@ -579,7 +586,7 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
 	a.appendLog("Resolving and downloading the exact installer revision for deployment review.")
-	sha, err := currentMainSHA(ctx)
+	sha, err := resolveSetupInstallerSourceCommit(ctx, setupInstallerSourceCommit, currentMainSHA)
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
@@ -1244,6 +1251,27 @@ func currentMainSHA(ctx context.Context) (string, error) {
 		return "", errors.New("GitHub returned an invalid source commit")
 	}
 	return data.SHA, nil
+}
+
+// resolveSetupInstallerSourceCommit returns the immutable installer source
+// revision used by a deployment plan. Normal builds track main at plan creation;
+// an explicitly pinned qualification build must use its exact compiled commit.
+// Invalid pins fail closed and never fall back to main.
+func resolveSetupInstallerSourceCommit(
+	ctx context.Context,
+	pinned string,
+	resolveMain func(context.Context) (string, error),
+) (string, error) {
+	if pinned != "" {
+		if !setupCommitPattern.MatchString(pinned) {
+			return "", errors.New("Setup build contains an invalid pinned installer source commit")
+		}
+		return strings.ToLower(pinned), nil
+	}
+	if resolveMain == nil {
+		return "", errors.New("Setup has no default installer source resolver")
+	}
+	return resolveMain(ctx)
 }
 
 // downloadInstaller downloads the verified installer artifact.
