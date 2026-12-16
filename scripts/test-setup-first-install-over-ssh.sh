@@ -194,11 +194,13 @@ PRESENTED_FP="$(jq -er '.target.fingerprint' "$RESPONSE")"
 post_expect 200 /api/trust-host-key "$(jq -cn --arg fingerprint "$PRESENTED_FP" '{fingerprint:$fingerprint}')"
 get_status
 [[ "$CODE" == 200 ]] || fail "Setup status failed after host-key approval"
-jq -e '.connected == true and .target.connected == true and .target.ssh_key_exchange == "mlkem768x25519-sha256" and .target.ssh_host_key_algorithm == "ssh-mldsa44-ed25519" and .target.ssh_user_auth_algorithm == "ssh-mldsa44-ed25519" and .target.ssh_user_auth_method == "publickey"' "$RESPONSE" >/dev/null || fail "Setup did not retain the verified SSH session with the required hybrid/composite algorithms"
+jq -e '.connected == true and .target.connected == true and .target.distribution == "debian" and .target.version == "13" and .target.package_manager == "apt" and .target.ssh_key_exchange == "mlkem768x25519-sha256" and .target.ssh_host_key_algorithm == "ssh-mldsa44-ed25519" and .target.ssh_user_auth_algorithm == "ssh-mldsa44-ed25519" and .target.ssh_user_auth_method == "publickey"' "$RESPONSE" >/dev/null || fail "Setup did not retain the verified Debian 13 SSH target with the required hybrid/composite algorithms"
 
 # The Setup binary and the downloaded installer must be from the same immutable
 # commit. Compare the plan hash with an independent download before approval.
-post_expect 200 /api/plan '{"profile":"basic","management_https_listen":"'"$BIND_IP"':18443}' 180
+PLAN_REQUEST="$(jq -cn --arg listen "${BIND_IP}:18443" '{profile:"basic",management_https_listen:$listen}')"
+jq -e --arg listen "${BIND_IP}:18443" '.profile == "basic" and .management_https_listen == $listen' <<<"$PLAN_REQUEST" >/dev/null || fail "Setup plan request JSON did not preserve the configured management listener"
+post_expect 200 /api/plan "$PLAN_REQUEST" 180
 PLAN_ID="$(jq -er '.plan.id' "$RESPONSE")"
 PLAN_DIGEST="$(jq -er '.plan.digest' "$RESPONSE")"
 PLAN_SHA="$(jq -er '.plan.source_commit' "$RESPONSE")"
