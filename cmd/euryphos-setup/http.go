@@ -1334,7 +1334,7 @@ func (a *setupApp) statusSnapshot() setupStatus {
 	}
 	if a.target != nil {
 		snapshot.Target = a.target.state
-		snapshot.Connected = a.target.client != nil
+		snapshot.Connected = a.target.client != nil && a.target.state.Connected
 	}
 	if snapshot.Logs == nil {
 		snapshot.Logs = []string{}

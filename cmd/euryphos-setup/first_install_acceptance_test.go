@@ -1017,6 +1017,10 @@ func TestFirstInstallMarksTargetDisconnectedAfterSSHTransportLoss(t *testing.T) 
 	if connected {
 		t.Fatal("Setup reported the SSH target connected after the underlying SSH transport was closed")
 	}
+	status := app.statusSnapshot()
+	if status.Connected || status.Target.Connected {
+		t.Fatalf("Setup status exposed a lost SSH transport as connected: top-level=%t target=%t", status.Connected, status.Target.Connected)
+	}
 	if installed {
 		t.Fatal("Setup treated an installer interrupted by SSH transport loss as a completed installation")
 	}
