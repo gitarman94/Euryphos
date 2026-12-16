@@ -28,7 +28,7 @@ func TestParseTargetInspectionFactsStripsMarkerDelimiter(t *testing.T) {
 		"__EURYPHOS_DNF__=",
 		"__EURYPHOS_SELINUX_MODE__=unavailable",
 		"__EURYPHOS_EXISTING__=no",
-	}, "\\n")
+	}, "\n")
 
 	got := parseTargetInspectionFacts(output)
 	if got.UID != "1000" || got.SudoUID != "0" ||
