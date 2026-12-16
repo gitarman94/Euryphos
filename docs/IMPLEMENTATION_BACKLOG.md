@@ -13,7 +13,7 @@
 | Product maturity | Early development; not production-ready. |
 | Supported deployment | Master + local SQLite + co-located NATS. NATS is mandatory. Remote SQL/broker placement and HA are not supported by Setup yet. |
 | Agent control plane | Authenticated per-device NATS/WSS/TLS on TCP 443; no Agent HTTPS fallback. Paired lifecycle/CRL control paths are NATS-based. |
-| First-install | PR #192 current head `a3e2016f6c7700ab25439f984f8a3b8ce199d7f5`. The normal Setup-over-SSH install/PKI/initial-CRL/NATS+Master activation/first-admin path passed on predecessor `addf6dbc`; the added SSH-loss recovery injection failed because the harness had not reset TCP. Current head uses `ss -K` with connection-state verification and fixes the active-scanner test expectation; exact-head CI is pending. |
+| First-install | PR #192 latest implementation code `0f12d92f`. The normal Setup-over-SSH install/PKI/initial-CRL/NATS+Master activation/first-admin path passed on predecessor `addf6dbc`; the added SSH-loss recovery injection failed because the harness had not reset TCP. `0f12d92f` resets the TCP connection with `ss -K`, verifies it is gone, and fixes the active-scanner test expectation; exact-head CI is being rerun. |
 | PQC | Owner-approved mandatory hybrid TLS policy. Gate 0 remains open; Gate 1 is blocked. See [CRYPTO_TRANSPORT_PROFILE.md](CRYPTO_TRANSPORT_PROFILE.md). |
 | Product foundations | Inventory, groups, typed objects, Job-backed execution, audit, SQLite and PKI foundations are implemented to varying maturity. See P0/P1–P9. |
 | Outstanding release gates | Debian 13/systemd/SELinux host qualification, #22 → #53, #173 transport cleanup, #107 CRL policy/host tests, Windows-native lifecycle, other Linux distributions and measured fleet capacity. |
@@ -33,7 +33,7 @@ This backlog is the canonical active to-do list across the Server and Agent repo
 
 ## Current execution checkpoint — 2026-12-16
 
-Server PR [#192](https://github.com/gitarman94/Euryphos/pull/192) is the active P0-A implementation stream, stacked on Setup/PQC PR #190. Branch `p0a-installer-serialization` currently points to `0f12d92f66497d889df254a1cf99342cdb58f341`. PR #192 remains open/draft.
+Server PR [#192](https://github.com/gitarman94/Euryphos/pull/192) is the active P0-A implementation stream, stacked on Setup/PQC PR #190. The latest implementation code commit is `0f12d92f66497d889df254a1cf99342cdb58f341`; subsequent commits on the same PR branch reconcile documentation. Consult PR #192 for the live branch head. PR #192 remains open/draft.
 
 The latest completed exact-head test cycle on predecessor `addf6dbc` established the following:
 - The normal production Debian 13/systemd installer transaction passed.

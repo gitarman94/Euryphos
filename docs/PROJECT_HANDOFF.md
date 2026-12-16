@@ -14,7 +14,7 @@
 ## Immediate priority — finish the installer recovery gate
 
 **Active implementation:** [Server PR #192](https://github.com/gitarman94/Euryphos/pull/192), branch `p0a-installer-serialization`, stacked on PR #190.  
-**Current head:** `0f12d92f66497d889df254a1cf99342cdb58f341`.
+**Last implementation commit:** `0f12d92f66497d889df254a1cf99342cdb58f341`. The PR link is authoritative for the live branch head because documentation-only commits follow this code change.
 
 The supported increment is one Linux host running Euryphos Master, embedded SQLite and mandatory co-located NATS. The regular Setup-over-SSH first-install path—including Setup-driven offline CA/intermediate/service issuance, initial CRL #1 bootstrap and verification, NATS/Master mTLS activation, readiness and first-administrator gating—passed in the previous exact-head Debian 13/systemd container run (`addf6dbc`). Do not generalize that result to native-host acceptance.
 
@@ -29,7 +29,7 @@ Required assertions in that scenario:
 
 ## Current repository state
 
-- PR #192 is open and draft; its head is the commit above.
+- PR #192 is open and draft. Use the linked PR for its live head; the latest implementation code is the commit above and the subsequent branch commits reconcile documentation.
 - Latest-head Go validation: pending at handoff update time.
 - Latest-head live NATS/Agent integration: in progress at handoff update time.
 - On the preceding completed head `addf6dbc`, live NATS/Agent integration passed. Go validation failed on the scanner regression's expected diagnostic text. The production Debian 13/systemd installer transaction and normal Setup-over-SSH first-install path passed; the added SSH-loss scenario failed because the harness had not reset the TCP connection.
