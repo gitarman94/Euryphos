@@ -37,16 +37,23 @@ find_proc_pid() {
 # Locate the live OpenSSH session worker for this temporary test account. The
 # listener stays alive so Setup can reconnect to the same host key after we kill
 # only the authenticated session that owns the install command.
+# Locate the live OpenSSH session worker for this temporary test account. The
+# listener stays alive so Setup can reconnect to the same host key after we kill
+# only the authenticated session that owns the install command.
 find_setup_ssh_session_pid() {
-  local proc comm command_line
+  local proc comm arg
+  local -a argv
   for proc in /proc/[0-9]*; do
     [[ -r "$proc/comm" && -r "$proc/cmdline" ]] || continue
     IFS= read -r comm <"$proc/comm" || continue
     [[ "$comm" == "sshd-session" ]] || continue
-    command_line="$(tr '\\0' ' ' <"$proc/cmdline" 2>/dev/null || true)"
-    [[ "$command_line" == *"$SSH_USER"* ]] || continue
-    printf '%s' "${proc##*/}"
-    return 0
+    argv=()
+    mapfile -d '' -t argv <"$proc/cmdline" 2>/dev/null || continue
+    for arg in "${argv[@]}"; do
+      [[ "$arg" == *"$SSH_USER"* ]] || continue
+      printf '%s' "${proc##*/}"
+      return 0
+    done
   done
   return 1
 }
@@ -67,7 +74,6 @@ find_setup_installer_pid() {
   done
   return 1
 }
-
 
 fail() {
   echo "[setup-ci] FAIL: $*" >&2

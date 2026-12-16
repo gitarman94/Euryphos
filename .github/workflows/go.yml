@@ -760,18 +760,18 @@ jobs:
 
       - name: Start a fresh disposable target for SSH-loss recovery qualification
         run: |
-          docker run --detach \\
-            --name euryphos-setup-ssh-loss-debian13 \\
-            --hostname euryphos-setup-ssh-loss-ci \\
-            --privileged \\
-            --cgroupns=host \\
-            --memory=5g \\
-            --cpus=2 \\
-            --tmpfs /run:rw,nosuid,nodev,size=64m,mode=755 \\
-            --tmpfs /run/lock:rw,nosuid,nodev,size=16m,mode=1777 \\
-            --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \\
-            --volume "${GITHUB_WORKSPACE}:/workspace:ro" \\
-            --volume "${RUNNER_TEMP}/euryphos-setup:/usr/local/bin/euryphos-setup:ro" \\
+          docker run --detach \
+            --name euryphos-setup-ssh-loss-debian13 \
+            --hostname euryphos-setup-ssh-loss-ci \
+            --privileged \
+            --cgroupns=host \
+            --memory=5g \
+            --cpus=2 \
+            --tmpfs /run:rw,nosuid,nodev,size=64m,mode=755 \
+            --tmpfs /run/lock:rw,nosuid,nodev,size=16m,mode=1777 \
+            --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            --volume "${GITHUB_WORKSPACE}:/workspace:ro" \
+            --volume "${RUNNER_TEMP}/euryphos-setup:/usr/local/bin/euryphos-setup:ro" \
             euryphos-debian13-systemd:ci
           ready=0
           for attempt in $(seq 1 90); do
@@ -788,10 +788,10 @@ jobs:
 
       - name: Inject live SSH transport loss and verify read-only recovery
         run: |
-          docker exec \\
-            --env EURYPHOS_SOURCE_SHA="$INSTALLER_SOURCE_SHA" \\
-            --env EURYPHOS_SETUP_SSH_FAULT_INJECTION=ssh-loss \\
-            euryphos-setup-ssh-loss-debian13 \\
+          docker exec \
+            --env EURYPHOS_SOURCE_SHA="$INSTALLER_SOURCE_SHA" \
+            --env EURYPHOS_SETUP_SSH_FAULT_INJECTION=ssh-loss \
+            euryphos-setup-ssh-loss-debian13 \
             bash /workspace/scripts/test-setup-first-install-over-ssh.sh
 
       - name: Collect SSH-loss recovery qualification logs
@@ -814,7 +814,6 @@ jobs:
       - name: Remove SSH-loss recovery disposable target
         if: always()
         run: docker rm --force euryphos-setup-ssh-loss-debian13 2>/dev/null || true
-
       - name: Remove Setup-over-SSH disposable target
         if: always()
         run: docker rm --force euryphos-setup-ssh-debian13 2>/dev/null || true
