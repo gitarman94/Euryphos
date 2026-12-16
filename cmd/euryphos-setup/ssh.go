@@ -502,6 +502,35 @@ func classifySetupTarget(id, version string, hasSystemd, hasAPT, hasDNF bool, se
 	}
 }
 
+// targetInspectionFacts contains the exact values emitted by inspectTarget's
+// marker-prefixed remote shell command. Markers include the trailing "=" so
+// captureValue returns the value, not a leading delimiter.
+type targetInspectionFacts struct {
+	UID string
+	SudoUID string
+	Distribution string
+	Version string
+	SystemdPath string
+	APTPath string
+	DNFPath string
+	SELinuxMode string
+	ExistingInstallation string
+}
+
+func parseTargetInspectionFacts(output string) targetInspectionFacts {
+	return targetInspectionFacts{
+		UID: captureValue(output, "__EURYPHOS_UID__="),
+		SudoUID: captureValue(output, "__EURYPHOS_SUDO_UID__="),
+		Distribution: captureValue(output, "__EURYPHOS_PLATFORM_ID__="),
+		Version: captureValue(output, "__EURYPHOS_PLATFORM_VERSION__="),
+		SystemdPath: captureValue(output, "__EURYPHOS_SYSTEMD__="),
+		APTPath: captureValue(output, "__EURYPHOS_APT__="),
+		DNFPath: captureValue(output, "__EURYPHOS_DNF__="),
+		SELinuxMode: captureValue(output, "__EURYPHOS_SELINUX_MODE__="),
+		ExistingInstallation: captureValue(output, "__EURYPHOS_EXISTING__="),
+	}
+}
+
 // inspectTarget collects the remote host facts required by Setup.
 func inspectTarget(client *ssh.Client, host string, port int, username string) (targetState, bool, error) {
 	command := "set -eu; " +
@@ -519,15 +548,16 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 	if err != nil {
 		return targetState{}, false, fmt.Errorf("could not inspect the remote server: %w", err)
 	}
-	uid := captureValue(output, "__EURYPHOS_UID__")
-	sudoUID := captureValue(output, "__EURYPHOS_SUDO_UID__")
+	facts := parseTargetInspectionFacts(output)
+	uid := facts.UID
+	sudoUID := facts.SudoUID
 	canRoot := uid == "0" || sudoUID == "0"
-	id := captureValue(output, "__EURYPHOS_PLATFORM_ID__")
-	version := captureValue(output, "__EURYPHOS_PLATFORM_VERSION__")
-	hasSystemd := strings.HasPrefix(captureValue(output, "__EURYPHOS_SYSTEMD__"), "/")
-	hasAPT := strings.HasPrefix(captureValue(output, "__EURYPHOS_APT__"), "/")
-	hasDNF := strings.HasPrefix(captureValue(output, "__EURYPHOS_DNF__"), "/")
-	selinuxMode := captureValue(output, "__EURYPHOS_SELINUX_MODE__")
+	id := facts.Distribution
+	version := facts.Version
+	hasSystemd := strings.HasPrefix(facts.SystemdPath, "/")
+	hasAPT := strings.HasPrefix(facts.APTPath, "/")
+	hasDNF := strings.HasPrefix(facts.DNFPath, "/")
+	selinuxMode := facts.SELinuxMode
 	osName, packageManager, platformErr := classifySetupTarget(id, version, hasSystemd, hasAPT, hasDNF, selinuxMode)
 	if platformErr != nil {
 		return targetState{}, false, platformErr
@@ -543,7 +573,7 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 	if !canRoot {
 		return targetState{}, false, errors.New("the SSH account must be root or have non-interactive sudo access to root")
 	}
-	existing := captureValue(output, "__EURYPHOS_EXISTING__") == "yes"
+	existing := facts.ExistingInstallation == "yes"
 	state := targetState{
 		Host: host, Port: port, Username: username, OS: osName,
 		Distribution: id, Version: version, PackageManager: packageManager,
