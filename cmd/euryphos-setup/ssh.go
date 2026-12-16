@@ -506,14 +506,14 @@ func classifySetupTarget(id, version string, hasSystemd, hasAPT, hasDNF bool, se
 // marker-prefixed remote shell command. Markers include the trailing "=" so
 // captureValue returns the value, not a leading delimiter.
 type targetInspectionFacts struct {
-	UID string
-	SudoUID string
-	Distribution string
-	Version string
-	SystemdPath string
-	APTPath string
-	DNFPath string
-	SELinuxMode string
+	UID                  string
+	SudoUID              string
+	Distribution         string
+	Version              string
+	SystemdPath          string
+	APTPath              string
+	DNFPath              string
+	SELinuxMode          string
 	ExistingInstallation string
 }
 
