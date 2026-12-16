@@ -490,7 +490,32 @@ func runInstallIntermediate(args []string) error {
 			return err
 		}
 	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]bool{"installed": true})
+
+	// A new deployment cannot yet possess a Maintenance-issued audit
+	// capability: the first administrator is gated on successful NATS mTLS
+	// activation, which itself requires a current CRL. Bootstrap only the
+	// initial empty CRL here, inside the existing verified Setup install-
+	// intermediate operation. The helper never refreshes or replaces an
+	// existing CRL; later lifecycle mutations use Setup's centrally audited
+	// Maintenance workflow.
+	crlStore, issuer, crlKey, err := loadCRLIssuer()
+	if err != nil {
+		return fmt.Errorf("load installed issuing CA for initial CRL bootstrap: %w", err)
+	}
+	defer zero(crlKey)
+	initialCRL, created, fingerprint, err := initializeInitialCRL(crlStore, issuer, crlKey, now)
+	if err != nil {
+		return fmt.Errorf("initialize first-install CRL: %w", err)
+	}
+	return json.NewEncoder(os.Stdout).Encode(struct {
+		Installed        bool                       `json:"installed"`
+		InitialCRL       pki.RevocationListMetadata `json:"initial_crl"`
+		InitialCRLCreated bool                     `json:"initial_crl_created"`
+		InitialCRLSHA256 string                     `json:"initial_crl_sha256"`
+	}{
+		Installed: true, InitialCRL: initialCRL,
+		InitialCRLCreated: created, InitialCRLSHA256: fingerprint,
+	})
 }
 
 // runCreateMasterCSR creates a certificate request for the Master identity.
