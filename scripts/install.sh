@@ -1508,7 +1508,12 @@ install_nats_runtime
 stage_deployment_manifest
 
 ui_section "4/5  Preserve data and activate service"
-OLD_TARGET="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
+OLD_TARGET=""
+if [[ -L "$CURRENT_LINK" ]]; then
+  OLD_TARGET="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
+  [[ -n "$OLD_TARGET" && -x "$OLD_TARGET/euryphos-server" ]] ||
+    die "The active release symlink is broken or does not contain a runnable Euryphos server."
+fi
 OLD_TARGET_ENFORCES_HTTPS=0
 if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]] &&
   grep -aFq "mandatory HTTPS application listener" "${OLD_TARGET}/euryphos-server"; then
