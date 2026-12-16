@@ -4,7 +4,7 @@
 
 This is the qualification procedure for one disposable Linux Server host. It does not replace installer implementation. The immediate implementation priority is Server PR #192: a repeatable clean install of Master + local SQLite + mandatory co-located NATS.
 
-PR #192 remains draft/open, stacked on PR #190. Source/test head `acb551c262c119f2139837678c4533c2181de381` passed exact-head PR validation [#49776442289](https://github.com/gitarman94/Euryphos/actions/runs/49776442289) and live pinned-NATS integration [#49776442364](https://github.com/gitarman94/Euryphos/actions/runs/49776442364). PR CI passed Go tests/vet, installer/platform regressions, Linux packaging/builds, Setup browser-trust qualification, supply-chain checks, OpenSSH hybrid/composite interoperability, seven minimal-image prerequisite tests and the production Debian 13/systemd installer transaction. The container activation path verifies exact fingerprints, authorized mTLS, readiness and first-admin gating; the test invokes production installer/PKI-helper commands directly and does not qualify the full Setup-over-SSH orchestration. Push validation [#49776427787](https://github.com/gitarman94/Euryphos/actions/runs/49776427787) was still finishing its final build at this checkpoint. These are hosted CI/container results, not native-host qualification or approval to execute draft code on an owner/production host.
+PR #192 remains draft/open, stacked on PR #190. Source/test head `b20d96371458d4f195e5f4b03e42a1d767d1faba` passed exact-head PR validation [#49776442289](https://github.com/gitarman94/Euryphos/actions/runs/49776442289) and live pinned-NATS integration [#49776442364](https://github.com/gitarman94/Euryphos/actions/runs/49776442364). PR CI passed Go tests/vet, installer/platform regressions, Linux packaging/builds, Setup browser-trust qualification, supply-chain checks, OpenSSH hybrid/composite interoperability, seven minimal-image prerequisite tests and the production Debian 13/systemd installer transaction. Latest source `b20d96371458d4f195e5f4b03e42a1d767d1faba` fixes qualification source selection by compile-time pinning Setup and the downloaded installer to the same full commit; exact-head CI for this addition is pending. These are hosted CI/container results, not native-host qualification or approval to execute draft code on an owner/production host.
 
 Do not begin operator qualification until implementation is complete, the exact source is independently reviewed, and this runbook is explicitly approved for disposable-host execution. A command exit code or green CI is not proof that a deployment is Ready.
 
@@ -133,7 +133,7 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-Build the exact reviewed source/test candidate; do not follow a moving branch. Current implementation candidate: `acb551c262c119f2139837678c4533c2181de381`. Its exact-head PR validation [#49776442289](https://github.com/gitarman94/Euryphos/actions/runs/49776442289) and live pinned-NATS integration [#49776442364](https://github.com/gitarman94/Euryphos/actions/runs/49776442364) passed. The production Debian 13/systemd container transaction and retained log artifact [16988170881](https://github.com/gitarman94/Euryphos/actions/runs/49776442289/artifacts/16988170881) also passed. This is unmerged draft code; it is not a full-system SELinux-Enforcing result and the test does not invoke Setup's full SSH orchestration. Re-run exact-head validation after any source change and obtain independent review before disposable-host execution.
+Build the exact reviewed source/test candidate; do not follow a moving branch. Latest candidate: `b20d96371458d4f195e5f4b03e42a1d767d1faba`. Predecessor `b20d96371458d4f195e5f4b03e42a1d767d1faba` passed exact-head PR validation, live pinned-NATS integration and the retained Debian 13/systemd installer artifact [16988170881](https://github.com/gitarman94/Euryphos/actions/runs/49776442289/artifacts/16988170881). The source-pin change on `b20d963` is awaiting exact-head CI. Use the linker setting below so Setup downloads `scripts/install.sh` from the same commit that built Setup. The container evidence is not a full-system SELinux-Enforcing result and does not execute the entire Setup-over-SSH orchestration.
 
 Setup uses a temporary ML-DSA-44 root CA and separately keyed ML-DSA-44 localhost leaf. Only the public root PEM is written to disk; the CA private key remains in process memory. Setup attempts to remove its temporary PEM on exit. Browser trust-store entries require separate manual removal. Remote recovery is inspection-only, bound to the exact SSH host/port/account/fingerprint; consumed plans are not replayed.
 
@@ -143,13 +143,15 @@ Build exactly this source revision; do not follow a moving branch.
 git clone --single-branch --branch p0a-installer-serialization \
   https://github.com/gitarman94/Euryphos.git
 cd Euryphos
-git checkout --detach acb551c262c119f2139837678c4533c2181de381
+git checkout --detach b20d96371458d4f195e5f4b03e42a1d767d1faba
 
-test "$(git rev-parse HEAD)" = "acb551c262c119f2139837678c4533c2181de381"
+test "$(git rev-parse HEAD)" = "b20d96371458d4f195e5f4b03e42a1d767d1faba"
 go version
 
 mkdir -p bin
-go build -trimpath -o bin/euryphos-setup ./cmd/euryphos-setup
+go build -trimpath \
+  -ldflags "-X main.setupInstallerSourceCommit=b20d96371458d4f195e5f4b03e42a1d767d1faba" \
+  -o bin/euryphos-setup ./cmd/euryphos-setup
 ./bin/euryphos-setup
 ```
 The repository pins Go toolchain 1.27.5. Build with that toolchain. A build may download the pinned Go toolchain and Go modules through the configured Go proxy; standard checksum-database verification remains enabled. The target installer follows the same pinned `go.mod` toolchain when source-building Server and PKI. The program prints:
@@ -459,7 +461,7 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 
 ## 10. Current execution instruction
 
-Source/test head `acb551c262c119f2139837678c4533c2181de381` passed exact-head PR validation #49776442289 and live NATS integration #49776442364. The hosted Debian 13/systemd container transaction passed production installer provisioning and production PKI-helper activation/readiness/first-admin checks. CI also passed Go tests/vet, Linux packaging/builds, Setup browser-trust qualification, supply-chain, OpenSSH hybrid/composite interoperability and seven minimal-image prerequisite tests. NATS retry after a lost receipt and Master activation replay rejection are covered. Setup now applies its execution deadline across remote upload/execute/health/manifest work and validates staged installer SHA-256 on the target before execution. However, CI's Debian container activation job invokes the production installer and PKI-helper commands directly; it is not the complete ordered Setup-over-SSH workflow. Setup orchestration fault injection, rollback/reboot recovery and full-system SELinux-Enforcing #22 qualification remain open. Review and native-host execution remain gated; do not run draft code on an owner or production host.
+Source/test head `acb551c262c119f2139837678c4533c2181de381` passed exact-head PR validation #49776442289 and live NATS #49776442364; the production Debian 13/systemd container transaction, Go tests/vet, Linux packaging/builds, browser trust, supply chain and OpenSSH hybrid/composite checks passed on that predecessor. Latest source `b20d96371458d4f195e5f4b03e42a1d767d1faba` adds the qualification source pin; exact-head CI is pending. The container run invokes production installer/PKI-helper commands directly rather than the complete ordered Setup-over-SSH workflow. Setup orchestration fault injection, rollback/reboot recovery and full-system SELinux-Enforcing #22 qualification remain open.
 
 After implementation is complete:
 1. Obtain independent maintainer review of this runbook and the exact Setup/installer source head.
