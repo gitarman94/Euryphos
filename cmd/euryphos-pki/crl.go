@@ -33,7 +33,7 @@ type crlMutationRequest struct {
 func initializeInitialCRL(
 	store *pki.ProtectedStore,
 	issuerCertificatePEM, issuerPrivateKeyPEM []byte,
-	now time.Time,
+	now time.Time, allowCreate bool,
 ) (pki.RevocationListMetadata, bool, string, error) {
 	var empty pki.RevocationListMetadata
 	if store == nil || len(issuerCertificatePEM) == 0 || len(issuerPrivateKeyPEM) == 0 || now.IsZero() {
@@ -54,6 +54,9 @@ func initializeInitialCRL(
 	}
 	if !isPKIPathMissing(readErr) {
 		return empty, false, "", fmt.Errorf("inspect protected CRL before initial bootstrap: %w", readErr)
+	}
+	if !allowCreate {
+		return empty, false, "", errors.New("the issuing CA was already installed before this operation and its CRL is missing; initial-install bootstrap is not permitted; inspect PKI state and use the centrally audited Maintenance recovery workflow")
 	}
 
 	candidate, err := pki.CreateCertificateRevocationList(
