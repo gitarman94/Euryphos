@@ -102,18 +102,21 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 	}
 
 	var priorOperationID, priorExpires string
-	err = tx.QueryRowContext(r.Context(), "SELECT operation_id,expires_at FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?",
-		manifest.DeploymentID).Scan(&priorOperationID, &priorExpires)
+	var priorCompleted sql.NullString
+	err = tx.QueryRowContext(r.Context(), "SELECT operation_id,expires_at,completed_at FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?",
+		manifest.DeploymentID).Scan(&priorOperationID, &priorExpires, &priorCompleted)
 	if err == nil {
-		priorExpiry, parseErr := time.Parse(time.RFC3339Nano, priorExpires)
-		if parseErr != nil || now.Before(priorExpiry) {
-			write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_already_active"})
-			return
-		}
-		var receipts int
-		if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id=?", priorOperationID).Scan(&receipts); err != nil || receipts != 0 {
-			write(w, http.StatusConflict, response{"error": "initial_setup_pki_audit_operation_requires_reconciliation"})
-			return
+		if !priorCompleted.Valid || priorCompleted.String == "" {
+			priorExpiry, parseErr := time.Parse(time.RFC3339Nano, priorExpires)
+			if parseErr != nil || now.Before(priorExpiry) {
+				write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_already_active"})
+				return
+			}
+			var receipts int
+			if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id=?", priorOperationID).Scan(&receipts); err != nil || receipts != 0 {
+				write(w, http.StatusConflict, response{"error": "initial_setup_pki_audit_operation_requires_reconciliation"})
+				return
+			}
 		}
 		if _, err := tx.ExecContext(r.Context(), "DELETE FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?", manifest.DeploymentID); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_unavailable"})
