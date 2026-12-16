@@ -351,6 +351,14 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusForbidden, response{"error": "initial administrator bootstrap is only available through the local host Setup workflow"})
 		return
 	}
+	// Enforce the readiness prerequisite at the Server boundary as well as in
+	// workstation Setup. A local loopback request must not bypass the required
+	// NATS broker and both Master mTLS connections.
+	if !s.initialSetupNATSReady() {
+		_ = auditEvent(r.Context(), s.db, r, "bootstrap", "", "auth.setup.failure", "denied", "account", "", map[string]any{"reason": "required_nats_mtls_not_ready"})
+		write(w, http.StatusServiceUnavailable, response{"error": "required_nats_mtls_not_ready"})
+		return
+	}
 	var in struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
