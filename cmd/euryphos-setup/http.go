@@ -970,11 +970,31 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 
 // runInitialInstall runs the initial installation workflow.
 func (a *setupApp) runInitialInstall(plan *setupPlan) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+	defer cancel()
+	a.runInitialInstallWithContext(ctx, plan)
+}
+
+// runInitialInstallWithContext applies one deadline to the entire remote
+// transaction, including installer transfer, execution, health checks and
+// protected manifest verification. Closing the SSH client on cancellation
+// unblocks SSH channel operations that do not accept a context directly.
+func (a *setupApp) runInitialInstallWithContext(ctx context.Context, plan *setupPlan) {
 	defer func() {
 		a.mu.Lock()
 		a.installing = false
 		a.mu.Unlock()
 	}()
+	if plan == nil {
+		a.setError(errors.New("initial-install plan is missing"))
+		return
+	}
+	if plan.targetRef != nil && plan.targetRef.client != nil {
+		stopSSHClose := context.AfterFunc(ctx, func() {
+			_ = plan.targetRef.client.Close()
+		})
+		defer stopSSHClose()
+	}
 	if err := a.updateOperation(plan.ID, func(op *setupOperation) error {
 		if op.Status != setupOperationApproved {
 			return errors.New("operation was not durably approved")
@@ -989,9 +1009,11 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 		a.setError(err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
-	defer cancel()
 	if err := a.executeInitialInstall(ctx, plan); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			a.markTargetDisconnectedOnTimeout(plan.targetRef, ctxErr)
+			err = fmt.Errorf("initial installation was canceled or exceeded its bounded execution window: %w", ctxErr)
+		}
 		a.setError(err)
 		a.appendLog("Installation stopped before final verification. Inspect the remote host before any retry.")
 		_ = a.updateOperation(plan.ID, func(op *setupOperation) error {
@@ -1010,9 +1032,24 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 		})
 		return
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		a.markTargetDisconnectedOnTimeout(plan.targetRef, ctxErr)
+		a.setError(fmt.Errorf("initial installation was canceled before manifest verification: %w", ctxErr))
+		_ = a.updateOperation(plan.ID, func(op *setupOperation) error {
+			op.Status = setupOperationNeedsInspection
+			op.RequiresInspection = true
+			op.LastError = "The installer returned, but the Setup execution context ended before manifest verification."
+			return nil
+		})
+		return
+	}
 	// Read the installer-generated deployment/node UUIDs from the fixed-path,
 	// root-owned and validated manifest before exposing the PKI controls.
 	manifest, manifestErr := inspectRemoteDeploymentManifest(plan.targetRef.client, plan.targetRef.useSudo)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		a.markTargetDisconnectedOnTimeout(plan.targetRef, ctxErr)
+		manifestErr = fmt.Errorf("initial installation manifest verification was canceled or exceeded its bounded execution window: %w", ctxErr)
+	}
 	if manifestErr == nil {
 		master, ok := setupManifestMasterNode(manifest)
 		if !ok || manifest.Profile != "single-node-sqlite" {

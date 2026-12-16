@@ -53,6 +53,8 @@ type firstInstallSSHFixture struct {
 	liveInspectionResponse string
 	adminRequests        int
 	dropInstallerSession bool
+	installerTransferStarted chan struct{}
+	installerTransferRelease chan struct{}
 }
 
 func (f *firstInstallSSHFixture) execute(command string, input []byte) ([]byte, []byte, uint32) {
@@ -158,6 +160,19 @@ func (f *firstInstallSSHFixture) shouldDropInstallerSession() bool {
 	return f.dropInstallerSession
 }
 
+func (f *firstInstallSSHFixture) waitForInstallerTransferRelease() {
+	f.mu.Lock()
+	started := f.installerTransferStarted
+	release := f.installerTransferRelease
+	f.mu.Unlock()
+	if started != nil {
+		close(started)
+	}
+	if release != nil {
+		<-release
+	}
+}
+
 func (f *firstInstallSSHFixture) uploadedInstaller() []byte {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -249,6 +264,9 @@ func serveFirstInstallSSHSession(channel ssh.Channel, requests <-chan *ssh.Reque
 				strings.Contains(command, "--data-binary @-")
 			if needsInput {
 				input, _ = io.ReadAll(channel)
+			}
+			if strings.Contains(command, "cat > /tmp/euryphos-setup-") {
+				fixture.waitForInstallerTransferRelease()
 			}
 			stdout, stderr, exitStatus := fixture.execute(command, input)
 			if len(stdout) > 0 {
@@ -822,6 +840,62 @@ func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *
 	app.mu.Unlock()
 	if !adminCreated || fixture.adminRequestCount() != 1 {
 		t.Fatalf("admin bootstrap state: created=%t remote requests=%d", adminCreated, fixture.adminRequestCount())
+	}
+}
+
+func TestInitialInstallContextCancelsBlockedInstallerTransfer(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	fixture := &firstInstallSSHFixture{
+		installerTransferStarted: started,
+		installerTransferRelease: release,
+	}
+	app, target, plan := newFirstInstallAcceptanceApp(t, fixture)
+	if err := app.updateOperation(plan.ID, func(op *setupOperation) error {
+		op.Status = setupOperationApproved
+		return nil
+	}); err != nil {
+		t.Fatalf("approve test operation: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		app.runInitialInstallWithContext(ctx, plan)
+		close(done)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Setup did not reach the deliberately blocked installer upload")
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("canceling the install context did not interrupt the blocked SSH installer upload")
+	}
+
+	app.mu.Lock()
+	connected := target.state.Connected
+	installed := app.installed
+	lastError := app.lastError
+	app.mu.Unlock()
+	if connected {
+		t.Fatal("Setup still reported the timed-out SSH target as connected")
+	}
+	if installed {
+		t.Fatal("Setup treated an interrupted installer transfer as a completed installation")
+	}
+	if !strings.Contains(lastError, context.Canceled.Error()) {
+		t.Fatalf("Setup did not surface the canceled install context: %q", lastError)
+	}
+	operations := app.journal.list()
+	if len(operations) != 1 || operations[0].Status != setupOperationNeedsInspection || !operations[0].RequiresInspection {
+		t.Fatalf("interrupted upload operation = %+v; expected durable needs_inspection state", operations)
 	}
 }
 

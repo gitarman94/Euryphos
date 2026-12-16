@@ -343,7 +343,7 @@ func inspectInitialInstallArtifactsWithTimeout(client *ssh.Client, useSudo bool,
 // markTargetDisconnectedOnTimeout keeps the verified target identity for recovery
 // but never reports a client closed by the bounded inspection helper as connected.
 func (a *setupApp) markTargetDisconnectedOnTimeout(target *targetConnection, err error) {
-	if target == nil || !errors.Is(err, errRemoteCommandTimeout) {
+	if target == nil || (!errors.Is(err, errRemoteCommandTimeout) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)) {
 		return
 	}
 	a.mu.Lock()
