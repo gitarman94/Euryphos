@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -183,4 +186,106 @@ func TestSignOfflineIntermediateRejectsWrongPassphraseAndWrongCSR(t *testing.T) 
 			}
 		})
 	}
+}
+
+func TestValidateSetupInitialCRLReceiptBindsCurrentIssuerAndDigest(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	root, err := pki.GenerateRootCA(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := pki.GenerateIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	intermediate, err := pki.SignIntermediateCSR(root.CertificatePEM, root.PrivateKeyPEM, request.CSRPEM, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := x509.ParseCertificate(pemFirstCertificate(t, intermediate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := append(append([]byte(nil), intermediate...), root.CertificatePEM...)
+	digest := hex.EncodeToString(bytes.Repeat([]byte{0xab}, 32))
+	next := now.Add(7 * 24 * time.Hour)
+	metadata := setupPKICRLMetadata{
+		Issuer: issuer.Subject.String(),
+		Number: "1",
+		ThisUpdate: now.Add(-time.Minute),
+		NextUpdate: next,
+		RevokedCount: 0,
+	}
+	if err := validateSetupInitialCRLReceipt(chain, metadata, true, digest, now); err != nil {
+		t.Fatalf("valid initial CRL receipt rejected: %v", err)
+	}
+	// An already-current CRL may be retained unchanged during an idempotent
+	// intermediate-install retry; it is not rewritten to number one.
+	existing := metadata
+	existing.Number = "9"
+	existing.RevokedCount = 2
+	if err := validateSetupInitialCRLReceipt(chain, existing, false, digest, now); err != nil {
+		t.Fatalf("valid existing CRL receipt rejected: %v", err)
+	}
+}
+
+func TestValidateSetupInitialCRLReceiptRejectsInvalidAndUnboundResults(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	root, err := pki.GenerateRootCA(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := pki.GenerateIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	intermediate, err := pki.SignIntermediateCSR(root.CertificatePEM, root.PrivateKeyPEM, request.CSRPEM, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := x509.ParseCertificate(pemFirstCertificate(t, intermediate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := append(append([]byte(nil), intermediate...), root.CertificatePEM...)
+	digest := hex.EncodeToString(bytes.Repeat([]byte{0xcd}, 32))
+	valid := setupPKICRLMetadata{
+		Issuer: issuer.Subject.String(),
+		Number: "1",
+		ThisUpdate: now.Add(-time.Minute),
+		NextUpdate: now.Add(7 * 24 * time.Hour),
+		RevokedCount: 0,
+	}
+	tests := []struct {
+		name string
+		metadata setupPKICRLMetadata
+		created bool
+		digest string
+	}{
+		{name: "wrong issuer", metadata: func() setupPKICRLMetadata { v:=valid; v.Issuer="CN=other"; return v }(), created: true, digest: digest},
+		{name: "nonpositive number", metadata: func() setupPKICRLMetadata { v:=valid; v.Number="0"; return v }(), created: true, digest: digest},
+		{name: "new CRL has wrong number", metadata: func() setupPKICRLMetadata { v:=valid; v.Number="2"; return v }(), created: true, digest: digest},
+		{name: "new CRL contains revoked entries", metadata: func() setupPKICRLMetadata { v:=valid; v.RevokedCount=1; return v }(), created: true, digest: digest},
+		{name: "negative revoked count", metadata: func() setupPKICRLMetadata { v:=valid; v.RevokedCount=-1; return v }(), created: false, digest: digest},
+		{name: "expired", metadata: func() setupPKICRLMetadata { v:=valid; v.NextUpdate=now; return v }(), created: true, digest: digest},
+		{name: "future issue time", metadata: func() setupPKICRLMetadata { v:=valid; v.ThisUpdate=now.Add(6*time.Minute); return v }(), created: true, digest: digest},
+		{name: "excessive validity", metadata: func() setupPKICRLMetadata { v:=valid; v.NextUpdate=v.ThisUpdate.Add(pki.MaxCRLValidity+time.Second); return v }(), created: true, digest: digest},
+		{name: "malformed digest", metadata: valid, created: true, digest: "not-a-sha256"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if err := validateSetupInitialCRLReceipt(chain, test.metadata, test.created, test.digest, now); err == nil {
+				t.Fatal("invalid initial CRL receipt was accepted")
+			}
+		})
+	}
+}
+
+func pemFirstCertificate(t *testing.T, data []byte) []byte {
+	t.Helper()
+	block, _ := pem.Decode(data)
+	if block == nil || block.Type != "CERTIFICATE" {
+		t.Fatal("certificate PEM is malformed")
+	}
+	return block.Bytes
 }
