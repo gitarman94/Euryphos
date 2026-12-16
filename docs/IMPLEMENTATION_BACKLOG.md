@@ -13,7 +13,7 @@
 | Product maturity | Early development; not production-ready. |
 | Supported deployment | Master + local SQLite + co-located NATS. NATS is mandatory. Remote SQL/broker placement and HA are not supported by Setup yet. |
 | Agent control plane | Authenticated per-device NATS/WSS/TLS on TCP 443; no Agent HTTPS fallback. Paired lifecycle/CRL control paths are NATS-based. |
-| First-install | Functional single-node installer is the top implementation priority. Server PRs #190 and #192 remain draft/open; latest #192 exact-head push/PR CI passed, but a full end-to-end host install is not yet proven. |
+| First-install | PR #192 code head `10b678ff4d20` passed exact-head PR validation and live NATS integration; production `install` base stage passed disposable Debian 13/systemd container CI. Setup mTLS activation and native-host qualification remain open. PRs #190/#192 remain draft/open. |
 | PQC | Owner-approved mandatory hybrid TLS policy. Gate 0 remains open; Gate 1 is blocked. See [CRYPTO_TRANSPORT_PROFILE.md](CRYPTO_TRANSPORT_PROFILE.md). |
 | Product foundations | Inventory, groups, typed objects, Job-backed execution, audit, SQLite and PKI foundations are implemented to varying maturity. See P0/P1–P9. |
 | Outstanding release gates | Debian 13/systemd/SELinux host qualification, #22 → #53, #173 transport cleanup, #107 CRL policy/host tests, Windows-native lifecycle, other Linux distributions and measured fleet capacity. |
@@ -33,11 +33,11 @@ This backlog is the canonical active to-do list across the Server and Agent repo
 
 ## Current execution checkpoint — 2026-12-16
 
-The immediate implementation priority is the functional single-node Master + local SQLite + co-located NATS installer in Server PR #192. Continue source development while reviewer, workstation and host evidence is pending. After implementation is ready, complete #22 host qualification before #53 Agent enrollment. PQC Gate 0 remains open; Gate 1 remains blocked.
+The immediate implementation priority remains the functional single-node Master + local SQLite + co-located NATS installer in Server PR #192. Code/test head `10b678ff4d202456c9a4d27a3bd9af0f6e5fbf83` passed PR CI [#49692050111](https://github.com/gitarman94/Euryphos/actions/runs/49692050111) and live pinned-NATS integration [#49692050179](https://github.com/gitarman94/Euryphos/actions/runs/49692050179). The actual pinned-source `install` base stage passed on a disposable Debian 13/systemd container; it verifies Master + SQLite and leaves NATS disabled until the separate Setup activation. Continue coding the NATS/Master mTLS activation, readiness and failure-recovery path. Native full-system qualification remains #22 and precedes #53. PQC Gate 0 remains open; Gate 1 remains blocked.
 
 ## P0-A — Functional Server installer prototype (TOP IMPLEMENTATION PRIORITY)
 
-**Active implementation PR:** [#192](https://github.com/gitarman94/Euryphos/pull/192), stacked on Setup/PQC PR [#190](https://github.com/gitarman94/Euryphos/pull/190). Both remain draft/open. Installer source/test candidate 5cb29b9a9b3fd2ebe4fbf988ba32a1ec8a7c7d06 passed exact-head push [#49666509417](https://github.com/gitarman94/Euryphos/actions/runs/49666509417) and PR [#49666524882](https://github.com/gitarman94/Euryphos/actions/runs/49666524882), all ten jobs in each. Later PR #192 changes are documentation-only. These are hosted CI/fixture results, not a successful full-system installation.
+**Active implementation PR:** [#192](https://github.com/gitarman94/Euryphos/pull/192), stacked on Setup/PQC PR [#190](https://github.com/gitarman94/Euryphos/pull/190). Both remain draft/open. Code/test head `10b678ff4d202456c9a4d27a3bd9af0f6e5fbf83` passed exact-head PR CI [#49692050111](https://github.com/gitarman94/Euryphos/actions/runs/49692050111), live pinned-NATS integration [#49692050179](https://github.com/gitarman94/Euryphos/actions/runs/49692050179), and the production-path Debian 13/systemd base-install container job. This does not prove Setup mTLS activation or a native full-system install.
 
 ### Fixed scope
 
@@ -49,6 +49,8 @@ One supported Linux host running Master, local embedded SQLite and mandatory co-
 - Clean-target inventory is checked at plan, approval and installer execution. Partial/unverifiable footprints fail closed. Recovery is inspection-only, bound to the exact SSH host/port/account/fingerprint; consumed plans are not replayed.
 - Scanner/live-inspection protocols reject malformed, ambiguous, oversized or truncated output and enforce bounded SSH exchange deadlines. Uncertain state cannot authorize mutation.
 - Intended install sequence: Master + local SQLite + NATS runtime; protected NATS configuration; fingerprint-confirmed NATS activation; fingerprint-confirmed Master mTLS activation; readiness; first-administrator creation.
+- The Server now enforces the first-admin prerequisite at the API boundary: bootstrap accepts only loopback or a source IP assigned to this Master, and independently requires live Master/NATS mTLS readiness. Setup's request to the configured management IP is treated as same-host; a non-ready request is audited and returns 503 without creating a user. Regression tests cover remote denial, assigned-IP acceptance and pre-readiness no-side-effects.
+- The production `scripts/install.sh install` base stage is exercised on Debian 13 + systemd in CI. It verifies release identity, Master service activation, SQLite integrity, NATS v2.15.3 staged/disabled, service identity separation, protected permissions, HTTPS health and no first-admin before mTLS. This is container-level evidence, not issue #22 host acceptance.
 - Installer operations share a host-wide non-blocking mutex at /run/euryphos-installer.lock. Unsafe paths, special files, symlinks and hard links are rejected; ownership/mode are enforced; synchronous children retain the lock if the parent shell is interrupted.
 - Public action/argument validation precedes root validation, package bootstrap, lock creation, helper download and host probing. Regressions cover invalid invocation and install/reinstall/uninstall/restore dispatch.
 - CI covers Go tests/vet, Linux packaging, NATS mTLS/authorization, systemd/SELinux fixtures, Setup browser trust, OpenSSH hybrid/composite interoperability, supply-chain checks and seven minimal Debian/RHEL-family images.
@@ -60,8 +62,8 @@ One supported Linux host running Master, local embedded SQLite and mandatory co-
 3. Complete host provisioning: OS dependencies, service users/groups, directory ownership/modes, PKI, NATS binary/configuration/service, Master binary/configuration, local SQLite, systemd and SELinux.
 4. Complete ordered activation: NATS fingerprint confirmation and mTLS readiness first; Master mTLS activation/readiness second; first administrator only after both are healthy.
 5. Make retries and failure recovery safe: staged/atomic writes, durable transaction state, rollback to verified prior state, bounded diagnostics and no silent adoption of partial installs.
-6. Add end-to-end automation that executes the production installer and activation path on disposable full-system Debian 13/systemd. Keep unit/fixture tests as lower-level evidence.
-7. Prove clean install on a disposable supported host. Record exact source SHA, installed binary versions/digests, service/readiness state, SQLite integrity, TLS identity/negotiation, listener exposure and first-admin gate. Fix failures before claiming a functional prototype.
+6. Extend the passed Debian 13/systemd production base-install automation through Setup's protected NATS configuration, fingerprint-confirmed broker activation, Master mTLS activation, readiness and rollback. Then run the same transaction on the required disposable full-system Debian 13/systemd host. Container and unit/fixture tests remain lower-level evidence.
+7. Complete issue #22 native full-system qualification: record exact source hashes, package/binary digests, service state, SQLite integrity, negotiated TLS identity/group, exposed listeners, first-admin gate, activation failure/rollback, interruption and reboot/recovery. Do not transfer container CI evidence to the host gate.
 
 **Coding continues now.** Independent review, owner-workstation browser trust import/removal and Setup restart/reconnect, and native-host acceptance are later review/authorization/qualification gates; they must not pause source implementation or automated testing.
 
@@ -80,7 +82,7 @@ Agent PR [#86](https://github.com/gitarman94/Euryphos-Agent/pull/86) remains dra
 
 ## Active work queue — 2026-12-16
 
-1. **P0-A — functional Server installer, PR #192.** Complete the real clean-install path for Master + local SQLite + co-located NATS; prove mTLS activation, readiness and first-admin gating; add production-path Debian 13/systemd end-to-end coverage. Do not wait for reviewer, workstation or host-qualification work to continue coding.
+1. **P0-A — functional Server installer, PR #192.** The pinned-source base `install` transaction now passes disposable Debian 13/systemd container CI, and Server API first-admin readiness/local-origin guards are tested. Next implement/automate the Setup NATS configuration → fingerprint-confirmed broker activation → Master mTLS activation → readiness/rollback transaction. Keep #22 native host acceptance open and do not wait for that later evidence to continue source coding.
 2. **Server host acceptance — #22.** After the installer prototype works and has been reviewed, qualify full Debian 13/systemd/SELinux-Enforcing installation, failure/rollback, interruption and reboot/recovery. Then complete the supported Debian/RHEL lifecycle matrix.
 3. **PQC Gate 0 — #183.** Open; Gate 1 blocked. Reconcile source/runtime/provider and identity inventories, owner dispositions, workstation trust and installed hybrid TLS/SSH evidence. No downgrade or classical fallback.
 4. **Agent enrollment — #53.** Depends on #22. Qualify separate Agent WSS/TLS TCP 443, NATS-only bootstrap, retry and interruption; never use Agent HTTPS or SSH.

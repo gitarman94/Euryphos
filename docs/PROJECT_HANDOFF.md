@@ -25,7 +25,7 @@ Work order:
 1. Trace the real public install entry point through Setup, the target installer and every invoked helper. Record the actual missing/incomplete stages.
 2. Complete immutable/pinned source and binary acquisition with verification; OS dependencies; service identities and permissions; PKI; NATS runtime/configuration; Master configuration and SQLite; systemd/SELinux; activation; readiness and first-admin gating.
 3. Make installation repeatable and recoverable: staged/atomic writes, fail-closed preflight, durable state, useful diagnostics, retry behavior and rollback.
-4. Add automated end-to-end coverage that executes the production path on disposable full-system Debian 13/systemd.
+4. Keep automated production-path coverage: the base `install` transaction now runs on a disposable Debian 13/systemd CI target; extend this through Setup NATS and Master mTLS activation, readiness and rollback.
 5. Prove the clean install on a disposable supported host and preserve redacted evidence.
 
 **Do not pause source development for independent review, owner-workstation testing or native-host evidence.** Those are later review, authorization and qualification gates. Do not broaden this increment to remote SQL, separated/multiple NATS, HA, multi-node deployment, Windows or external Agent enrollment.
@@ -34,8 +34,9 @@ Work order:
 
 - Server PR [#190](https://github.com/gitarman94/Euryphos/pull/190): draft/open; Setup/PQC source work.
 - Server PR [#192](https://github.com/gitarman94/Euryphos/pull/192): draft/open; active installer implementation stream, stacked on #190.
-- Current installer source/test candidate: 5cb29b9a9b3fd2ebe4fbf988ba32a1ec8a7c7d06; exact-head push [#49666509417](https://github.com/gitarman94/Euryphos/actions/runs/49666509417) and PR [#49666524882](https://github.com/gitarman94/Euryphos/actions/runs/49666524882) passed all ten jobs. Later PR #192 commits are documentation-only; consult the PR Checks tab for the latest docs-head validation.
-- This is hosted CI/fixture evidence. No complete end-to-end native-host installation has been proven; PRs remain draft.
+- Current installer source/test head: `10b678ff4d202456c9a4d27a3bd9af0f6e5fbf83` on PR #192. Exact-head PR validation [#49692050111](https://github.com/gitarman94/Euryphos/actions/runs/49692050111) and live pinned-NATS integration [#49692050179](https://github.com/gitarman94/Euryphos/actions/runs/49692050179) passed.
+- Production-path Debian 13/systemd container integration passed: pinned-source `install`, Master + SQLite, NATS runtime staged/disabled, protected ownership/modes, HTTPS health, readiness 503 and first-admin blocked until NATS mTLS. Retained evidence: [artifact 16951191316](https://github.com/gitarman94/Euryphos/actions/runs/49692050111/artifacts/16951191316).
+- This is base-install container evidence only. Setup fingerprint-confirmed broker/Master mTLS activation, rollback and full Debian 13 VM/bare-metal SELinux-Enforcing qualification remain open; PRs remain draft.
 - Agent PR [#86](https://github.com/gitarman94/Euryphos-Agent/pull/86) remains draft/open. Its strict DEC-086 scanner-tool license gate fails on 11 scanner-only dependencies; no policy exception is approved. This separate Agent issue does not displace Server installer work.
 
 ## Architecture and security invariants

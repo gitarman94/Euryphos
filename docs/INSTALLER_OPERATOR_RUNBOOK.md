@@ -4,7 +4,7 @@
 
 This is the qualification procedure for one disposable Linux Server host. It does not replace installer implementation. The immediate implementation priority is Server PR #192: a repeatable clean install of Master + local SQLite + mandatory co-located NATS.
 
-PR #192 remains draft/open, stacked on PR #190. Installer source/test candidate 5cb29b9a9b3fd2ebe4fbf988ba32a1ec8a7c7d06 passed exact-head push [#49666509417](https://github.com/gitarman94/Euryphos/actions/runs/49666509417) and PR [#49666524882](https://github.com/gitarman94/Euryphos/actions/runs/49666524882), all ten jobs in each. Later PR #192 commits changed documentation only; hosted CI/fixture evidence is not a successful full-system installation or permission to execute draft code on an owner/production host.
+PR #192 remains draft/open, stacked on PR #190. Current code/test head `10b678ff4d202456c9a4d27a3bd9af0f6e5fbf83` passed exact-head PR validation [#49692050111](https://github.com/gitarman94/Euryphos/actions/runs/49692050111) and live pinned-NATS Server/Agent integration [#49692050179](https://github.com/gitarman94/Euryphos/actions/runs/49692050179). The actual pinned-source `scripts/install.sh install` base stage passed on a disposable Debian 13/systemd container: Master + SQLite are installed, NATS v2.15.3 is staged/disabled, HTTPS health is live, readiness remains closed, and first-admin creation is blocked. Retained logs: [artifact 16951191316](https://github.com/gitarman94/Euryphos/actions/runs/49692050111/artifacts/16951191316). This is container CI, not native-host qualification or approval to execute draft code on an owner/production host.
 
 Do not begin operator qualification until implementation is complete, the exact source is independently reviewed, and this runbook is explicitly approved for disposable-host execution. A command exit code or green CI is not proof that a deployment is Ready.
 
@@ -23,6 +23,8 @@ The clean-install path has two stages:
 2. Complete the required PKI/NATS setup. NATS stays disabled/stopped until its server identity and protected configuration are installed. Then NATS is activated by confirming its exact certificate fingerprint, the Master mTLS client is activated by confirming both exact fingerprints, readiness is verified, and only then can the first administrator be created.
 
 **NATS is mandatory.** A base installer exit code is not a completed or Ready Euryphos deployment. The README's direct `curl | bash` development example is not a substitute for this Setup sequence.
+
+The final Setup administrator-creation request runs on the target through the verified SSH session but uses the configured Master management HTTPS IP, so the Server sees its own assigned interface address rather than a loopback source. `POST /api/v1/auth/setup` therefore permits only loopback or an exact IP currently assigned to a local interface (interface-enumeration failure denies access); it does not trust a subnet or forwarded client header. The handler independently checks live Master/NATS mTLS readiness, including both required connections and subscriptions. Before readiness it records a denial and returns HTTP 503 without creating an account. These checks are enforced server-side; the Setup UI check is not the security boundary.
 
 Before taking the Euryphos mutex, the installer may perform one narrowly scoped package-manager bootstrap if a supported minimal OS image lacks the required lock tools or package-manager frontend. It installs only missing `util-linux` (for `flock`), `coreutils` (for `stat`), and—on a RHEL/Rocky/Alma minimal image that exposes `microdnf` but not full `dnf`—the `dnf` frontend required by the existing RHEL package adapter. Debian uses APT; RHEL-family hosts use DNF when available or `microdnf` on minimal images. The package manager's own transaction lock protects this prerequisite operation, and repository/package signature verification remains enabled. This pre-lock exception must not alter Euryphos release files, configuration, databases, identities, services, systemd state, or deployment manifests. Any package bootstrap failure aborts before Euryphos host-state mutation.
 
@@ -129,7 +131,7 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-Build the exact reviewed source/test candidate; do not follow a moving branch. Installer source/test candidate: 5cb29b9a9b3fd2ebe4fbf988ba32a1ec8a7c7d06. This code-bearing candidate passed the exact-head workflows listed above; the active PR has later documentation-only commits. It remains unmerged draft code. Re-run exact-head validation and obtain independent review before using it for qualification.
+Build the exact reviewed source/test candidate; do not follow a moving branch. Current candidate: `10b678ff4d202456c9a4d27a3bd9af0f6e5fbf83`. Exact-head PR validation [#49692050111](https://github.com/gitarman94/Euryphos/actions/runs/49692050111) and live pinned-NATS integration [#49692050179](https://github.com/gitarman94/Euryphos/actions/runs/49692050179) passed. The production base-install transaction passed in the retained Debian 13/systemd container evidence [artifact 16951191316](https://github.com/gitarman94/Euryphos/actions/runs/49692050111/artifacts/16951191316). This candidate remains unmerged draft code. Re-run exact-head validation and obtain independent review before any disposable-host execution.
 
 Setup uses a temporary ML-DSA-44 root CA and separately keyed ML-DSA-44 localhost leaf. Only the public root PEM is written to disk; the CA private key remains in process memory. Setup attempts to remove its temporary PEM on exit. Browser trust-store entries require separate manual removal. Remote recovery is inspection-only, bound to the exact SSH host/port/account/fingerprint; consumed plans are not replayed.
 
@@ -139,9 +141,9 @@ Build exactly this source revision; do not follow a moving branch.
 git clone --single-branch --branch p0a-installer-serialization \
   https://github.com/gitarman94/Euryphos.git
 cd Euryphos
-git checkout --detach 5cb29b9a9b3fd2ebe4fbf988ba32a1ec8a7c7d06
+git checkout --detach 10b678ff4d202456c9a4d27a3bd9af0f6e5fbf83
 
-test "$(git rev-parse HEAD)" = "5cb29b9a9b3fd2ebe4fbf988ba32a1ec8a7c7d06"
+test "$(git rev-parse HEAD)" = "10b678ff4d202456c9a4d27a3bd9af0f6e5fbf83"
 go version
 
 mkdir -p bin
@@ -455,7 +457,7 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 
 ## 10. Current execution instruction
 
-Installer coding continues on PR #192. Review and host execution remain gated; do not run draft code on an owner or production host.
+Installer coding continues on PR #192. The production base `install` stage now has a passing Debian 13/systemd container integration; Setup's fingerprint-confirmed NATS/Master mTLS activation and rollback are still the next implementation/automation gap. Review and native-host execution remain gated; do not run draft code on an owner or production host.
 
 After implementation is complete:
 1. Obtain independent maintainer review of this runbook and the exact Setup/installer source head.
