@@ -50,6 +50,7 @@ type setupApp struct {
 	operationID    string
 	releaseVerifier *setupReleaseVerifier
 	handoff         *setupHandoffState
+	bootstrapCRLAudit *setupPKIBootstrapCRLAuditState
 }
 
 var setupAdminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{3,64}$")
