@@ -231,15 +231,7 @@ func (a *setupApp) installIntermediatePKI(w http.ResponseWriter, r *http.Request
 	}
 	recordUncertain := func(reason string) error {
 		return a.updateOperation(operationID, func(operation *setupOperation) error {
-			operation.Events = appendSetupOperationEvent(
-				operation.Events,
-				time.Now().UTC(),
-				"Initial CRL bootstrap outcome requires target inspection: "+reason,
-			)
-			operation.Status = setupOperationNeedsInspection
-			operation.RequiresInspection = true
-			operation.LastError = reason
-			return nil
+			return markInitialCRLBootstrapUncertain(operation, reason, time.Now().UTC())
 		})
 	}
 	writeUncertain := func(message, reason string) {
@@ -300,6 +292,26 @@ func (a *setupApp) installIntermediatePKI(w http.ResponseWriter, r *http.Request
 	}
 	a.appendLog(fmt.Sprintf("Verified the target's initial CRL metadata and SHA-256 fingerprint (number %s, %d revoked entries).", result.InitialCRL.Number, result.InitialCRL.RevokedCount))
 	writeSetupPKIJSON(w, http.StatusOK, result)
+}
+
+// markInitialCRLBootstrapUncertain moves the durable first-install operation
+// into the same inspection state consumed by inspectInitialInstall. The caller
+// must persist this mutation before returning an uncertain remote outcome.
+func markInitialCRLBootstrapUncertain(operation *setupOperation, reason string, at time.Time) error {
+	if operation == nil || operation.Kind != "initial_install" ||
+		(operation.Status != setupOperationInstalled && operation.Status != setupOperationNeedsInspection) ||
+		strings.TrimSpace(reason) == "" || at.IsZero() {
+		return errors.New("a valid initial-install operation, uncertainty reason and timestamp are required")
+	}
+	operation.Events = appendSetupOperationEvent(
+		operation.Events,
+		at,
+		"Initial CRL bootstrap outcome requires target inspection: "+reason,
+	)
+	operation.Status = setupOperationNeedsInspection
+	operation.RequiresInspection = true
+	operation.LastError = reason
+	return nil
 }
 
 // validateSetupInitialCRLInventory independently binds the helper receipt to
