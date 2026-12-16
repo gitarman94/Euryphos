@@ -1,0 +1,377 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+LOG=/var/tmp/euryphos-setup-ssh-systemd.log
+exec > >(tee -a "$LOG") 2>&1
+WORK="$(mktemp -d /var/tmp/euryphos-setup-ssh.XXXXXX)"
+SETUP_PID=""; SSHD_PID=""
+SSH_USER="euryphos-setup-ci-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
+SUDOERS="/etc/sudoers.d/$SSH_USER"
+RESPONSE="$WORK/response.json"
+CODE=""
+BASE=https://127.0.0.1:17443
+SOURCE_SHA="${EURYPHOS_SOURCE_SHA:-}"
+SETUP=/usr/local/bin/euryphos-setup
+SEEDER=/usr/local/bin/euryphos-seed-nats-activation
+
+fail() {
+  echo "[setup-ci] FAIL: $*" >&2
+  [[ ! -s "$WORK/sshd.log" ]] || tail -n 80 "$WORK/sshd.log" >&2 || true
+  [[ ! -s /var/tmp/euryphos-setup.log ]] || tail -n 120 /var/tmp/euryphos-setup.log >&2 || true
+  [[ ! -s "$RESPONSE" ]] || cat "$RESPONSE" >&2
+  exit 1
+}
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  [[ -z "$SETUP_PID" ]] || { kill -TERM "$SETUP_PID" 2>/dev/null || true; wait "$SETUP_PID" 2>/dev/null || true; }
+  [[ -z "$SSHD_PID" ]] || { kill -TERM "$SSHD_PID" 2>/dev/null || true; wait "$SSHD_PID" 2>/dev/null || true; }
+  rm -f "$SUDOERS"
+  getent passwd "$SSH_USER" >/dev/null 2>&1 && userdel --remove "$SSH_USER" >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'rc=$?; echo "[setup-ci] failed line $LINENO (exit $rc): $BASH_COMMAND" >&2; exit "$rc"' ERR
+
+[[ "$EUID" -eq 0 ]] || fail "must run as root in the disposable systemd target"
+[[ "$SOURCE_SHA" =~ ^[[:xdigit:]]{40}$ ]] || fail "EURYPHOS_SOURCE_SHA is not a full commit SHA"
+[[ -x "$SETUP" && -x "$SEEDER" ]] || fail "pinned Setup or disposable service-identity fixture is missing"
+[[ "$(systemctl is-system-running 2>/dev/null || true)" =~ ^(running|degraded)$ ]] || fail "systemd is not running"
+BIND_IP="$(ip -o -4 addr show scope global | awk 'NR == 1 { sub(/\/.*/, "", $4); print $4 }')"
+[[ "$BIND_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || fail "no target management IPv4 address"
+echo "[setup-ci] Debian 13 target=$BIND_IP source=$SOURCE_SHA"
+
+# Build the exact upstream OpenSSH release with hybrid KEX and composite keys.
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+  build-essential libssl-dev zlib1g-dev openssl curl jq sudo ca-certificates
+V=10.6p1
+ARCHIVE="openssh-$V.tar.gz"
+SHA=a9dc9565dffe8640f64d863cd29a32bc4a3dbdec0566a7fc44c5d6ee767d5f39
+curl --fail --show-error --location --retry 3 \
+  "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/$ARCHIVE" -o "$WORK/$ARCHIVE"
+echo "$SHA  $WORK/$ARCHIVE" | sha256sum --check -
+tar -xzf "$WORK/$ARCHIVE" -C "$WORK"
+SRC="$WORK/openssh-$V"
+(
+  cd "$SRC"
+  ./configure --prefix="$WORK/openssh-prefix" --sysconfdir="$WORK/openssh-etc" \
+    --with-privsep-path=/var/empty --without-pam --without-selinux
+  make -j"$(nproc)"
+  install -d -m 0755 "$WORK/openssh-prefix/libexec"
+  install -m 0755 sshd-session sshd-auth "$WORK/openssh-prefix/libexec/"
+)
+SSHD="$SRC/sshd"; KEYGEN="$SRC/ssh-keygen"
+"$SSHD" -V 2>"$WORK/sshd-version.txt"
+grep -q OpenSSH_10.6 "$WORK/sshd-version.txt" || fail "OpenSSH version mismatch"
+id sshd >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /var/empty --shell /usr/sbin/nologin sshd
+install -d -o root -g root -m 0755 /var/empty /run/sshd
+
+# Dedicated non-root SSH account with passwordless sudo only inside this CI container.
+useradd --user-group --create-home --shell /bin/bash "$SSH_USER"
+PASS_HASH="$(openssl rand -hex 32 | openssl passwd -6 -stdin)"
+printf '%s:%s\n' "$SSH_USER" "$PASS_HASH" | chpasswd --encrypted
+unset PASS_HASH
+usermod -aG sudo "$SSH_USER"
+printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$SSH_USER" >"$SUDOERS"
+chmod 0440 "$SUDOERS"; visudo --check --file="$SUDOERS" >/dev/null
+install -d -o "$SSH_USER" -g "$SSH_USER" -m 0700 "/home/$SSH_USER/.ssh"
+"$KEYGEN" -q -t mldsa44-ed25519 -N "" -f "$WORK/host_key"
+"$KEYGEN" -q -t mldsa44-ed25519 -N "" -f "$WORK/user_key"
+install -o "$SSH_USER" -g "$SSH_USER" -m 0600 "$WORK/user_key.pub" "/home/$SSH_USER/.ssh/authorized_keys"
+PORT="$(shuf -i 22000-59000 -n 1)"
+cat >"$WORK/sshd_config" <<EOF
+AddressFamily inet
+ListenAddress 127.0.0.1
+Port $PORT
+HostKey $WORK/host_key
+HostKeyAlgorithms ssh-mldsa44-ed25519
+KexAlgorithms mlkem768x25519-sha256
+PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+PermitRootLogin no
+AllowUsers $SSH_USER
+AuthorizedKeysFile .ssh/authorized_keys
+StrictModes yes
+AllowTcpForwarding no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTTY no
+PidFile $WORK/sshd.pid
+LogLevel VERBOSE
+EOF
+"$SSHD" -t -f "$WORK/sshd_config"
+EFFECTIVE="$("$SSHD" -T -f "$WORK/sshd_config")"
+grep -Fxq 'kexalgorithms mlkem768x25519-sha256' <<<"$EFFECTIVE" || fail "sshd KEX is not strictly hybrid"
+grep -Fxq 'hostkeyalgorithms ssh-mldsa44-ed25519' <<<"$EFFECTIVE" || fail "sshd host signatures are not composite-only"
+grep -Fxq 'pubkeyacceptedalgorithms ssh-mldsa44-ed25519' <<<"$EFFECTIVE" || fail "sshd user signatures are not composite-only"
+HOST_FP="$("$KEYGEN" -lf "$WORK/host_key.pub" | awk '{print $2}')"
+"$SSHD" -D -E "$WORK/sshd.log" -f "$WORK/sshd_config" &
+SSHD_PID=$!
+for _ in $(seq 1 30); do
+  timeout 1 bash -c ":</dev/tcp/127.0.0.1/$PORT" >/dev/null 2>&1 && break
+  kill -0 "$SSHD_PID" >/dev/null 2>&1 || fail "sshd exited before listening"
+  sleep 1
+done
+timeout 2 bash -c ":</dev/tcp/127.0.0.1/$PORT" >/dev/null 2>&1 || fail "sshd did not listen"
+echo "[setup-ci] OpenSSH host key=$HOST_FP"
+
+# Start the real local HTTPS Setup application and verify its temporary root CA.
+rm -f /var/tmp/euryphos-setup.log
+"$SETUP" -listen 127.0.0.1:17443 -no-browser >/var/tmp/euryphos-setup.log 2>&1 &
+SETUP_PID=$!
+for _ in $(seq 1 60); do
+  grep -q 'Temporary public Setup root CA certificate file:' /var/tmp/euryphos-setup.log && break
+  kill -0 "$SETUP_PID" >/dev/null 2>&1 || fail "Setup exited on startup"
+  sleep 1
+done
+CA="$(sed -n 's/^Temporary public Setup root CA certificate file: //p' /var/tmp/euryphos-setup.log | tail -1)"
+CA_FP="$(sed -n 's/^Temporary Setup root CA SHA-256 fingerprint: //p' /var/tmp/euryphos-setup.log | tail -1)"
+[[ -s "$CA" && "$CA_FP" =~ ^[[:xdigit:]]{64}$ ]] || fail "Setup root CA path/fingerprint is missing"
+ACTUAL_CA_FP="$(openssl x509 -in "$CA" -outform DER | sha256sum | awk '{print $1}')"
+[[ "${ACTUAL_CA_FP,,}" == "${CA_FP,,}" ]] || fail "Setup root CA fingerprint mismatch"
+curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
+  --output "$WORK/setup.html" "$BASE/"
+TOKEN="$(sed -n 's/.*const setupToken="\([[:xdigit:]]\{64\}\)";.*/\1/p' "$WORK/setup.html" | head -1)"
+[[ "$TOKEN" =~ ^[[:xdigit:]]{64}$ ]] || fail "Setup request token was not embedded in the UI"
+
+api() {
+  local method="$1" path="$2" body="${3:-}" limit="${4:-60}" code="" rc=0
+  if [[ "$method" == GET ]]; then
+    set +e
+    code="$(curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
+      --connect-timeout 3 --max-time "$limit" -H "X-Euryphos-Setup-Token: $TOKEN" \
+      -o "$RESPONSE" -w '%{http_code}' "$BASE$path")"
+    rc=$?
+    set -e
+  else
+    set +e
+    code="$(printf '%s' "$body" | curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
+      --connect-timeout 3 --max-time "$limit" -H "X-Euryphos-Setup-Token: $TOKEN" \
+      -H 'Content-Type: application/json' --data-binary @- -o "$RESPONSE" -w '%{http_code}' "$BASE$path")"
+    rc=$?
+    set -e
+  fi
+  if (( rc == 28 )); then CODE=000; return 0; fi
+  (( rc == 0 )) || fail "Setup API transport failed at $path (curl=$rc)"
+  CODE="$code"
+}
+post_expect() {
+  local expected="$1" path="$2" body="$3" limit="${4:-60}"
+  api POST "$path" "$body" "$limit"
+  [[ "$CODE" == "$expected" ]] || fail "$path returned HTTP $CODE, expected $expected"
+}
+get_status() { api GET /api/status; }
+
+# Establish SSH, display the host fingerprint, explicitly approve it, then keep
+# the authenticated session. This uses Setup's real host-key callback/storage.
+CONNECT="$(jq -cn --arg host 127.0.0.1 --argjson port "$PORT" --arg user "$SSH_USER" \
+  --arg key "$WORK/user_key" '{host:$host,port:$port,username:$user,auth_method:"private_key",private_key_path:$key}')"
+post_expect 202 /api/connect "$CONNECT"
+PRESENTED_FP="$(jq -er '.target.fingerprint' "$RESPONSE")"
+[[ "$PRESENTED_FP" == "$HOST_FP" ]] || fail "Setup presented a different SSH host fingerprint"
+post_expect 200 /api/trust-host-key "$(jq -cn --arg fingerprint "$PRESENTED_FP" '{fingerprint:$fingerprint}')"
+get_status
+[[ "$CODE" == 200 ]] || fail "Setup status failed after host-key approval"
+jq -e '.connected == true and .target.connected == true and .target.ssh_key_exchange == "mlkem768x25519-sha256" and .target.ssh_host_key_algorithm == "ssh-mldsa44-ed25519" and .target.ssh_user_auth_algorithm == "ssh-mldsa44-ed25519" and .target.ssh_user_auth_method == "publickey"' "$RESPONSE" >/dev/null || fail "Setup did not retain the verified SSH session with the required hybrid/composite algorithms"
+
+# The Setup binary and the downloaded installer must be from the same immutable
+# commit. Compare the plan hash with an independent download before approval.
+post_expect 200 /api/plan '{"profile":"basic","management_https_listen":"'"$BIND_IP"':18443}' 180
+PLAN_ID="$(jq -er '.plan.id' "$RESPONSE")"
+PLAN_DIGEST="$(jq -er '.plan.digest' "$RESPONSE")"
+PLAN_SHA="$(jq -er '.plan.source_commit' "$RESPONSE")"
+INSTALLER_SHA="$(jq -er '.plan.installer_sha256' "$RESPONSE")"
+[[ "$PLAN_SHA" == "$SOURCE_SHA" ]] || fail "Setup and installer source pins differ"
+[[ "$PLAN_ID" =~ ^[[:xdigit:]]{32}$ && "$PLAN_DIGEST" =~ ^[[:xdigit:]]{64}$ && "$INSTALLER_SHA" =~ ^[[:xdigit:]]{64}$ ]] || fail "malformed Setup plan identity/digest"
+curl --fail --show-error --location --retry 3 \
+  "https://raw.githubusercontent.com/gitarman94/Euryphos/$SOURCE_SHA/scripts/install.sh" -o "$WORK/installer.sh"
+INDEPENDENT_SHA="$(sha256sum "$WORK/installer.sh" | awk '{print $1}')"
+[[ "${INDEPENDENT_SHA,,}" == "${INSTALLER_SHA,,}" ]] || fail "plan installer SHA-256 differs from the pinned artifact"
+
+echo "[setup-ci] Approving plan $PLAN_ID and starting the remote install."
+post_expect 202 /api/install "$(jq -cn --arg id "$PLAN_ID" --arg digest "$PLAN_DIGEST" '{plan_id:$id,digest:$digest}')"
+DONE=0
+for _ in $(seq 1 900); do
+  get_status
+  [[ "$CODE" == 200 ]] || fail "Setup status polling failed"
+  if jq -e '.installed == true and .installing == false' "$RESPONSE" >/dev/null; then DONE=1; break; fi
+  if jq -e '.installing == false and (.last_error // "") != ""' "$RESPONSE" >/dev/null; then
+    fail "Setup install failed: $(jq -r '.last_error' "$RESPONSE")"
+  fi
+  sleep 3
+done
+[[ "$DONE" == 1 ]] || fail "Setup install did not complete in 45 minutes"
+jq -e '.operations | any(.[]; .status == "installed" and (any(.steps[]; .name == "installer_transfer" and .status == "succeeded")) and (any(.steps[]; .name == "installer_execution" and .status == "succeeded")) and (any(.steps[]; .name == "master_health_check" and .status == "succeeded")))' "$RESPONSE" >/dev/null || fail "Setup operation journal lacks verified transfer/execution/health receipts"
+[[ "$(cat /opt/euryphos/current/VERSION)" == "main-${SOURCE_SHA:0:12}" ]] || fail "installed release source SHA differs from Setup pin"
+[[ -s /var/lib/euryphos/deployment/manifest.json ]] || fail "deployment manifest is missing"
+jq -e '.profile == "single-node-sqlite"' /var/lib/euryphos/deployment/manifest.json >/dev/null || fail "deployment is not single-node SQLite"
+DEPLOYMENT_ID="$(jq -er '.deployment_id' /var/lib/euryphos/deployment/manifest.json)"
+NODE_ID="$(jq -er '.master_node_id' /var/lib/euryphos/deployment/manifest.json)"
+DB="$(awk -F= '$1=="EURYPHOS_DB_PATH" {print substr($0,index($0,"=")+1)}' /etc/euryphos/euryphos.env)"
+SERVER_NAME="$(awk -F= '$1=="EURYPHOS_HTTPS_SERVER_NAME" {print substr($0,index($0,"=")+1)}' /etc/euryphos/euryphos.env)"
+HTTPS_LISTEN="$(awk -F= '$1=="EURYPHOS_HTTPS_LISTEN" {print substr($0,index($0,"=")+1)}' /etc/euryphos/euryphos.env)"
+HTTPS_PORT="${HTTPS_LISTEN##*:}"
+TRUST=/etc/euryphos/pki/services/master/tls.crt
+[[ -s "$DB" && -s "$TRUST" ]] || fail "Master SQLite/trust material missing"
+[[ "$(sqlite3 -readonly "$DB" 'PRAGMA integrity_check;')" == ok ]] || fail "SQLite integrity check failed"
+[[ "$(sqlite3 -readonly "$DB" 'SELECT count(*) FROM users;')" == 0 ]] || fail "admin exists before activation"
+[[ "$(systemctl is-active euryphos.service 2>/dev/null || true)" == active ]] || fail "Master service inactive after install"
+[[ "$(systemctl is-enabled euryphos.service 2>/dev/null || true)" == enabled ]] || fail "Master service not enabled"
+[[ "$(systemctl is-active euryphos-nats.service 2>/dev/null || true)" == inactive ]] || fail "NATS not staged inactive"
+[[ "$(systemctl is-enabled euryphos-nats.service 2>/dev/null || true)" == disabled ]] || fail "NATS not staged disabled"
+CONNECT_TO="$SERVER_NAME:$HTTPS_PORT:$BIND_IP:$HTTPS_PORT"
+MASTER_URL="https://$SERVER_NAME:$HTTPS_PORT"
+HEALTH="$(curl --silent --show-error --noproxy '*' --cacert "$TRUST" --connect-to "$CONNECT_TO" "$MASTER_URL/api/health")"
+jq -e '.status=="ok" and .ready==false and .messaging=="disabled"' <<<"$HEALTH" >/dev/null || fail "Master liveness is not healthy-but-not-ready"
+READY="$(curl --silent --show-error --noproxy '*' --cacert "$TRUST" --connect-to "$CONNECT_TO" \
+  -o "$WORK/ready-before.json" -w '%{http_code}' "$MASTER_URL/api/ready")"
+[[ "$READY" == 503 ]] || fail "Master readiness was not denied before activation"
+
+# Test-only fixture generates target-held leaf keys and certificates. The actual
+# NATS configure/activate/recover and Master activate/inspect/bootstrap calls
+# below are all made through Setup's authenticated HTTPS API over SSH.
+FIXTURE="$("$SEEDER" "$DEPLOYMENT_ID" "$NODE_ID" "$BIND_IP")"
+IDENTITY="$(jq -ce '.identity' <<<"$FIXTURE")"
+NATS_FP="$(jq -er '.server_fingerprint' <<<"$FIXTURE")"
+MASTER_FP="$(jq -er '.master_client_fingerprint' <<<"$FIXTURE")"
+[[ "$NATS_FP" =~ ^[[:xdigit:]]{64}$ && "$MASTER_FP" =~ ^[[:xdigit:]]{64}$ ]] || fail "invalid fixture certificate fingerprint"
+ID_REQUEST="$(jq -cn --argjson id "$IDENTITY" '{service:$id.service,purpose:$id.purpose,deployment_id:$id.deployment_id,node_id:$id.node_id,dns_names:$id.dns_names,ip_addresses:$id.ip_addresses}')"
+post_expect 200 /api/pki/configure-nats "$ID_REQUEST"
+jq -e '.ready==true and .config_path=="/etc/euryphos/nats/nats.conf" and .listen=="127.0.0.1:4222" and .service_started==false' "$RESPONSE" >/dev/null || fail "Setup NATS configuration receipt is invalid"
+
+ADMIN_PASSWORD="$(openssl rand -hex 24)"
+ADMIN="$(jq -cn --arg user setup-ci-admin --arg password "$ADMIN_PASSWORD" '{username:$user,password:$password}')"
+post_expect 409 /api/bootstrap-admin "$ADMIN"
+[[ "$(sqlite3 -readonly "$DB" 'SELECT count(*) FROM users;')" == 0 ]] || fail "Setup created an administrator before NATS readiness"
+
+WRONG="$(printf '%064d' 0)"
+[[ "$WRONG" != "$NATS_FP" ]] || WRONG="$(printf '%064d' 1)"
+WRONG_NATS="$(jq -cn --argjson id "$ID_REQUEST" --arg fp "$WRONG" '{service:$id.service,purpose:$id.purpose,deployment_id:$id.deployment_id,node_id:$id.node_id,dns_names:$id.dns_names,ip_addresses:$id.ip_addresses,confirm_fingerprint:$fp}')"
+post_expect 502 /api/pki/activate-nats "$WRONG_NATS"
+[[ "$(systemctl is-active euryphos-nats.service 2>/dev/null || true)" == inactive ]] || fail "wrong NATS fingerprint mutated active state"
+[[ "$(systemctl is-enabled euryphos-nats.service 2>/dev/null || true)" == disabled ]] || fail "wrong NATS fingerprint mutated enablement"
+[[ ! -e /etc/euryphos/nats/activation.pending ]] || fail "wrong NATS fingerprint created a journal"
+
+NATS_REQUEST="$(jq -cn --argjson id "$ID_REQUEST" --arg fp "$NATS_FP" '{service:$id.service,purpose:$id.purpose,deployment_id:$id.deployment_id,node_id:$id.node_id,dns_names:$id.dns_names,ip_addresses:$id.ip_addresses,confirm_fingerprint:$fp}')"
+
+# NATS unavailable: force service startup to fail; Setup must fail closed and
+# its recovery route must confirm the old disabled/stopped state.
+mkdir -p /etc/systemd/system/euryphos-nats.service.d
+cat >/etc/systemd/system/euryphos-nats.service.d/90-ci-fail.conf <<'EOF'
+[Service]
+ExecStart=
+ExecStart=/usr/bin/false
+EOF
+systemctl daemon-reload
+post_expect 502 /api/pki/activate-nats "$NATS_REQUEST"
+post_expect 200 /api/pki/recover-nats-activation '{}'
+jq -e '(.Recovered==true and .State=="disabled_stopped") or (.Recovered==false and .State=="no_pending_activation")' "$RESPONSE" >/dev/null || fail "Setup NATS recovery did not confirm a safe state"
+rm -f /etc/systemd/system/euryphos-nats.service.d/90-ci-fail.conf
+systemctl daemon-reload; systemctl reset-failed euryphos-nats.service >/dev/null 2>&1 || true
+[[ ! -e /etc/euryphos/nats/activation.pending ]] || fail "NATS journal remains after explicit recovery"
+[[ "$(systemctl is-active euryphos-nats.service 2>/dev/null || true)" == inactive ]] || fail "NATS did not return to inactive"
+
+# Deliberately lose the Setup HTTP response while the remote activation finishes.
+cat >/etc/systemd/system/euryphos-nats.service.d/90-ci-slow.conf <<'EOF'
+[Service]
+ExecStartPost=/usr/bin/sleep 5
+EOF
+systemctl daemon-reload
+api POST /api/pki/activate-nats "$NATS_REQUEST" 1
+[[ "$CODE" == 000 ]] || fail "NATS response was not lost at the Setup client"
+NATS_DONE=0
+for _ in $(seq 1 30); do
+  if [[ "$(systemctl is-active euryphos-nats.service 2>/dev/null || true)" == active && ! -e /etc/euryphos/nats/activation.pending ]]; then NATS_DONE=1; break; fi
+  sleep 1
+done
+[[ "$NATS_DONE" == 1 ]] || fail "NATS activation did not complete after response loss"
+rm -f /etc/systemd/system/euryphos-nats.service.d/90-ci-slow.conf
+systemctl daemon-reload
+post_expect 200 /api/pki/activate-nats "$NATS_REQUEST"
+jq -e --arg fp "$NATS_FP" '.AlreadyActive==true and .Enabled==true and .Active==true and .ServerFingerprint==$fp and .Probe=="mTLS_authorized_publish_subscribe"' "$RESPONSE" >/dev/null || fail "Setup retry did not return a valid AlreadyActive receipt"
+post_expect 409 /api/bootstrap-admin "$ADMIN"
+[[ "$(sqlite3 -readonly "$DB" 'SELECT count(*) FROM users;')" == 0 ]] || fail "admin was created before Master mTLS"
+
+WRONG_MASTER_SERVER="$(jq -cn --argjson id "$ID_REQUEST" --arg server "$WRONG" --arg client "$MASTER_FP" '{service:$id.service,purpose:$id.purpose,deployment_id:$id.deployment_id,node_id:$id.node_id,dns_names:$id.dns_names,ip_addresses:$id.ip_addresses,confirm_fingerprint:$server,confirm_client_fingerprint:$client}')"
+post_expect 502 /api/pki/activate-master-nats "$WRONG_MASTER_SERVER"
+[[ "$(awk -F= '$1=="EURYPHOS_NATS_ENABLED" {print $2}' /etc/euryphos/euryphos.env)" == false ]] || fail "wrong Master server fingerprint changed NATS configuration"
+[[ ! -e /etc/euryphos/master-nats-activation.pending ]] || fail "wrong Master server fingerprint created a journal"
+WRONG_MASTER="$(jq -cn --argjson id "$ID_REQUEST" --arg server "$NATS_FP" --arg client "$WRONG" '{service:$id.service,purpose:$id.purpose,deployment_id:$id.deployment_id,node_id:$id.node_id,dns_names:$id.dns_names,ip_addresses:$id.ip_addresses,confirm_fingerprint:$server,confirm_client_fingerprint:$client}')"
+post_expect 502 /api/pki/activate-master-nats "$WRONG_MASTER"
+[[ "$(awk -F= '$1=="EURYPHOS_NATS_ENABLED" {print $2}' /etc/euryphos/euryphos.env)" == false ]] || fail "wrong Master fingerprint changed NATS configuration"
+[[ ! -e /etc/euryphos/master-nats-activation.pending ]] || fail "wrong Master fingerprint created a journal"
+MASTER_REQUEST="$(jq -cn --argjson id "$ID_REQUEST" --arg server "$NATS_FP" --arg client "$MASTER_FP" '{service:$id.service,purpose:$id.purpose,deployment_id:$id.deployment_id,node_id:$id.node_id,dns_names:$id.dns_names,ip_addresses:$id.ip_addresses,confirm_fingerprint:$server,confirm_client_fingerprint:$client}')"
+
+# Master failure + failed rollback must preserve the journal and block admin.
+mkdir -p /etc/systemd/system/euryphos.service.d
+cat >/etc/systemd/system/euryphos.service.d/90-ci-fail.conf <<'EOF'
+[Service]
+ExecStartPre=
+ExecStartPre=/usr/bin/false
+EOF
+systemctl daemon-reload
+post_expect 502 /api/pki/activate-master-nats "$MASTER_REQUEST"
+post_expect 200 /api/pki/inspect-master-nats '{}'
+jq -e '.journal_pending==true' "$RESPONSE" >/dev/null || fail "Master rollback failure did not retain its journal"
+post_expect 409 /api/bootstrap-admin "$ADMIN"
+[[ "$(sqlite3 -readonly "$DB" 'SELECT count(*) FROM users;')" == 0 ]] || fail "administrator created after failed Master activation"
+
+# Restart the systemd unit with the pending journal after removing the injected
+# fault. Its real ExecStartPre recovery hook must restore the prior safe state.
+rm -f /etc/systemd/system/euryphos.service.d/90-ci-fail.conf
+systemctl daemon-reload; systemctl reset-failed euryphos.service >/dev/null 2>&1 || true
+systemctl restart euryphos.service || fail "Master systemd pre-start recovery failed"
+post_expect 200 /api/pki/inspect-master-nats '{}'
+jq -e '.journal_pending==false and .environment_enabled==false and .service=="euryphos.service" and .unit_file_state=="enabled" and .active_state=="active" and .messaging=="disabled"' "$RESPONSE" >/dev/null || fail "pre-start recovery did not restore disabled messaging"
+post_expect 200 /api/pki/recover-master-nats '{}'
+jq -e '.recovered==false and .state=="no_pending_activation"' "$RESPONSE" >/dev/null || fail "Setup did not confirm the cleared Master journal"
+
+# Lose the successful Master activation response too. Reconcile by inspection,
+# not replay: once enabled, a duplicate Master activation is intentionally denied.
+cat >/etc/systemd/system/euryphos.service.d/90-ci-slow.conf <<'EOF'
+[Service]
+ExecStartPost=/usr/bin/sleep 5
+EOF
+systemctl daemon-reload
+api POST /api/pki/activate-master-nats "$MASTER_REQUEST" 1
+[[ "$CODE" == 000 ]] || fail "Master response was not lost at the Setup client"
+MASTER_DONE=0
+for _ in $(seq 1 30); do
+  if [[ "$(awk -F= '$1=="EURYPHOS_NATS_ENABLED" {print $2}' /etc/euryphos/euryphos.env)" == true &&
+        "$(systemctl is-active euryphos.service 2>/dev/null || true)" == active &&
+        ! -e /etc/euryphos/master-nats-activation.pending ]]; then MASTER_DONE=1; break; fi
+  sleep 1
+done
+[[ "$MASTER_DONE" == 1 ]] || fail "Master activation did not complete after response loss"
+rm -f /etc/systemd/system/euryphos.service.d/90-ci-slow.conf
+systemctl daemon-reload
+post_expect 200 /api/pki/inspect-master-nats '{}'
+jq -e '.journal_pending==false and .environment_enabled==true and .service=="euryphos.service" and .unit_file_state=="enabled" and .active_state=="active" and .messaging=="nats-mtls"' "$RESPONSE" >/dev/null || fail "Setup inspection did not reconcile Master activation"
+
+HEALTH="$(curl --silent --show-error --noproxy '*' --cacert "$TRUST" --connect-to "$CONNECT_TO" "$MASTER_URL/api/health")"
+jq -e '.status=="ok" and .ready==true and .messaging=="nats-mtls"' <<<"$HEALTH" >/dev/null || fail "Master health is not Ready after activation"
+READY="$(curl --silent --show-error --noproxy '*' --cacert "$TRUST" --connect-to "$CONNECT_TO" \
+  -o "$WORK/ready-after.json" -w '%{http_code}' "$MASTER_URL/api/ready")"
+[[ "$READY" == 200 ]] || fail "Master readiness did not return HTTP 200"
+jq -e '.ready==true and .messaging=="nats-mtls"' "$WORK/ready-after.json" >/dev/null || fail "Master readiness receipt is invalid"
+
+echo "[setup-ci] Creating the first administrator through Setup after all readiness checks."
+post_expect 200 /api/bootstrap-admin "$ADMIN" 60
+jq -e '.status=="admin_created" and .username=="setup-ci-admin"' "$RESPONSE" >/dev/null || fail "Setup did not confirm first-admin creation"
+[[ "$(sqlite3 -readonly "$DB" 'PRAGMA integrity_check;')" == ok ]] || fail "SQLite integrity check failed after bootstrap"
+[[ "$(sqlite3 -readonly "$DB" 'SELECT count(*) FROM users;')" == 1 ]] || fail "Setup did not create exactly one first administrator"
+get_status
+jq -e '.installed==true and .admin_created==true and .connected==true' "$RESPONSE" >/dev/null || fail "final Setup status is incomplete"
+
+echo "[setup-ci] PASS: pinned Setup planned, approved and installed Master + SQLite + staged NATS over verified OpenSSH 10.6p1."
+echo "[setup-ci] PASS: source pin, installer SHA-256, deployment manifest and Master health/readiness were verified."
+echo "[setup-ci] PASS: Setup rejected wrong fingerprints, recovered failed NATS activation and reconciled a lost NATS response."
+echo "[setup-ci] PASS: Setup retained a Master journal after rollback failure, exercised pre-start recovery and reconciled a lost Master response."
+echo "[setup-ci] PASS: Setup created exactly one first administrator after NATS and Master mTLS readiness."
+echo "[setup-ci] LIMIT: this is a privileged Debian 13/systemd container test, not SELinux-Enforcing VM/bare-metal, actual reboot, owner-workstation trust or mid-SSH/process-interruption qualification."
