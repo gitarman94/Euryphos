@@ -54,6 +54,7 @@ type firstInstallSSHFixture struct {
 	liveInspectionResponse string
 	adminRequests        int
 	dropInstallerSession bool
+	dropInstallerTransport bool
 	corruptInstallerTransfer bool
 	installerTransferStarted chan struct{}
 	installerTransferRelease chan struct{}
@@ -171,6 +172,12 @@ func (f *firstInstallSSHFixture) shouldDropInstallerSession() bool {
 	return f.dropInstallerSession
 }
 
+func (f *firstInstallSSHFixture) shouldDropInstallerTransport() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dropInstallerTransport
+}
+
 func (f *firstInstallSSHFixture) waitForInstallerTransferRelease() {
 	f.mu.Lock()
 	started := f.installerTransferStarted
@@ -230,7 +237,7 @@ func startFirstInstallSSHFixture(t *testing.T, fixture *firstInstallSSHFixture) 
 			if channelErr != nil {
 				continue
 			}
-			go serveFirstInstallSSHSession(channel, channelRequests, fixture)
+			go serveFirstInstallSSHSession(channel, channelRequests, fixture, serverConnection)
 		}
 	}()
 
@@ -249,7 +256,7 @@ func startFirstInstallSSHFixture(t *testing.T, fixture *firstInstallSSHFixture) 
 	return client
 }
 
-func serveFirstInstallSSHSession(channel ssh.Channel, requests <-chan *ssh.Request, fixture *firstInstallSSHFixture) {
+func serveFirstInstallSSHSession(channel ssh.Channel, requests <-chan *ssh.Request, fixture *firstInstallSSHFixture, serverConnection *ssh.ServerConn) {
 	for request := range requests {
 		if request.Type != "exec" {
 			_ = request.Reply(false, nil)
@@ -266,6 +273,9 @@ func serveFirstInstallSSHSession(channel ssh.Channel, requests <-chan *ssh.Reque
 		_ = request.Reply(true, nil)
 		if strings.Contains(payload.Command, "bash /tmp/euryphos-setup-") && fixture.shouldDropInstallerSession() {
 			_ = channel.Close()
+			if fixture.shouldDropInstallerTransport() {
+				_ = serverConnection.Close()
+			}
 			return
 		}
 		go func(command string) {
@@ -985,6 +995,37 @@ func TestFirstInstallAcceptanceRequiresInspectionAfterSSHSessionLoss(t *testing.
 	}
 	if replay := submitFirstInstallPlan(t, app, plan); replay.Code != http.StatusConflict {
 		t.Fatalf("replaying the interrupted plan returned %d, want conflict: %s", replay.Code, replay.Body.String())
+	}
+}
+
+func TestFirstInstallMarksTargetDisconnectedAfterSSHTransportLoss(t *testing.T) {
+	fixture := &firstInstallSSHFixture{
+		dropInstallerSession:    true,
+		dropInstallerTransport: true,
+	}
+	app, target, plan := newFirstInstallAcceptanceApp(t, fixture)
+	response := submitFirstInstallPlan(t, app, plan)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("install response = %d: %s", response.Code, response.Body.String())
+	}
+	waitForFirstInstallStop(t, app)
+
+	app.mu.Lock()
+	connected := target.state.Connected
+	installed := app.installed
+	app.mu.Unlock()
+	if connected {
+		t.Fatal("Setup reported the SSH target connected after the underlying SSH transport was closed")
+	}
+	if installed {
+		t.Fatal("Setup treated an installer interrupted by SSH transport loss as a completed installation")
+	}
+	operations := app.journal.list()
+	if len(operations) != 1 || operations[0].Status != setupOperationNeedsInspection || !operations[0].RequiresInspection {
+		t.Fatalf("SSH transport-loss journal = %+v; expected durable needs_inspection", operations)
+	}
+	if !hasUnresolvedInitialInstallInspection(operations, target.state) {
+		t.Fatal("SSH transport loss must keep the exact target blocked until read-only recovery inspection")
 	}
 }
 

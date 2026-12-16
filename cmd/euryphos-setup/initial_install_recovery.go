@@ -358,6 +358,65 @@ func (a *setupApp) markTargetDisconnectedOnTimeout(target *targetConnection, err
 	a.mu.Unlock()
 }
 
+// markTargetDisconnectedIfSSHUnavailable checks whether a new authenticated
+// session can still be opened after an installer command fails. A command-level
+// non-zero exit does not by itself mean the SSH transport is lost; an unavailable
+// or unresponsive connection is marked disconnected so the UI cannot offer it as
+// a usable recovery session. The verified target identity remains in memory and
+// in the durable journal for exact-host reconnection and read-only inspection.
+func (a *setupApp) markTargetDisconnectedIfSSHUnavailable(target *targetConnection) {
+	if target == nil {
+		return
+	}
+
+	a.mu.Lock()
+	if a.target != target || target.client == nil {
+		a.mu.Unlock()
+		return
+	}
+	client := target.client
+	a.mu.Unlock()
+
+	type probeResult struct {
+		session *ssh.Session
+		err     error
+	}
+	probe := make(chan probeResult, 1)
+	go func() {
+		session, err := client.NewSession()
+		probe <- probeResult{session: session, err: err}
+	}()
+
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	var result probeResult
+	unavailable := false
+	select {
+	case result = <-probe:
+		unavailable = result.err != nil
+	case <-timer.C:
+		unavailable = true
+	}
+
+	if !unavailable {
+		_ = result.session.Close()
+		return
+	}
+
+	// Closing the client bounds any late channel-open attempt and ensures later
+	// status/reconnect handling does not mistake a half-open socket for a session.
+	_ = client.Close()
+	a.mu.Lock()
+	if a.target == target && target.client == client {
+		target.state.Connected = false
+		if target.authCloser != nil {
+			_ = target.authCloser.Close()
+			target.authCloser = nil
+		}
+	}
+	a.mu.Unlock()
+}
+
 func (a *setupApp) inspectInitialInstallArtifacts(target *targetConnection) ([]string, error) {
 	return a.inspectInitialInstallArtifactsWithTimeout(target, initialInstallArtifactInspectionTimeout)
 }

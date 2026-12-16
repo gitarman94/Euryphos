@@ -1020,6 +1020,8 @@ func (a *setupApp) runInitialInstallWithContext(ctx context.Context, plan *setup
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			a.markTargetDisconnectedOnTimeout(plan.targetRef, ctxErr)
 			err = fmt.Errorf("initial installation was canceled or exceeded its bounded execution window: %w", ctxErr)
+		} else {
+			a.markTargetDisconnectedIfSSHUnavailable(plan.targetRef)
 		}
 		a.setError(err)
 		a.appendLog("Installation stopped before final verification. Inspect the remote host before any retry.")
