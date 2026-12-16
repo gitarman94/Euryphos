@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -234,5 +235,27 @@ func TestMasterNATSActivationJournalPreservesArbitraryPriorEnvironmentBytes(t *t
 	if err != nil { t.Fatal(err) }
 	if !bytes.Equal(decoded.PreviousEnvironment, prior) {
 		t.Fatalf("journal changed prior environment bytes: got %q want %q", decoded.PreviousEnvironment, prior)
+	}
+}
+
+func TestMasterNATSPreStartPermitBindsEnabledEnvironment(t *testing.T) {
+	previous := []byte("EURYPHOS_NATS_ENABLED=false\\n")
+	enabled, err := setMasterNATSSetting(previous, "true")
+	if err != nil { t.Fatal(err) }
+	journal := masterNATSActivationJournal{
+		Version:1, DeploymentID:"deployment-01", NodeID:"master-01",
+		ServerFingerprint:strings.Repeat("a",64), ClientFingerprint:strings.Repeat("b",64),
+		PreviousEnvironment:previous, PreviousUnitFileState:"enabled", PreviousActiveState:"active",
+		CreatedAt:time.Date(2026,12,16,12,0,0,0,time.UTC),
+	}
+	journalBytes, err := json.Marshal(journal)
+	if err != nil { t.Fatal(err) }
+	permit, err := encodeActivationPermit(journalBytes, enabled, journal.CreatedAt)
+	if err != nil { t.Fatal(err) }
+	if err := validateActivationPermit(permit, journalBytes, enabled, journal.CreatedAt); err != nil {
+		t.Fatalf("approved enabled environment did not satisfy the pre-start permit: %v",err)
+	}
+	if err := validateActivationPermit(permit, journalBytes, previous, journal.CreatedAt); !errors.Is(err,errActivationPermitContextMismatch) {
+		t.Fatalf("prior disabled environment was not distinguished from the approved activation environment: %v",err)
 	}
 }

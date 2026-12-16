@@ -99,6 +99,8 @@ func run(args []string) error {
 		return runConfigureNATS(args[1:])
 	case "activate-nats":
 		return runActivateNATS(args[1:])
+	case "authorize-nats-start":
+		return runAuthorizeNATSStart(args[1:])
 	case "recover-nats-activation":
 		return runRecoverNATSActivation(args[1:])
 	case "activate-master-nats":

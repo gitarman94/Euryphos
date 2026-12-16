@@ -417,7 +417,13 @@ func writeMasterNATSActivationJournal(journal masterNATSActivationJournal) error
 	if err:=temp.Close();err!=nil{return err}
 	if err:=unix.Renameat2(unix.AT_FDCWD,name,unix.AT_FDCWD,masterNATSActivationJournalPath,unix.RENAME_NOREPLACE);err!=nil{return fmt.Errorf("publish Master NATS activation journal without replacement: %w",err)}
 	d,err:=os.Open(dir);if err!=nil{return err};defer d.Close()
-	return d.Sync()
+	if err := d.Sync(); err != nil { return err }
+	enabledEnvironment, err := setMasterNATSSetting(journal.PreviousEnvironment, "true")
+	if err != nil { return err }
+	if err := writeSystemActivationPermit(masterNATSActivationPermitName, payload, enabledEnvironment, time.Now().UTC()); err != nil {
+		return fmt.Errorf("issue one-use permit for the journaled Master systemd restart: %w", err)
+	}
+	return nil
 }
 
 // readMasterNATSActivationJournal reads the protected Master NATS activation journal.
@@ -464,11 +470,13 @@ func validateMasterNATSActivationJournal(journal masterNATSActivationJournal) er
 func removeMasterNATSActivationJournal()error{
 	if err:=ensureNoSymlinkPath("/etc/euryphos");err!=nil{return err}
 	info,err:=os.Lstat(masterNATSActivationJournalPath)
-	if errors.Is(err,os.ErrNotExist){return nil};if err!=nil{return err}
+	if errors.Is(err,os.ErrNotExist){return removeSystemActivationPermit(masterNATSActivationPermitName)};if err!=nil{return err}
 	if !info.Mode().IsRegular() || info.Mode().Perm()!=0600{return errors.New("refusing to remove an unprotected Master NATS activation journal")}
 	if !masterNATSPathOwnedByRoot(masterNATSActivationJournalPath){return errors.New("refusing to remove a non-root-owned Master NATS activation journal")}
 	if err:=os.Remove(masterNATSActivationJournalPath);err!=nil{return err}
-	d,err:=os.Open("/etc/euryphos");if err!=nil{return err};defer d.Close();return d.Sync()
+	d,err:=os.Open("/etc/euryphos");if err!=nil{return err};defer d.Close()
+	if err:=d.Sync();err!=nil{return err}
+	return removeSystemActivationPermit(masterNATSActivationPermitName)
 }
 
 // masterNATSSystemdState returns the systemd state of the Master NATS service.
@@ -560,8 +568,22 @@ func runRecoverMasterNATS(args []string)error{
 	preStart:=len(args)==1 && args[0]=="--pre-start"
 	if len(args)>0 && !preStart{return errors.New("usage: euryphos-pki recover-master-nats [--pre-start]")}
 	journal,err:=readMasterNATSActivationJournal()
-	if errors.Is(err,os.ErrNotExist){return json.NewEncoder(os.Stdout).Encode(masterNATSRecoveryReceipt{Service:masterNATSActivationService,State:"no_pending_activation"})}
+	if errors.Is(err,os.ErrNotExist){
+		present,permitErr:=systemActivationPermitExists(masterNATSActivationPermitName)
+		if permitErr!=nil{return permitErr}
+		if present{return errors.New("orphaned Master NATS activation permit exists without its durable journal")}
+		return json.NewEncoder(os.Stdout).Encode(masterNATSRecoveryReceipt{Service:masterNATSActivationService,State:"no_pending_activation"})
+	}
 	if err!=nil{return fmt.Errorf("read Master NATS activation journal: %w",err)}
+	if preStart {
+		journalBytes,marshalErr:=json.Marshal(journal);if marshalErr!=nil{return marshalErr}
+		enabledEnvironment,settingErr:=setMasterNATSSetting(journal.PreviousEnvironment,"true");if settingErr!=nil{return settingErr}
+		consumed,permitErr:=consumeSystemActivationPermit(masterNATSActivationPermitName,journalBytes,enabledEnvironment,time.Now().UTC())
+		if permitErr!=nil && !errors.Is(permitErr,errActivationPermitContextMismatch){return fmt.Errorf("Master NATS pre-start permit was rejected: %w",permitErr)}
+		if consumed{return json.NewEncoder(os.Stdout).Encode(masterNATSRecoveryReceipt{Service:masterNATSActivationService,State:"authorized_activation_start"})}
+		// No permit means interrupted/rebooted activation. A context mismatch
+		// means rollback already restored the prior disabled environment.
+	}
 	if err:=writeProtectedMasterEnvironment(journal.PreviousEnvironment);err!=nil{return fmt.Errorf("restore previous Euryphos environment: %w",err)}
 	restoredEnv,verifyErr:=readProtectedMasterEnvironment()
 	if verifyErr!=nil || !bytes.Equal(restoredEnv,journal.PreviousEnvironment){return fmt.Errorf("restored Euryphos environment did not match the exact journaled bytes (read=%v)",verifyErr)}

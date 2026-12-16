@@ -363,7 +363,7 @@ func validateNATSUnitFile() error {
 		"User=nats",
 		"Group=nats",
 		"ExecStart=/opt/euryphos/components/nats/v2.15.3/nats-server --config /etc/euryphos/nats/nats.conf",
-		"ExecStartPre=/usr/bin/test ! -e /etc/euryphos/nats/activation.pending",
+		"ExecStartPre=+/opt/euryphos/current/euryphos-pki authorize-nats-start",
 		"ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/services/nats-internal_service_server/tls.key",
 		"ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/trust/trust-roots.pem",
 		"NoNewPrivileges=true",
@@ -481,6 +481,9 @@ func writeNATSActivationJournal(journal natsActivationJournal) error {
 	if err := dir.Sync(); err != nil {
 		return fmt.Errorf("sync NATS activation journal directory: %w", err)
 	}
+	if err := writeSystemActivationPermit(natsActivationPermitName, payload, nil, time.Now().UTC()); err != nil {
+		return fmt.Errorf("issue one-use permit for the journaled NATS systemd start: %w", err)
+	}
 	return nil
 }
 
@@ -559,7 +562,7 @@ func removeNATSActivationJournal() error {
 	var stat unix.Stat_t
 	err = unix.Fstatat(int(dir.Fd()), filepath.Base(natsActivationJournalPath), &stat, unix.AT_SYMLINK_NOFOLLOW)
 	if errors.Is(err, unix.ENOENT) {
-		return nil
+		return removeSystemActivationPermit(natsActivationPermitName)
 	}
 	if err != nil {
 		return fmt.Errorf("inspect NATS activation journal without following symlinks: %w", err)
@@ -570,7 +573,10 @@ func removeNATSActivationJournal() error {
 	if err := unix.Unlinkat(int(dir.Fd()), filepath.Base(natsActivationJournalPath), 0); err != nil {
 		return fmt.Errorf("remove NATS activation journal: %w", err)
 	}
-	return dir.Sync()
+	if err := dir.Sync(); err != nil {
+		return err
+	}
+	return removeSystemActivationPermit(natsActivationPermitName)
 }
 
 // validateNATSActivationJournal validates the state and fields of a NATS activation journal.
@@ -588,6 +594,31 @@ func validateNATSActivationJournal(journal natsActivationJournal) error {
 	return nil
 }
 
+// runAuthorizeNATSStart permits only the one systemd start explicitly journaled by Setup.
+func runAuthorizeNATSStart(args []string) error {
+	if os.Geteuid() != 0 { return errors.New("NATS start authorization requires root privileges") }
+	if len(args) != 0 { return errors.New("usage: euryphos-pki authorize-nats-start") }
+	journal, err := readNATSActivationJournal()
+	if errors.Is(err, os.ErrNotExist) {
+		present, permitErr := systemActivationPermitExists(natsActivationPermitName)
+		if permitErr != nil { return permitErr }
+		if present { return errors.New("orphaned NATS activation permit exists without its durable journal") }
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{"state":"normal_start"})
+	}
+	if err != nil { return fmt.Errorf("read pending NATS activation journal before systemd start: %w", err) }
+	var activation natsActivationJournal
+	decoder := json.NewDecoder(bytes.NewReader(journal))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&activation); err != nil { return errors.New("pending NATS activation journal is malformed") }
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF { return errors.New("pending NATS activation journal contains trailing data") }
+	if err := validateNATSActivationJournal(activation); err != nil { return fmt.Errorf("pending NATS activation journal is invalid: %w",err) }
+	consumed, err := consumeSystemActivationPermit(natsActivationPermitName, journal, nil, time.Now().UTC())
+	if err != nil { return fmt.Errorf("NATS systemd start permit was rejected: %w",err) }
+	if !consumed { return errors.New("NATS activation journal is pending without a live one-use systemd start permit; recover activation before starting the broker") }
+	return json.NewEncoder(os.Stdout).Encode(map[string]string{"state":"authorized_activation_start"})
+}
+
 // runRecoverNATSActivation recovers an interrupted NATS activation.
 func runRecoverNATSActivation(args []string) error {
 	if os.Geteuid() != 0 {
@@ -598,6 +629,7 @@ func runRecoverNATSActivation(args []string) error {
 	}
 	payload, err := readNATSActivationJournal()
 	if errors.Is(err, os.ErrNotExist) {
+		if err := removeSystemActivationPermit(natsActivationPermitName); err != nil { return fmt.Errorf("remove orphaned NATS activation permit: %w",err) }
 		return json.NewEncoder(os.Stdout).Encode(natsRecoveryReceipt{Recovered: false, Service: natsActivationService, State: "no_pending_activation"})
 	}
 	if err != nil {
