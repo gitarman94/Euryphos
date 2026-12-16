@@ -33,16 +33,18 @@ This backlog is the canonical active to-do list across the Server and Agent repo
 
 ## Current execution checkpoint — 2026-12-16
 
-Server PR [#192](https://github.com/gitarman94/Euryphos/pull/192) is the active P0-A implementation stream, stacked on Setup/PQC PR #190. The latest implementation code commit is `0f12d92f66497d889df254a1cf99342cdb58f341`; subsequent commits on the same PR branch reconcile documentation. Consult PR #192 for the live branch head. PR #192 remains open/draft.
+Server PR [#192](https://github.com/gitarman94/Euryphos/pull/192) remains the active P0-A installer implementation stream, stacked on Setup/PQC PR #190. Latest implementation code is `0f12d92f66497d889df254a1cf99342cdb58f341`; latest PR branch head is `ae9134c0b49a451d6cf3d5429f6e06909b2047ec` after documentation synchronization. PR #192 remains open/draft.
 
-The latest completed exact-head test cycle on predecessor `addf6dbc` established the following:
-- The normal production Debian 13/systemd installer transaction passed.
-- The real Setup-over-SSH first-install path passed, including Setup-driven offline CA/intermediate/service issuance, initial CRL bootstrap and independent inventory/hash verification, NATS/Master activation/recovery, readiness and first-admin gating.
-- Live NATS/Agent integration passed.
-- Go validation failed in the new active-installer scanner regression because its expected diagnostic did not match the actual fail-closed error text.
-- The additional SSH-loss fault-injection failed because it killed a per-session OpenSSH process without resetting the TCP transport. Setup correctly still saw a usable connection and therefore did not quarantine the operation.
+The exact-head push validation [#49918920369](https://github.com/gitarman94/Euryphos/actions/runs/49918920369) completed successfully with all 11 jobs green: Go tests/vet; supply-chain; seven Debian/RHEL-family minimal-image prerequisite jobs; strict OpenSSH 10.6p1 hybrid/composite interoperability; and the production Debian 13/systemd installer integration. Paired live pinned-NATS Server/Agent integration [#49918931865](https://github.com/gitarman94/Euryphos/actions/runs/49918931865) passed. The duplicate PR-triggered Go validation [#49918931866](https://github.com/gitarman94/Euryphos/actions/runs/49918931866) was cancelled; the exact same head's push workflow passed. Do not represent the cancelled run as a failure or as a pass.
 
-The current branch corrects the test expectation and changes fault injection to reset only the Setup-to-loopback-OpenSSH TCP connection with `ss -K`, verifying that the established connection is gone. Exact-head CI for `0f12d92f` is pending; these corrections are not accepted until Go validation and the complete Setup-over-SSH + SSH-loss recovery job pass.
+The production Debian 13/systemd container integration exercised:
+- The complete actual pinned Setup-over-verified-SSH first-install path for Master + local SQLite + staged mandatory NATS.
+- Setup-driven offline CA/intermediate/service issuance and signed initial CRL #1 creation/readback, followed by independent protected-inventory and SHA-256 verification.
+- Fingerprint-confirmed NATS and Master mTLS activation, readiness transition and first-administrator creation only after both messaging legs were ready.
+- Wrong-fingerprint rejection; NATS/Master activation failure, helper interruption, rollback/restart recovery and lost-response reconciliation.
+- Actual TCP SSH-session loss during installation, durable `needs_inspection`, refusal to classify while the target-side installer remained active, reconnect to the exact approved host key, and read-only clean-state recovery.
+
+This closes the previous **hosted CI implementation blocker** for P0-A. The evidence is still a privileged Debian 13/systemd container, not a full-system VM/bare-metal host or SELinux-Enforcing qualification. PR #192 remains draft; PR #190 is still its stack prerequisite. No production-readiness or operator-authorization claim is made.
 
 ## P0-A — Functional Server installer prototype (TOP IMPLEMENTATION PRIORITY)
 
@@ -57,17 +59,20 @@ The current branch corrects the test expectation and changes fault injection to 
 - Setup's live SSH acceptance path exercises the actual hybrid/composite OpenSSH policy, plan review, install, health and protected manifest verification.
 - Setup drives the offline root, target-held intermediate CSR, offline signing/installation, NATS/Master/NATS-auth service CSR/issuance and initial CRL #1 bootstrap. The initial CRL is created/read back only within the journaled first-install intermediate-publication action. Setup validates issuer, validity, number/count and exact protected-file digest using an independent read-only inventory check. Existing-deployment refresh/revocation remains on the central Maintenance-audited path.
 - The Setup flow exercises fingerprint-confirmed NATS and Master mTLS activation, activation journal recovery, readiness and first-administrator gating. Helper-kill tests verify durable NATS/Master journal handling and systemd pre-start restart recovery; they do not simulate a real VM reboot.
-- A scanner now refuses recovery classification while the exact target-side Setup installer process is still active. The transport-loss test must prove that the TCP connection is actually reset and Setup marks the target disconnected before read-only recovery proceeds.
+- A scanner refuses recovery classification while the exact target-side Setup installer process is still active. Exact-head CI now proves actual TCP reset, disconnected Setup status, durable `needs_inspection`, active-installer refusal, exact approved-host-key reconnect and read-only inspection.
 - The installer serializes mutating actions with the host-wide non-blocking `/run/euryphos-installer.lock`; unsafe lock paths/special files/symlinks/hard links and weak ownership/modes fail closed. Invalid public action/argument validation precedes root checks, package bootstrap, lock acquisition and helper downloads.
 - CI includes Go tests/vet, Linux packaging, NATS mTLS/authorization, systemd/SELinux fixtures, Setup browser-trust checks, OpenSSH hybrid/composite interoperability, supply-chain scans and supported minimal Debian/RHEL-family prerequisite images.
 
-### Next blocking implementation and validation order
+### Next blocking review and qualification order
 
-1. Run exact-head Go tests/vet and fix the active-installer scanner regression without weakening its read-only/mutation assertions.
-2. Pass the live SSH-loss scenario: reset the TCP connection, prove Setup reports disconnected and persists `needs_inspection`, prove active remote installer work blocks inspection, reconnect to the exact approved host identity, then classify the stopped target safely.
-3. Rerun the full exact-head Debian 13/systemd Setup-over-SSH workflow. The normal install, CRL bootstrap, NATS/Master activation, readiness and first-admin gates must all remain green after the transport-recovery changes.
-4. Complete all PR checks: supply-chain, hybrid/composite OpenSSH interoperability, minimal-image prerequisites, production installer integration and live NATS/Agent integration. Do not treat a successful sub-job as completion of the full PR.
-5. Continue source development and focused regressions for any further installer failures found by those workflows. Do not move to broader topology or Agent work while this dependency is blocked.
+1. Obtain independent Server maintainer review of PR #190 and the stacked PR #192, including installer destructive-mode semantics, SSH/PKI boundaries, recovery behavior and exact source/runbook evidence. Do not self-approve or merge the stack out of order.
+2. Have the independent maintainer explicitly approve the DRAFT operator runbook before authorizing owner-workstation or disposable-host execution.
+3. After review/authorization, complete owner-workstation Setup browser trust import/removal, fingerprint verification, Setup restart and exact-host journal reconnect.
+4. Execute Server issue #22 on a disposable full-system Debian 13/systemd VM or bare-metal host with SELinux Enforcing. Run the complete activation, fault, rollback, interruption and actual reboot/recovery matrix; container CI is not a substitute.
+5. Complete the native supported Debian/RHEL-family installer lifecycle matrix and record each target/result separately.
+6. Only after #22 passes, proceed to Agent enrollment #53. Do not advance broader topology, multi-node or HA work from this P0-A result.
+
+The code/test increment does not need another speculative feature merely to keep the PR active. Reopen implementation work only for defects found by review, owner-workstation testing or the authorized full-host qualification.
 
 ### Host and release gates that remain open
 
@@ -83,7 +88,7 @@ Agent PR [#86](https://github.com/gitarman94/Euryphos-Agent/pull/86) remains dra
 
 ## Active work queue — 2026-12-16
 
-1. **P0-A — Server installer, PR #192:** finish exact-head Go validation and prove unexpected SSH transport-loss detection, durable quarantine and safe exact-host recovery; then rerun the complete Setup-over-SSH and all PR checks.
+1. **P0-A — Server installer, PR #192:** exact-head hosted implementation/CI checkpoint passed (`ae9134c0`; push #49918920369; live NATS #49918931865). Next: independent maintainer review of stacked PRs #190/#192 and runbook approval; then owner-workstation and full-system #22 qualification. #53 remains blocked on #22.
 
 ## P0 — Continuous source/spec audit and safe corrections (parallel workstream)
 
