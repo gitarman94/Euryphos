@@ -719,6 +719,7 @@ func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *
 		"config_path": "/etc/euryphos/nats/nats.conf",
 		"listen": "127.0.0.1:4222",
 		"authentication": "mutual_tls_uri_san_mapping",
+		"websocket_authentication": "mutual_tls_uri_san_mapping",
 		"websocket_listen": wssListen,
 		"websocket_url": "wss://nats.example.test",
 		"websocket_exposure": "direct_nats_tls",
