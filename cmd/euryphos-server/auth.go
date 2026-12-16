@@ -342,11 +342,57 @@ func setupRequired(ctx context.Context, db *sql.DB) (bool, error) {
 	}
 	return users == 0, nil
 }
+// isLocalHostAddress accepts a loopback peer or a peer address that belongs to
+// one of the target host's own interfaces. Setup reaches the Master over SSH and
+// connects to the configured management IP; the kernel uses that local IP as
+// the peer source, so a loopback-only check would reject the genuine same-host
+// request. An external peer cannot complete a TCP connection using the target's
+// assigned source address.
+func isLocalHostAddress(remoteAddr string, localIPs []net.IP) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return false
+	}
+	remoteIP := net.ParseIP(host)
+	if remoteIP == nil {
+		return false
+	}
+	if remoteIP.IsLoopback() {
+		return true
+	}
+	for _, localIP := range localIPs {
+		if localIP != nil && localIP.Equal(remoteIP) {
+			return true
+		}
+	}
+	return false
+}
+
+// isLocalHostRequest fails closed unless the request is loopback-originated or
+// its source IP is assigned to a local interface on this Master.
+func isLocalHostRequest(remoteAddr string) bool {
+	if isLocalHostAddress(remoteAddr, nil) {
+		return true
+	}
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	localIPs := make([]net.IP, 0, len(addresses))
+	for _, address := range addresses {
+		switch value := address.(type) {
+		case *net.IPNet:
+			localIPs = append(localIPs, value.IP)
+		case *net.IPAddr:
+			localIPs = append(localIPs, value.IP)
+		}
+	}
+	return isLocalHostAddress(remoteAddr, localIPs)
+}
+
 // completeSetup creates the first administrator and closes initial setup.
 func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
-	remoteHost, _, splitErr := net.SplitHostPort(r.RemoteAddr)
-	remoteIP := net.ParseIP(remoteHost)
-	if splitErr != nil || remoteIP == nil || !remoteIP.IsLoopback() {
+	if !isLocalHostRequest(r.RemoteAddr) {
 		_ = auditEvent(r.Context(), s.db, r, "bootstrap", "", "auth.setup.failure", "denied", "account", "", map[string]any{"reason": "setup_requires_local_host_access"})
 		write(w, http.StatusForbidden, response{"error": "initial administrator bootstrap is only available through the local host Setup workflow"})
 		return

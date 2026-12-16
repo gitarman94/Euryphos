@@ -3189,6 +3189,69 @@ func TestInitialAdministratorBootstrapRequiresNATSReadiness(t *testing.T) {
 	}
 }
 
+func TestLocalHostAddressRequiresLoopbackOrAssignedInterfaceIP(t *testing.T) {
+	localIP := net.ParseIP("192.0.2.10")
+	for _, test := range []struct {
+		name string
+		remoteAddr string
+		localIPs []net.IP
+		want bool
+	}{
+		{name: "IPv4 loopback", remoteAddr: "127.0.0.1:43210", want: true},
+		{name: "IPv6 loopback", remoteAddr: "[::1]:43210", want: true},
+		{name: "assigned management IPv4", remoteAddr: "192.0.2.10:43210", localIPs: []net.IP{localIP}, want: true},
+		{name: "external peer", remoteAddr: "192.0.2.25:43210", localIPs: []net.IP{localIP}, want: false},
+		{name: "malformed peer", remoteAddr: "192.0.2.10", localIPs: []net.IP{localIP}, want: false},
+		{name: "invalid peer IP", remoteAddr: "not-an-ip:43210", localIPs: []net.IP{localIP}, want: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := isLocalHostAddress(test.remoteAddr, test.localIPs); got != test.want {
+				t.Fatalf("isLocalHostAddress(%q) = %t, want %t", test.remoteAddr, got, test.want)
+			}
+		})
+	}
+}
+
+func TestInitialAdministratorBootstrapAcceptsAssignedManagementAddress(t *testing.T) {
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatalf("enumerate local interface addresses: %v", err)
+	}
+	var managementIP net.IP
+	for _, address := range addresses {
+		ip, _, parseErr := net.ParseCIDR(address.String())
+		if parseErr == nil && ip.To4() != nil && !ip.IsLoopback() {
+			managementIP = ip
+			break
+		}
+	}
+	if managementIP == nil {
+		t.Skip("no non-loopback IPv4 address is assigned to this test host")
+	}
+
+	db, err := openDatabase(filepath.Join(t.TempDir(), "bootstrap-management-address.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	server := withReadyNATSForSetupTest(&Server{db: db})
+	body := strings.NewReader(`{"username":"bootstrap-admin","password":"a-long-enough-bootstrap-password"}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", body)
+	request.RemoteAddr = net.JoinHostPort(managementIP.String(), "43210")
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	apiRoutes(server).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("same-host management-address bootstrap returned HTTP %d, want %d: %s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+}
+
 func TestInitialAdministratorBootstrapRejectsRemoteCallers(t *testing.T) {
 	db, err := openDatabase(filepath.Join(t.TempDir(), "bootstrap-loopback.db"))
 	if err != nil {
