@@ -363,6 +363,14 @@ for _ in $(seq 1 200); do
   sleep 0.1
 done
 [[ -f /etc/euryphos/nats/activation.pending ]] || fail "NATS helper did not persist its interruption journal"
+NATS_INTERRUPTED_SUBSTATE=""
+for _ in $(seq 1 200); do
+  NATS_INTERRUPTED_SUBSTATE="$(systemctl show -p SubState --value euryphos-nats.service 2>/dev/null || true)"
+  [[ "$NATS_INTERRUPTED_SUBSTATE" == "start-post" ]] && break
+  kill -0 "$INTERRUPTED_NATS_CURL_PID" 2>/dev/null || break
+  sleep 0.1
+done
+[[ "$NATS_INTERRUPTED_SUBSTATE" == "start-post" ]] || fail "NATS systemd start did not reach the delayed ExecStartPost state before interruption"
 INTERRUPTED_NATS_HELPER_PID="$(ps -eo pid=,comm=,args= | awk '$2 == "euryphos-pki" && $0 ~ / activate-nats$/ {print $1; exit}')"
 [[ "$INTERRUPTED_NATS_HELPER_PID" =~ ^[0-9]+$ ]] || fail "could not locate the running NATS activation helper for interruption injection"
 kill -KILL "$INTERRUPTED_NATS_HELPER_PID"
@@ -459,6 +467,14 @@ for _ in $(seq 1 200); do
   sleep 0.1
 done
 [[ -f /etc/euryphos/master-nats-activation.pending ]] || fail "Master helper did not persist its interruption journal"
+MASTER_INTERRUPTED_SUBSTATE=""
+for _ in $(seq 1 200); do
+  MASTER_INTERRUPTED_SUBSTATE="$(systemctl show -p SubState --value euryphos.service 2>/dev/null || true)"
+  [[ "$MASTER_INTERRUPTED_SUBSTATE" == "start-post" ]] && break
+  kill -0 "$INTERRUPTED_MASTER_CURL_PID" 2>/dev/null || break
+  sleep 0.1
+done
+[[ "$MASTER_INTERRUPTED_SUBSTATE" == "start-post" ]] || fail "Master systemd restart did not reach the delayed ExecStartPost state before interruption"
 INTERRUPTED_MASTER_HELPER_PID="$(ps -eo pid=,comm=,args= | awk '$2 == "euryphos-pki" && $0 ~ / activate-master-nats$/ {print $1; exit}')"
 [[ "$INTERRUPTED_MASTER_HELPER_PID" =~ ^[0-9]+$ ]] || fail "could not locate the running Master activation helper for interruption injection"
 kill -KILL "$INTERRUPTED_MASTER_HELPER_PID"
