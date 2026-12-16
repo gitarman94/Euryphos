@@ -142,7 +142,8 @@ func TestMasterNATSHTTPSHealthTargetUsesProtectedHTTPSIdentityAndLocalDial(t *te
 		{name:"HTTP port prohibited", env:[]byte("EURYPHOS_HTTPS_LISTEN=192.0.2.20:80\nEURYPHOS_HTTPS_SERVER_NAME=master.example.test\n"), bad:true},
 		{name:"missing server identity", env:[]byte("EURYPHOS_HTTPS_LISTEN=192.0.2.20:18443\n"), bad:true},
 		{name:"duplicate listener", env:[]byte("EURYPHOS_HTTPS_LISTEN=192.0.2.20:18443\nEURYPHOS_HTTPS_LISTEN=192.0.2.21:18443\nEURYPHOS_HTTPS_SERVER_NAME=master.example.test\n"), bad:true},
-	} {
+	}
+	for _, tc := range cases {
 		t.Run(tc.name,func(t *testing.T){
 			got,err:=masterNATSHTTPSHealthTarget(tc.env)
 			if tc.bad { if err==nil {t.Fatalf("invalid HTTPS health target was accepted: %#v",got)}; return }
