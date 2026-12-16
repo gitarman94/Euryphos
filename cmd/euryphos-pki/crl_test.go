@@ -3,14 +3,142 @@
 package main
 
 import (
+	"bytes"
+	"encoding/hex"
 	"encoding/pem"
 	"math/big"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"crypto/x509"
 	"github.com/gitarman94/euryphos/internal/pki"
 )
+
+func newInitialCRLTestStore(t *testing.T) (*pki.ProtectedStore, []byte, []byte, time.Time) {
+	t.Helper()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	root, err := pki.GenerateRootCA(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := pki.GenerateIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := pki.SignIntermediateCSR(root.CertificatePEM, root.PrivateKeyPEM, request.CSRPEM, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := pki.NewProtectedStore(
+		filepath.Join(parent, "pki"),
+		uint32(os.Getuid()),
+		uint32(os.Getgid()),
+		uint32(os.Getgid()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreIntermediateKey(request.PrivateKeyPEM); err != nil {
+		t.Fatal(err)
+	}
+	chain := append(append([]byte(nil), issuer...), root.CertificatePEM...)
+	if err := store.StoreCAChain(chain, request.PrivateKeyPEM, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreTrustedRoots(root.CertificatePEM, now); err != nil {
+		t.Fatal(err)
+	}
+	return store, issuer, request.PrivateKeyPEM, now
+}
+
+func TestInitializeInitialCRLCreatesNumberOneAndIsIdempotent(t *testing.T) {
+	store, issuer, key, now := newInitialCRLTestStore(t)
+	metadata, created, fingerprint, err := initializeInitialCRL(store, issuer, key, now, true)
+	if err != nil {
+		t.Fatalf("initialize first-install CRL: %v", err)
+	}
+	if !created || metadata.Number != "1" || metadata.RevokedCount != 0 {
+		t.Fatalf("unexpected initial CRL result: created=%t metadata=%#v", created, metadata)
+	}
+	digest, err := hex.DecodeString(fingerprint)
+	if err != nil || len(digest) != 32 {
+		t.Fatalf("initial CRL fingerprint is not SHA-256 hex: %q, %v", fingerprint, err)
+	}
+	first, err := store.ReadCertificateRevocationList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if crlSHA256(first) != fingerprint {
+		t.Fatal("initial CRL fingerprint does not match the protected file bytes")
+	}
+
+	retryMetadata, retryCreated, retryFingerprint, err := initializeInitialCRL(store, issuer, key, now, true)
+	if err != nil {
+		t.Fatalf("idempotent initial CRL retry: %v", err)
+	}
+	second, err := store.ReadCertificateRevocationList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retryCreated || retryMetadata.Number != metadata.Number || retryMetadata.RevokedCount != metadata.RevokedCount ||
+		retryFingerprint != fingerprint || !bytes.Equal(first, second) {
+		t.Fatal("idempotent retry changed or re-created the initial CRL")
+	}
+}
+
+func TestInitializeInitialCRLNeverReplacesExistingRevocations(t *testing.T) {
+	store, issuer, key, now := newInitialCRLTestStore(t)
+	existing, err := pki.CreateCertificateRevocationList(
+		issuer,
+		key,
+		[]pki.RevokedCertificate{{
+			SerialNumber: big.NewInt(0xabc),
+			RevocationTime: now.Add(-time.Minute),
+			ReasonCode: 1,
+		}},
+		big.NewInt(7),
+		now.Add(-time.Minute),
+		now.Add(24*time.Hour),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreCertificateRevocationList(existing, now); err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.ReadCertificateRevocationList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, created, fingerprint, err := initializeInitialCRL(store, issuer, key, now, true)
+	if err != nil {
+		t.Fatalf("inspect existing current CRL: %v", err)
+	}
+	after, err := store.ReadCertificateRevocationList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created || metadata.Number != "7" || metadata.RevokedCount != 1 ||
+		fingerprint != crlSHA256(before) || !bytes.Equal(before, after) {
+		t.Fatal("initial bootstrap changed an existing CRL or removed a revoked certificate")
+	}
+}
+
+func TestInitializeInitialCRLRefusesMissingCRLOutsideInitialCAInstall(t *testing.T) {
+	store, issuer, key, now := newInitialCRLTestStore(t)
+	if _, created, _, err := initializeInitialCRL(store, issuer, key, now, false); err == nil || created {
+		t.Fatal("missing CRL was initialized without a first-install CA publication")
+	}
+	if _, err := store.ReadCertificateRevocationList(); err == nil {
+		t.Fatal("refused bootstrap nevertheless created a CRL")
+	}
+}
 
 func TestAppendRevocationsToCRLPreservesExistingSerialsAndIncrementsNumber(t *testing.T) {
 	now:=time.Date(2026,12,1,12,0,0,0,time.UTC)
