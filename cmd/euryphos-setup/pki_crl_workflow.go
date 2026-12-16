@@ -25,7 +25,7 @@ func (a *setupApp) inspectPKICRL(w http.ResponseWriter,r *http.Request) {
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
 	writeSetupPKIJSON(w,http.StatusOK,map[string]any{
 		"status":inventory.CRLStatus,"issuer":inventory.CRLIssuer,"number":inventory.CRLNumber,
-		"next_update":inventory.CRLNextUpdate,"revoked_count":inventory.CRLRevokedCount,
+		"next_update":inventory.CRLNextUpdate,"revoked_count":inventory.CRLRevokedCount,"sha256":inventory.CRLSHA256,
 		"refresh_available":inventory.CRLStatus=="not_initialized" || inventory.CRLStatus=="stale",
 	})
 }
