@@ -179,19 +179,21 @@ TOKEN="$(sed -n 's/.*const setupToken="\([[:xdigit:]]\{64\}\)";.*/\1/p' "$WORK/s
 api() {
   local method="$1" path="$2" body="${3:-}" limit="${4:-60}" code="" rc=0
   if [[ "$method" == GET ]]; then
-    set +e
-    code="$(curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
+    if code="$(curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
       --connect-timeout 3 --max-time "$limit" -H "X-Euryphos-Setup-Token: $TOKEN" \
-      -o "$RESPONSE" -w '%{http_code}' "$BASE$path")"
-    rc=$?
-    set -e
+      -o "$RESPONSE" -w '%{http_code}' "$BASE$path")"; then
+      rc=0
+    else
+      rc=$?
+    fi
   else
-    set +e
-    code="$(printf '%s' "$body" | curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
+    if code="$(printf '%s' "$body" | curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
       --connect-timeout 3 --max-time "$limit" -H "X-Euryphos-Setup-Token: $TOKEN" \
-      -H 'Content-Type: application/json' --data-binary @- -o "$RESPONSE" -w '%{http_code}' "$BASE$path")"
-    rc=$?
-    set -e
+      -H 'Content-Type: application/json' --data-binary @- -o "$RESPONSE" -w '%{http_code}' "$BASE$path")"; then
+      rc=0
+    else
+      rc=$?
+    fi
   fi
   if (( rc == 28 )); then CODE=000; return 0; fi
   (( rc == 0 )) || fail "Setup API transport failed at $path (curl=$rc)"
