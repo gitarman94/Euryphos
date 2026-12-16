@@ -102,7 +102,6 @@ func TestTargetPreflightChecksPackageRepositoriesWithoutPackageTransactions(t *t
 	}
 }
 
-
 func TestInspectTargetParsesPlatformAndPrivilegeMarkersWithoutSeparators(t *testing.T) {
 	output := strings.Join([]string{
 		targetUIDMarker + "0",
@@ -114,7 +113,7 @@ func TestInspectTargetParsesPlatformAndPrivilegeMarkersWithoutSeparators(t *test
 		targetDNFMarker,
 		targetSELinuxModeMarker + "unavailable",
 		targetExistingMarker + "no",
-	}, "\\n")
+	}, "\n")
 
 	checks := []struct {
 		marker string
