@@ -169,7 +169,9 @@ func TestMasterNATSHTTPSHealthTLSConfigValidatesSelfSignedAndCAIssuedIdentities(
 	}
 	for _, mode := range []string{"self-signed", "ca-issued"} {
 		t.Run(mode, func(t *testing.T) {
-			rootPath := t.TempDir() + "/pki"
+			parent := t.TempDir()
+			if err := os.Chmod(parent, 0700); err != nil { t.Fatal(err) }
+			rootPath := parent + "/pki"
 			store, err := pki.NewProtectedStore(rootPath, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
 			if err != nil { t.Fatal(err) }
 			var certificateChain, privateKey []byte
