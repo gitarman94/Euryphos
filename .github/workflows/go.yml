@@ -68,6 +68,7 @@ jobs:
           bash -n scripts/test-qualify-pqc-gate0-inputs.sh
           bash -n scripts/test-source-toolchain-selection.sh
           bash -n scripts/test-installer-debian13-systemd.sh
+          bash -n scripts/test-setup-first-install-over-ssh.sh
           bash -n scripts/test-setup-browser.sh
           grep -Fq -- '-groups SecP384r1MLKEM1024' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq -- '-groups secp384r1' scripts/qualify-pqc-gate0-debian13.sh
@@ -619,7 +620,7 @@ jobs:
   installer-debian13-systemd:
     name: Production installer integration (Debian 13 + systemd container)
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     env:
       INSTALLER_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
@@ -638,6 +639,13 @@ jobs:
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
             go build -trimpath -o "${RUNNER_TEMP}/euryphos-seed-nats-activation" ./scripts/ci/seed-nats-activation.go
+
+      - name: Build Setup pinned to the same exact source commit
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+            go build -trimpath \
+              -ldflags "-X main.setupInstallerSourceCommit=${INSTALLER_SOURCE_SHA}" \
+              -o "${RUNNER_TEMP}/euryphos-setup" ./cmd/euryphos-setup
 
       - name: Build disposable Debian 13 systemd target image
         run: docker build --file scripts/ci-debian13-systemd.Dockerfile --tag euryphos-debian13-systemd:ci .
@@ -696,6 +704,63 @@ jobs:
       - name: Remove disposable target
         if: always()
         run: docker rm --force euryphos-installer-debian13 2>/dev/null || true
+
+      - name: Start a fresh disposable target for actual Setup-over-SSH qualification
+        run: |
+          docker run --detach \
+            --name euryphos-setup-ssh-debian13 \
+            --hostname euryphos-setup-ssh-ci \
+            --privileged \
+            --cgroupns=host \
+            --memory=5g \
+            --cpus=2 \
+            --tmpfs /run:rw,nosuid,nodev,size=64m,mode=755 \
+            --tmpfs /run/lock:rw,nosuid,nodev,size=16m,mode=1777 \
+            --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            --volume "${GITHUB_WORKSPACE}:/workspace:ro" \
+            --volume "${RUNNER_TEMP}/euryphos-seed-nats-activation:/usr/local/bin/euryphos-seed-nats-activation:ro" \
+            --volume "${RUNNER_TEMP}/euryphos-setup:/usr/local/bin/euryphos-setup:ro" \
+            euryphos-debian13-systemd:ci
+          ready=0
+          for attempt in $(seq 1 90); do
+            state="$(docker exec euryphos-setup-ssh-debian13 systemctl is-system-running 2>/dev/null || true)"
+            case "$state" in
+              running|degraded) ready=1; echo "Setup SSH target systemd state: $state"; break ;;
+            esac
+            sleep 2
+          done
+          if [[ "$ready" -ne 1 ]]; then
+            docker logs euryphos-setup-ssh-debian13
+            exit 1
+          fi
+
+      - name: Drive the real pinned Setup application over verified hybrid/composite SSH
+        run: |
+          docker exec \
+            --env EURYPHOS_SOURCE_SHA="$INSTALLER_SOURCE_SHA" \
+            euryphos-setup-ssh-debian13 \
+            bash /workspace/scripts/test-setup-first-install-over-ssh.sh
+
+      - name: Collect Setup-over-SSH qualification logs
+        if: always()
+        run: |
+          mkdir -p "${RUNNER_TEMP}/euryphos-setup-ssh"
+          docker cp euryphos-setup-ssh-debian13:/var/tmp/euryphos-setup-ssh-systemd.log "${RUNNER_TEMP}/euryphos-setup-ssh/" 2>/dev/null || true
+          docker cp euryphos-setup-ssh-debian13:/var/tmp/euryphos-setup.log "${RUNNER_TEMP}/euryphos-setup-ssh/" 2>/dev/null || true
+          docker logs euryphos-setup-ssh-debian13 > "${RUNNER_TEMP}/euryphos-setup-ssh/container.log" 2>&1 || true
+
+      - name: Retain Setup-over-SSH qualification logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-debian13-setup-over-ssh
+          path: ${{ runner.temp }}/euryphos-setup-ssh/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Remove Setup-over-SSH disposable target
+        if: always()
+        run: docker rm --force euryphos-setup-ssh-debian13 2>/dev/null || true
 
   supply-chain:
     runs-on: ubuntu-latest
