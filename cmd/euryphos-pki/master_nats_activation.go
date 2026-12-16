@@ -146,6 +146,15 @@ func runActivateMasterNATS(args []string) error {
 	natsEnabled, natsActive, err := natsSystemdState()
 	if err != nil { return err }
 	if natsEnabled != "enabled" || natsActive != "active" { return fmt.Errorf("NATS broker must be enabled and active before Master activation (enabled=%q active=%q)", natsEnabled, natsActive) }
+	// Check the durable product state before starting any temporary responder.
+	// If Setup lost the prior success receipt, a retry must not race the normal
+	// Master responder or disturb its active mTLS connection.
+	previousEnv, err := readProtectedMasterEnvironment()
+	if err != nil { return err }
+	previousSetting, err := masterNATSSetting(previousEnv)
+	if err != nil { return err }
+	if previousSetting == "true" { return errors.New("Master NATS client is already enabled; inspect service health instead of replaying activation") }
+
 	// Before the Master service is restarted with NATS enabled, its normal
 	// auth-callout responder is not yet running. Setup therefore starts the
 	// same short-lived probe-only responder used by broker activation while
@@ -156,12 +165,6 @@ func runActivateMasterNATS(args []string) error {
 	preflightProbeErr := probeNATSUntilReady(serverIdentity, clientCert, clientKey, trust, readRevocationMaterial, 2*time.Second)
 	activationResponder.Close()
 	if preflightProbeErr != nil { return fmt.Errorf("NATS broker's authenticated health probe failed: %w", preflightProbeErr) }
-
-	previousEnv, err := readProtectedMasterEnvironment()
-	if err != nil { return err }
-	previousSetting, err := masterNATSSetting(previousEnv)
-	if err != nil { return err }
-	if previousSetting == "true" { return errors.New("Master NATS client is already enabled; inspect service health instead of replaying activation") }
 	unitState, activeState, err := masterNATSSystemdState()
 	if err != nil { return err }
 	if activeState != "active" { return fmt.Errorf("Euryphos service must already be active before controlled client activation (state=%q)", activeState) }

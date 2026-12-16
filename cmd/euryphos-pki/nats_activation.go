@@ -194,8 +194,25 @@ func runActivateNATS(args []string) error {
 		return fmt.Errorf("inspect NATS activation journal: %w", err)
 	}
 	if enabled == "enabled" && active == "active" {
-		if err := probeNATSUntilReady(identity, clientCertificate, clientKey, trustBundle, readRevocationMaterial, 2*time.Second); err != nil {
-			return fmt.Errorf("NATS is already enabled and active but its authenticated probe failed: %w", err)
+		// A lost Setup/SSH receipt can replay activation before Master NATS is
+		// enabled. In that state the normal Master auth responder does not run,
+		// so temporarily use the strictly probe-only responder for verification.
+		// Once Master messaging is enabled, the permanent Server responder owns
+		// the callout and no duplicate responder is started.
+		masterEnvironment, envErr := readProtectedMasterEnvironment()
+		if envErr != nil { return fmt.Errorf("inspect Master state before idempotent NATS probe: %w",envErr) }
+		masterEnabled, settingErr := masterNATSSetting(masterEnvironment)
+		if settingErr != nil { return settingErr }
+		if masterEnabled == "true" {
+			if err := probeNATSUntilReady(identity, clientCertificate, clientKey, trustBundle, readRevocationMaterial, 2*time.Second); err != nil {
+				return fmt.Errorf("NATS is already enabled and active but its authenticated probe failed: %w", err)
+			}
+		} else {
+			activationResponder, responderErr := startNATSActivationAuthResponder(identity, store)
+			if responderErr != nil { return fmt.Errorf("start temporary probe-only auth responder for idempotent NATS activation: %w",responderErr) }
+			probeErr := probeNATSUntilReady(identity, clientCertificate, clientKey, trustBundle, readRevocationMaterial, 2*time.Second)
+			activationResponder.Close()
+			if probeErr != nil { return fmt.Errorf("NATS is already enabled and active but its authenticated probe failed: %w",probeErr) }
 		}
 		return json.NewEncoder(os.Stdout).Encode(natsActivationReceipt{
 			AlreadyActive: true, Service: natsActivationService, Enabled: true, Active: true,

@@ -157,6 +157,20 @@ systemctl is-active --quiet euryphos-nats.service || fail "NATS service did not 
 systemctl is-enabled --quiet euryphos-nats.service || fail "NATS service did not remain enabled after activation"
 [[ ! -e /etc/euryphos/nats/activation.pending ]] || fail "successful NATS activation left a pending journal"
 
+# Setup may lose the remote helper receipt after the broker has activated.
+# The retry must verify the live broker and report AlreadyActive without
+# weakening auth or changing service state, even before Master messaging starts.
+NATS_RETRY_RECEIPT="$(printf '%s' "$NATS_ACTIVATION_REQUEST" | "$PKI" activate-nats)" || fail "idempotent NATS activation retry failed"
+jq -e --arg fingerprint "$NATS_SERVER_FP" '
+  .AlreadyActive == true and
+  .Service == "euryphos-nats.service" and
+  .Enabled == true and
+  .Active == true and
+  .ServerFingerprint == $fingerprint and
+  .Probe == "mTLS_authorized_publish_subscribe"
+' <<< "$NATS_RETRY_RECEIPT" >/dev/null || fail "idempotent NATS activation retry did not return the verified AlreadyActive receipt"
+systemctl is-active --quiet euryphos-nats.service || fail "idempotent NATS activation retry changed broker active state"
+
 MASTER_ACTIVATION_REQUEST="$(jq -cn \
   --argjson identity "$NATS_IDENTITY" \
   --arg server_fingerprint "$NATS_SERVER_FP" \
@@ -190,6 +204,15 @@ systemctl is-active --quiet euryphos.service || fail "Master service did not rem
 systemctl is-enabled --quiet euryphos.service || fail "Master service did not remain enabled after mTLS activation"
 [[ "$(read_setting EURYPHOS_NATS_ENABLED)" == "true" ]] || fail "Master mTLS activation did not persist EURYPHOS_NATS_ENABLED=true"
 [[ ! -e /etc/euryphos/master-nats-activation.pending ]] || fail "successful Master activation left a pending journal"
+
+# Replaying Master activation after a lost success receipt must refuse before
+# launching a temporary responder or restarting the live Master service.
+if printf '%s' "$MASTER_ACTIVATION_REQUEST" | "$PKI" activate-master-nats >/var/tmp/euryphos-master-activation-replay.log 2>&1; then
+  fail "Master NATS activation replay unexpectedly ran after the client was already enabled"
+fi
+grep -Fq "Master NATS client is already enabled" /var/tmp/euryphos-master-activation-replay.log || fail "Master activation replay did not report the already-enabled state"
+systemctl is-active --quiet euryphos.service || fail "rejected Master activation replay changed Master active state"
+systemctl is-active --quiet euryphos-nats.service || fail "rejected Master activation replay changed NATS active state"
 
 MASTER_INSPECTION="$("$PKI" inspect-master-nats)" || fail "could not inspect the activated Master NATS state"
 jq -e '
