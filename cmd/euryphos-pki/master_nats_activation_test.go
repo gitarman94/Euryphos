@@ -4,6 +4,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gitarman94/euryphos/internal/pki"
 	"golang.org/x/sys/unix"
 )
 
@@ -150,6 +155,82 @@ func TestMasterNATSHTTPSHealthTargetUsesProtectedHTTPSIdentityAndLocalDial(t *te
 			if err!=nil {t.Fatal(err)}
 			if got.URL!=tc.wantURL || got.DialAddress!=tc.wantDial || got.ServerName!=tc.wantName {
 				t.Fatalf("HTTPS health target=%#v; want URL=%q DialAddress=%q ServerName=%q",got,tc.wantURL,tc.wantDial,tc.wantName)
+			}
+		})
+	}
+}
+
+func TestMasterNATSHTTPSHealthTLSConfigValidatesSelfSignedAndCAIssuedIdentities(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	identity := pki.Identity{
+		Purpose:pki.PurposeBrowserHTTPS,
+		Service:"master",
+		DNSNames:[]string{"master.example.test"},
+	}
+	for _, mode := range []string{"self-signed", "ca-issued"} {
+		t.Run(mode, func(t *testing.T) {
+			rootPath := t.TempDir() + "/pki"
+			store, err := pki.NewProtectedStore(rootPath, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
+			if err != nil { t.Fatal(err) }
+			var certificateChain, privateKey []byte
+			if mode == "self-signed" {
+				material, err := pki.GenerateSelfSignedBrowserCertificate(identity, now)
+				if err != nil { t.Fatal(err) }
+				privateKey = material.PrivateKeyPEM
+				certificateChain = material.CertificatePEM
+			} else {
+				root, err := pki.GenerateRootCA(now)
+				if err != nil { t.Fatal(err) }
+				defer zero(root.PrivateKeyPEM)
+				intermediate, err := pki.GenerateIntermediateCSR()
+				if err != nil { t.Fatal(err) }
+				defer zero(intermediate.PrivateKeyPEM)
+				intermediateCertificate, err := pki.SignIntermediateCSR(root.CertificatePEM, root.PrivateKeyPEM, intermediate.CSRPEM, now)
+				if err != nil { t.Fatal(err) }
+				if err := store.StoreIntermediateKey(intermediate.PrivateKeyPEM); err != nil { t.Fatal(err) }
+				caChain := append(append([]byte(nil), intermediateCertificate...), root.CertificatePEM...)
+				if err := store.StoreCAChain(caChain, intermediate.PrivateKeyPEM, now); err != nil { t.Fatal(err) }
+				if err := store.StoreTrustedRoots(root.CertificatePEM, now); err != nil { t.Fatal(err) }
+				request, err := pki.GenerateServiceCSR(identity)
+				if err != nil { t.Fatal(err) }
+				privateKey = request.PrivateKeyPEM
+				leaf, err := pki.IssueServiceCertificate(intermediateCertificate, intermediate.PrivateKeyPEM, request.CSRPEM, identity, now)
+				if err != nil { t.Fatal(err) }
+				certificateChain = append(append([]byte(nil), leaf...), intermediateCertificate...)
+			}
+			defer zero(privateKey)
+			if err := store.StoreMasterKey(privateKey); err != nil { t.Fatal(err) }
+			if err := store.StoreMasterCertificate(certificateChain); err != nil { t.Fatal(err) }
+
+			config, fingerprint, err := masterNATSHTTPSHealthTLSConfig(store, "master.example.test", now)
+			if err != nil { t.Fatalf("build pinned Master HTTPS health TLS config: %v", err) }
+			if config.MinVersion != tls.VersionTLS13 || config.MaxVersion != tls.VersionTLS13 ||
+				len(config.CurvePreferences) != 1 || config.CurvePreferences[0] != tls.X25519MLKEM768 ||
+				config.ServerName != "master.example.test" || config.RootCAs == nil {
+				t.Fatalf("unexpected HTTPS health TLS profile: %#v", config)
+			}
+			pair, err := tls.X509KeyPair(certificateChain, privateKey)
+			if err != nil { t.Fatal(err) }
+			leaf, err := x509.ParseCertificate(pair.Certificate[0])
+			if err != nil { t.Fatal(err) }
+			sum := sha256.Sum256(leaf.Raw)
+			if !strings.EqualFold(fingerprint, hex.EncodeToString(sum[:])) {
+				t.Fatalf("pinned fingerprint %q does not identify the installed leaf", fingerprint)
+			}
+			intermediates := x509.NewCertPool()
+			for _, raw := range pair.Certificate[1:] {
+				intermediate, parseErr := x509.ParseCertificate(raw)
+				if parseErr != nil { t.Fatal(parseErr) }
+				intermediates.AddCert(intermediate)
+			}
+			if _, err := leaf.Verify(x509.VerifyOptions{
+				Roots:config.RootCAs, Intermediates:intermediates, DNSName:"master.example.test",
+				CurrentTime:now, KeyUsages:[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+			}); err != nil {
+				t.Fatalf("health TLS roots do not verify the exact serving identity: %v", err)
+			}
+			if _, _, err := masterNATSHTTPSHealthTLSConfig(store, "wrong.example.test", now); err == nil {
+				t.Fatal("Master HTTPS leaf was accepted for a different DNS identity")
 			}
 		})
 	}
