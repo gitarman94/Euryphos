@@ -196,6 +196,13 @@ func (a *setupApp) installIntermediatePKI(w http.ResponseWriter, r *http.Request
 	a.mu.Lock()
 	operationID := a.operationID
 	journalAvailable := a.journal != nil
+	var targetIdentity setupOperationTarget
+	if a.target != nil && a.target.client == client {
+		targetIdentity = setupOperationTarget{
+			Host: a.target.state.Host, Port: a.target.state.Port,
+			Username: a.target.state.Username, Fingerprint: a.target.state.Fingerprint,
+		}
+	}
 	a.mu.Unlock()
 	if operationID == "" || !journalAvailable {
 		writeSetupPKIError(w, http.StatusConflict, errors.New("initial CRL bootstrap is available only during a journaled first installation; use the centrally audited Maintenance PKI workflow for an existing deployment"))
@@ -205,6 +212,11 @@ func (a *setupApp) installIntermediatePKI(w http.ResponseWriter, r *http.Request
 	if err := a.updateOperation(operationID, func(operation *setupOperation) error {
 		if operation.Kind != "initial_install" || operation.Status != setupOperationInstalled {
 			return errors.New("initial CRL bootstrap requires the verified, completed base-install operation")
+		}
+		if targetIdentity.Host == "" || operation.Target.Host != targetIdentity.Host ||
+			operation.Target.Port != targetIdentity.Port || operation.Target.Username != targetIdentity.Username ||
+			!strings.EqualFold(operation.Target.Fingerprint, targetIdentity.Fingerprint) {
+			return errors.New("initial CRL bootstrap target does not match the original journaled SSH host, account and approved host-key fingerprint")
 		}
 		operation.Events = appendSetupOperationEvent(
 			operation.Events,
@@ -248,8 +260,21 @@ func (a *setupApp) installIntermediatePKI(w http.ResponseWriter, r *http.Request
 		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote PKI helper returned an invalid initial CRL receipt: %w", err))
 		return
 	}
+	inventory, err := a.fetchRemotePKIInventory(client, useSudo)
+	if err != nil {
+		recordUncertain("the helper returned a receipt, but Setup could not independently read back the protected CRL inventory.")
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("initial CRL was created but its protected inventory readback is unavailable; inspect the target before further operations"))
+		return
+	}
+	if err := validateSetupInitialCRLInventory(result.InitialCRL, result.InitialCRLSHA256, inventory, time.Now().UTC()); err != nil {
+		recordUncertain("the independent protected CRL inventory does not match the SSH helper receipt.")
+		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("initial CRL protected inventory verification failed: %w", err))
+		return
+	}
 	completedAt := time.Now().UTC()
 	if err := a.updateOperation(operationID, func(operation *setupOperation) error {
+		operation.RequiresInspection = false
+		operation.LastError = ""
 		operation.Events = appendSetupOperationEvent(
 			operation.Events,
 			completedAt,
@@ -270,6 +295,35 @@ func (a *setupApp) installIntermediatePKI(w http.ResponseWriter, r *http.Request
 	}
 	a.appendLog(fmt.Sprintf("Verified the target's initial CRL metadata and SHA-256 fingerprint (number %s, %d revoked entries).", result.InitialCRL.Number, result.InitialCRL.RevokedCount))
 	writeSetupPKIJSON(w, http.StatusOK, result)
+}
+
+// validateSetupInitialCRLInventory independently binds the helper receipt to
+// the CRL bytes read from the protected target inventory over the same pinned SSH
+// connection. The digest is over the exact stored PEM file, not a re-encoding.
+func validateSetupInitialCRLInventory(
+	metadata setupPKICRLMetadata,
+	fingerprint string,
+	inventory setupPKIInventory,
+	now time.Time,
+) error {
+	if now.IsZero() || inventory.GeneratedAt.IsZero() || inventory.GeneratedAt.After(now.Add(5*time.Minute)) {
+		return errors.New("protected CRL inventory timestamp is missing or invalid")
+	}
+	if inventory.CRLStatus != "current" ||
+		inventory.CRLIssuer != metadata.Issuer ||
+		inventory.CRLNumber != metadata.Number ||
+		!inventory.CRLNextUpdate.Equal(metadata.NextUpdate) ||
+		inventory.CRLRevokedCount != metadata.RevokedCount {
+		return errors.New("protected CRL inventory status or metadata differs from the helper receipt")
+	}
+	if len(fingerprint) != 64 || !validSetupPKIFingerprint(fingerprint) ||
+		!strings.EqualFold(inventory.CRLSHA256, fingerprint) {
+		return errors.New("protected CRL inventory SHA-256 does not match the exact helper receipt")
+	}
+	if !metadata.NextUpdate.After(now) {
+		return errors.New("protected CRL inventory is not current")
+	}
+	return nil
 }
 
 // validateSetupInitialCRLReceipt binds the initial-CRL helper receipt to the
