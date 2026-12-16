@@ -37,6 +37,23 @@ func (a *setupApp) ensurePKICRL(w http.ResponseWriter,r *http.Request) {
 	before,err:=a.fetchRemotePKIInventory(client,useSudo)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
 	if before.CRLStatus=="current" {
+		a.mu.Lock()
+		pendingBootstrapAudit := a.bootstrapCRLAudit
+		a.mu.Unlock()
+		if pendingBootstrapAudit != nil && pendingBootstrapAudit.TargetHost == state.Host &&
+			pendingBootstrapAudit.HostKey == state.Fingerprint && pendingBootstrapAudit.ExpiresAt.After(time.Now().UTC()) {
+			reconciled, auditErr := setupPKICRLAuditEvent(
+				pendingBootstrapAudit.OperationID, "reconciled", "crl.initialization",
+				state.Host, state.Fingerprint, "0", before.CRLNumber, "success", time.Now().UTC(),
+			)
+			if auditErr == nil {
+				_, auditErr = a.submitSetupPKICRLAudit(client, useSudo, state, reconciled)
+			}
+			if auditErr != nil {
+				writeSetupPKIError(w, http.StatusServiceUnavailable, errors.New("the initial CRL is current, but its pending central audit receipt could not be reconciled: "+auditErr.Error()))
+				return
+			}
+		}
 		writeSetupPKIJSON(w,http.StatusOK,map[string]any{"status":"current","changed":false,
 			"number":before.CRLNumber,"next_update":before.CRLNextUpdate,"revoked_count":before.CRLRevokedCount})
 		return
