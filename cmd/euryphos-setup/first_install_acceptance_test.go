@@ -54,6 +54,7 @@ type firstInstallSSHFixture struct {
 	liveInspectionResponse string
 	adminRequests        int
 	dropInstallerSession bool
+	corruptInstallerTransfer bool
 	installerTransferStarted chan struct{}
 	installerTransferRelease chan struct{}
 }
@@ -70,10 +71,19 @@ func (f *firstInstallSSHFixture) execute(command string, input []byte) ([]byte, 
 		return []byte("management-bind-ready\n"), nil, 0
 	case strings.Contains(command, "cat > /tmp/euryphos-setup-"):
 		f.installer = append([]byte(nil), input...)
+		if f.corruptInstallerTransfer && len(f.installer) > 0 {
+			f.installer[0] ^= 0xff
+		}
 		return nil, nil, 0
 	case strings.Contains(command, "bash /tmp/euryphos-setup-"):
 		if f.installerExit != 0 {
 			return nil, []byte("simulated target source-build failure"), f.installerExit
+		}
+		remoteHash := sha256.Sum256(f.installer)
+		remoteHashText := hex.EncodeToString(remoteHash[:])
+		if !strings.Contains(command, "sha256sum --check --status") ||
+			!strings.Contains(command, "printf '%s  %s\\n' '"+remoteHashText+"'") {
+			return nil, []byte("remote installer SHA-256 verification failed"), 74
 		}
 		return nil, nil, 0
 	case strings.Contains(command, "EURYPHOS_INITIAL_INSTALL_INSPECTION"):
@@ -646,6 +656,21 @@ func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *
 	if uploaded := fixture.uploadedInstaller(); !bytes.Equal(uploaded, plan.installer) {
 		t.Fatal("Setup did not transfer the exact installer bytes bound to the reviewed plan")
 	}
+	fixture.mu.Lock()
+	commands := append([]string(nil), fixture.commands...)
+	fixture.mu.Unlock()
+	verifiedRemoteHash := false
+	for _, command := range commands {
+		if strings.Contains(command, "bash /tmp/euryphos-setup-") &&
+			strings.Contains(command, "sha256sum --check --status") &&
+			strings.Contains(command, plan.InstallerSHA256) {
+			verifiedRemoteHash = true
+			break
+		}
+	}
+	if !verifiedRemoteHash {
+		t.Fatal("Setup did not verify the staged installer SHA-256 on the target before execution")
+	}
 	if _, _, err := app.setupPKITarget(); err != nil {
 		t.Fatalf("freshly installed and manifest-verified target was not enabled for PKI/NATS operations: %v", err)
 	}
@@ -897,6 +922,43 @@ func TestInitialInstallContextCancelsBlockedInstallerTransfer(t *testing.T) {
 	operations := app.journal.list()
 	if len(operations) != 1 || operations[0].Status != setupOperationNeedsInspection || !operations[0].RequiresInspection {
 		t.Fatalf("interrupted upload operation = %+v; expected durable needs_inspection state", operations)
+	}
+}
+
+func TestFirstInstallAcceptanceRejectsAlteredInstallerTransfer(t *testing.T) {
+	fixture := &firstInstallSSHFixture{corruptInstallerTransfer: true}
+	app, target, plan := newFirstInstallAcceptanceApp(t, fixture)
+	response := submitFirstInstallPlan(t, app, plan)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("install response = %d: %s", response.Code, response.Body.String())
+	}
+	waitForFirstInstallStop(t, app)
+
+	app.mu.Lock()
+	installed := app.installed
+	connected := target.state.Connected
+	lastError := app.lastError
+	app.mu.Unlock()
+	if installed {
+		t.Fatal("Setup accepted a staged installer whose target-side SHA-256 did not match the reviewed plan")
+	}
+	if !connected {
+		t.Fatal("a completed integrity rejection should retain the verified SSH connection for read-only inspection")
+	}
+	if !strings.Contains(lastError, "remote installer failed") {
+		t.Fatalf("unexpected integrity rejection diagnostic: %q", lastError)
+	}
+	operations := app.journal.list()
+	if len(operations) != 1 || operations[0].Status != setupOperationNeedsInspection || !operations[0].RequiresInspection {
+		t.Fatalf("altered installer transfer operation = %+v; expected durable needs_inspection state", operations)
+	}
+	fixture.mu.Lock()
+	commands := append([]string(nil), fixture.commands...)
+	fixture.mu.Unlock()
+	for _, command := range commands {
+		if strings.Contains(command, "bash /tmp/euryphos-setup-") && !strings.Contains(command, "sha256sum --check --status") {
+			t.Fatal("Setup attempted to execute a staged installer without target-side SHA-256 verification")
+		}
 	}
 }
 

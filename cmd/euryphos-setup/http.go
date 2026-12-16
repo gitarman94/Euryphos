@@ -1162,7 +1162,11 @@ func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) e
 		return fmt.Errorf("record installer execution start: %w", err)
 	}
 
-	command := "chmod 700 " + tempName + " && "
+	// Re-verify the exact reviewed installer bytes on the target before
+	// execution. SSH protects transport in transit; this check also detects a
+	// truncated, replaced or modified staged file before invoking its shell.
+	command := "test -f '" + tempName + "' && test ! -L '" + tempName + "' && chmod 700 -- '" + tempName + "' && "
+	command += "printf '%s  %s\\n' '" + plan.InstallerSHA256 + "' '" + tempName + "' | sha256sum --check --status && "
 	prefix := "env EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha + " EURYPHOS_HTTPS_LISTEN=" + plan.ManagementHTTPSListen + " bash " + tempName + " install"
 	if useSudo {
 		command += "sudo -n " + prefix
