@@ -13,6 +13,27 @@ BASE=https://127.0.0.1:17443
 SOURCE_SHA="${EURYPHOS_SOURCE_SHA:-}"
 SETUP=/usr/local/bin/euryphos-setup
 
+# Find a process by its kernel comm name and first two argv entries.
+# This uses only Bash built-ins and procfs: Debian's minimal installation
+# does not guarantee that procps/ps is installed.
+find_proc_pid() {
+  local expected_comm="$1" expected_argv0="$2" expected_argv1="$3"
+  local proc comm
+  local -a argv
+  for proc in /proc/[0-9]*; do
+    [[ -r "$proc/comm" && -r "$proc/cmdline" ]] || continue
+    IFS= read -r comm <"$proc/comm" || continue
+    [[ "$comm" == "$expected_comm" ]] || continue
+    argv=()
+    mapfile -d '' -t argv <"$proc/cmdline" 2>/dev/null || continue
+    (("${#argv[@]}" >= 2)) || continue
+    [[ "${argv[0]##*/}" == "$expected_argv0" && "${argv[1]}" == "$expected_argv1" ]] || continue
+    printf '%s\\n' "${proc##*/}"
+    return 0
+  done
+  return 1
+}
+
 fail() {
   echo "[setup-ci] FAIL: $*" >&2
   [[ ! -s "$WORK/sshd.log" ]] || tail -n 80 "$WORK/sshd.log" >&2 || true
@@ -383,7 +404,7 @@ for _ in $(seq 1 200); do
   sleep 0.1
 done
 [[ "$NATS_INTERRUPTED_SUBSTATE" == "start-post" ]] || fail "NATS systemd start did not reach the delayed ExecStartPost state before interruption"
-INTERRUPTED_NATS_HELPER_PID="$(ps -eo pid=,comm=,args= | awk '$2 == "euryphos-pki" && $0 ~ / activate-nats$/ {print $1; exit}')"
+INTERRUPTED_NATS_HELPER_PID="$(find_proc_pid euryphos-pki euryphos-pki activate-nats || true)"
 [[ "$INTERRUPTED_NATS_HELPER_PID" =~ ^[0-9]+$ ]] || fail "could not locate the running NATS activation helper for interruption injection"
 kill -KILL "$INTERRUPTED_NATS_HELPER_PID"
 wait "$INTERRUPTED_NATS_CURL_PID" || true
@@ -393,7 +414,7 @@ post_expect 409 /api/bootstrap-admin "$ADMIN"
 [[ "$(sqlite3 -readonly "$DB" 'SELECT count(*) FROM users;')" == 0 ]] || fail "admin was created while NATS activation recovery was pending"
 rm -f /etc/systemd/system/euryphos-nats.service.d/90-ci-interrupt.conf
 systemctl daemon-reload
-INTERRUPTED_NATS_SLEEP_PID="$(ps -eo pid=,args= | awk '$2 == "/usr/bin/sleep" && $3 == "30" {print $1; exit}')"
+INTERRUPTED_NATS_SLEEP_PID="$(find_proc_pid sleep sleep 30 || true)"
 [[ -z "$INTERRUPTED_NATS_SLEEP_PID" ]] || kill -TERM "$INTERRUPTED_NATS_SLEEP_PID" 2>/dev/null || true
 systemctl reset-failed euryphos-nats.service >/dev/null 2>&1 || true
 if systemctl restart euryphos-nats.service >/dev/null 2>&1; then
@@ -489,7 +510,7 @@ for _ in $(seq 1 200); do
   sleep 0.1
 done
 [[ "$MASTER_INTERRUPTED_SUBSTATE" == "start-post" ]] || fail "Master systemd restart did not reach the delayed ExecStartPost state before interruption"
-INTERRUPTED_MASTER_HELPER_PID="$(ps -eo pid=,comm=,args= | awk '$2 == "euryphos-pki" && $0 ~ / activate-master-nats$/ {print $1; exit}')"
+INTERRUPTED_MASTER_HELPER_PID="$(find_proc_pid euryphos-pki euryphos-pki activate-master-nats || true)"
 [[ "$INTERRUPTED_MASTER_HELPER_PID" =~ ^[0-9]+$ ]] || fail "could not locate the running Master activation helper for interruption injection"
 kill -KILL "$INTERRUPTED_MASTER_HELPER_PID"
 wait "$INTERRUPTED_MASTER_CURL_PID" || true
@@ -499,7 +520,7 @@ post_expect 409 /api/bootstrap-admin "$ADMIN"
 [[ "$(sqlite3 -readonly "$DB" 'SELECT count(*) FROM users;')" == 0 ]] || fail "administrator was created while Master activation recovery was pending"
 rm -f /etc/systemd/system/euryphos.service.d/90-ci-interrupt.conf
 systemctl daemon-reload
-INTERRUPTED_MASTER_SLEEP_PID="$(ps -eo pid=,args= | awk '$2 == "/usr/bin/sleep" && $3 == "30" {print $1; exit}')"
+INTERRUPTED_MASTER_SLEEP_PID="$(find_proc_pid sleep sleep 30 || true)"
 [[ -z "$INTERRUPTED_MASTER_SLEEP_PID" ]] || kill -TERM "$INTERRUPTED_MASTER_SLEEP_PID" 2>/dev/null || true
 systemctl reset-failed euryphos.service >/dev/null 2>&1 || true
 systemctl restart euryphos.service || fail "Master boot-style pre-start recovery failed after helper interruption"
