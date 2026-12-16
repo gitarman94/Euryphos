@@ -565,4 +565,53 @@ grep -Fq 'must not be a symlink' "$WORK/symlink-file.log" ||
   fail "symlinked lock path did not produce a clear diagnostic"
 pass "installer rejects symlinked lock directories/files without modifying targets"
 
+# Test the exact production completion function: the Master HTTPS URL is an
+# administrator-console endpoint only. Agent management is NATS WSS/TLS, and
+# the Master HTTPS certificate must not be presented as Agent trust material.
+awk '
+  /^show_web_access\(\) \{$/ { capture = 1 }
+  capture { print }
+  capture && /^}$/ { exit }
+' "$ROOT/scripts/install.sh" > "$WORK/show-web-access.sh"
+[[ -s "$WORK/show-web-access.sh" ]] || fail "could not extract the production operator endpoint summary"
+cat >> "$WORK/show-web-access.sh" <<'HARNESS'
+read_env_value() {
+  case "$1" in
+    EURYPHOS_HTTPS_LISTEN) printf '%s' '192.0.2.10:443' ;;
+    EURYPHOS_HTTPS_SERVER_NAME) printf '%s' 'master.example.test' ;;
+    *) return 1 ;;
+  esac
+}
+systemctl() {
+  [[ "$1" == "is-active" && "$2" == "--quiet" && "$3" == "$SERVICE" ]]
+}
+ui_section() { printf '%s\n' "$*"; }
+ui_ok() { printf '[OK] %s\n' "$*"; }
+ui_warn() { printf '[WARN] %s\n' "$*"; }
+ui_info() { printf '[INFO] %s\n' "$*"; }
+SERVICE=euryphos.service
+INSTALL_ROOT=/opt/euryphos
+MODE=install
+HTTPS_CERTIFICATE_TYPE=self_signed
+HTTPS_CERT_FINGERPRINT=0123456789abcdef
+show_web_access
+HARNESS
+bash "$WORK/show-web-access.sh" > "$WORK/operator-endpoints.log" ||
+  fail "production operator endpoint summary did not execute in the isolated harness"
+grep -Fq 'Management Console: https://master.example.test/login' "$WORK/operator-endpoints.log" ||
+  fail "installer did not identify the Master HTTPS address as the Management Console"
+grep -Fq 'Agent transport:    authenticated NATS WSS/TLS on TCP 443' "$WORK/operator-endpoints.log" ||
+  fail "installer did not identify NATS WSS/TLS as the Agent transport"
+grep -Fq 'initial deployment is not Ready until Setup completes required NATS and Master mTLS activation' "$WORK/operator-endpoints.log" ||
+  fail "clean-install output did not disclose the mandatory pending activation gate"
+grep -Fq 'administrator browsers only' "$WORK/operator-endpoints.log" ||
+  fail "self-signed Master certificate guidance does not restrict trust to administrator browsers"
+grep -Fq 'Never use the Master HTTPS Console/API as an Agent transport or fallback' "$WORK/operator-endpoints.log" ||
+  fail "installer did not explicitly prohibit Agent HTTPS fallback"
+if grep -Eiq 'Agent API:|Setup API:|Agent install option:|Use the exact HTTPS name above when enrolling Agents|each Agent' "$WORK/operator-endpoints.log"; then
+  cat "$WORK/operator-endpoints.log" >&2
+  fail "installer still advertises Master HTTPS or its certificate as an Agent endpoint/trust input"
+fi
+pass "installer completion output separates Master HTTPS administration from Agent NATS WSS and preserves the not-Ready gate"
+
 echo "All first-install clean-target guard regressions passed."

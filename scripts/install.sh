@@ -480,32 +480,33 @@ show_web_access() {
   https_name="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
   url="https://${https_name}"
   [[ "$https_port" == "443" ]] || url="https://${https_name}:${https_port}"
-  ui_section "5/5  Installation complete"
+  ui_section "5/5  Master service status"
   if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
-    ui_ok "Euryphos service is active; the HTTPS application health checks passed."
+    ui_ok "Euryphos Master service is active; the HTTPS application health checks passed."
   else
     ui_warn "The updated service remains stopped because it was inactive before maintenance."
     ui_warn "Start it when ready with: systemctl start $SERVICE"
   fi
-  printf '  Service:  systemctl status %s\n' "$SERVICE"
-  printf '  Logs:     journalctl -u %s -f\n' "$SERVICE"
-  printf '  Console:  %s/login\n' "$url"
-  printf '  Agent API: %s\n' "$url"
-  printf '  Setup API: %s\n' "$url"
-  printf '  HTTPS:    mandatory; TCP port 80 is not used by Euryphos.\n'
+  if [[ "$MODE" == "install" ]]; then
+    ui_warn "The initial deployment is not Ready until Setup completes required NATS and Master mTLS activation."
+  fi
+  printf '  Service:            systemctl status %s\n' "$SERVICE"
+  printf '  Logs:               journalctl -u %s -f\n' "$SERVICE"
+  printf '  Management Console: %s/login\n' "$url"
+  printf '  Agent transport:    authenticated NATS WSS/TLS on TCP 443 (separate broker identity)\n'
+  printf '  HTTPS:              mandatory; TCP port 80 is not used by Euryphos.\n'
   if [[ "$HTTPS_CERTIFICATE_TYPE" == "self_signed" ]]; then
     printf '\n'
-    ui_warn "A standalone self-signed HTTPS server certificate is active."
-    ui_warn "Establish trust for this exact certificate on administrator browsers and each Agent; never bypass certificate warnings."
-    printf '  Export public certificate: sudo %s/current/euryphos-pki export-master-certificate\n' "$INSTALL_ROOT"
-    printf '  Agent install option:      --server-ca-file <copied-server-certificate.pem>\n'
-    printf '  Certificate fingerprint:  %s\n' "${HTTPS_CERT_FINGERPRINT:-inspect in Maintenance → Certificates}"
+    ui_warn "A standalone self-signed Master HTTPS certificate is active."
+    ui_warn "Trust this exact certificate in administrator browsers only; Agents use the separate NATS broker trust chain."
+    printf '  Export public Master certificate: sudo %s/current/euryphos-pki export-master-certificate\n' "$INSTALL_ROOT"
+    printf '  Master certificate fingerprint:  %s\n' "${HTTPS_CERT_FINGERPRINT:-inspect in Maintenance → Certificates}"
   else
-    ui_ok "A CA-issued HTTPS server certificate is active; clients must retain normal chain and hostname validation."
+    ui_ok "Administrator browsers must validate the Master HTTPS certificate chain and hostname normally."
   fi
   printf '\n'
-  ui_info "Use the exact HTTPS name above when enrolling Agents; it must match the server certificate SAN."
-  printf '  CT address: ip -4 -brief address\n'
+  ui_info "Use the NATS WSS endpoint and dedicated broker trust configured by Setup for Agents. Never use the Master HTTPS Console/API as an Agent transport or fallback."
+  printf '  Host addresses: ip -4 -brief address\n'
 }
 
 case "$MODE" in
