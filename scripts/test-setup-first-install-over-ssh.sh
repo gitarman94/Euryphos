@@ -342,6 +342,48 @@ systemctl daemon-reload; systemctl reset-failed euryphos-nats.service >/dev/null
 [[ ! -e /etc/euryphos/nats/activation.pending ]] || fail "NATS journal remains after explicit recovery"
 [[ "$(systemctl is-active euryphos-nats.service 2>/dev/null || true)" == inactive ]] || fail "NATS did not return to inactive"
 
+# Kill the remote PKI helper after it has durably written the activation journal
+# and systemd has entered a deliberately delayed start. The journal must remain,
+# unauthorized service restart must be blocked, and explicit recovery must
+# restore the recorded disabled/stopped state.
+cat >/etc/systemd/system/euryphos-nats.service.d/90-ci-interrupt.conf <<'EOF'
+[Service]
+ExecStartPost=/usr/bin/sleep 30
+EOF
+systemctl daemon-reload
+curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
+  --connect-timeout 3 --max-time 60 -H "X-Euryphos-Setup-Token: $TOKEN" \
+  -H 'Content-Type: application/json' --data-binary "$NATS_REQUEST" \
+  -o "$WORK/nats-interrupted-response.json" -w '%{http_code}' \
+  "$BASE/api/pki/activate-nats" >"$WORK/nats-interrupted-status" 2>"$WORK/nats-interrupted-curl.log" &
+INTERRUPTED_NATS_CURL_PID=$!
+for _ in $(seq 1 200); do
+  [[ -f /etc/euryphos/nats/activation.pending ]] && break
+  kill -0 "$INTERRUPTED_NATS_CURL_PID" 2>/dev/null || break
+  sleep 0.1
+done
+[[ -f /etc/euryphos/nats/activation.pending ]] || fail "NATS helper did not persist its interruption journal"
+INTERRUPTED_NATS_HELPER_PID="$(ps -eo pid=,comm=,args= | awk '$2 == "euryphos-pki" && $0 ~ / activate-nats$/ {print $1; exit}')"
+[[ "$INTERRUPTED_NATS_HELPER_PID" =~ ^[0-9]+$ ]] || fail "could not locate the running NATS activation helper for interruption injection"
+kill -KILL "$INTERRUPTED_NATS_HELPER_PID"
+wait "$INTERRUPTED_NATS_CURL_PID" || true
+[[ "$(cat "$WORK/nats-interrupted-status" 2>/dev/null || true)" == 502 ]] || fail "killed NATS helper did not return the expected uncertain HTTP 502 outcome"
+[[ -f /etc/euryphos/nats/activation.pending ]] || fail "killed NATS helper removed its unfinished activation journal"
+rm -f /etc/systemd/system/euryphos-nats.service.d/90-ci-interrupt.conf
+systemctl daemon-reload
+INTERRUPTED_NATS_SLEEP_PID="$(ps -eo pid=,args= | awk '$2 == "/usr/bin/sleep" && $3 == "30" {print $1; exit}')"
+[[ -z "$INTERRUPTED_NATS_SLEEP_PID" ]] || kill -TERM "$INTERRUPTED_NATS_SLEEP_PID" 2>/dev/null || true
+systemctl reset-failed euryphos-nats.service >/dev/null 2>&1 || true
+if systemctl restart euryphos-nats.service >/dev/null 2>&1; then
+  fail "NATS pending journal did not block an unapproved systemd restart after helper interruption"
+fi
+post_expect 200 /api/pki/recover-nats-activation '{}'
+jq -e '.Recovered==true and .Service=="euryphos-nats.service" and .State=="disabled_stopped"' "$RESPONSE" >/dev/null || fail "NATS helper-interruption recovery did not restore disabled/stopped state"
+[[ ! -e /etc/euryphos/nats/activation.pending ]] || fail "NATS interruption journal remains after recovery"
+[[ "$(systemctl is-active euryphos-nats.service 2>/dev/null || true)" == inactive ]] || fail "NATS interruption recovery left the service active"
+[[ "$(systemctl is-enabled euryphos-nats.service 2>/dev/null || true)" == disabled ]] || fail "NATS interruption recovery left the service enabled"
+echo "[setup-ci] PASS: killed NATS activation helper left a durable journal, blocked an unauthorized restart, and recovered to disabled/stopped."
+
 # Deliberately lose the Setup HTTP response while the remote activation finishes.
 cat >/etc/systemd/system/euryphos-nats.service.d/90-ci-slow.conf <<'EOF'
 [Service]
@@ -397,6 +439,45 @@ jq -e '.journal_pending==false and .environment_enabled==false and .service=="eu
 post_expect 200 /api/pki/recover-master-nats '{}'
 jq -e '.recovered==false and .state=="no_pending_activation"' "$RESPONSE" >/dev/null || fail "Setup did not confirm the cleared Master journal"
 
+# Kill the Master activation helper during a delayed service restart. The
+# consumed one-use start permit plus durable journal must cause the next
+# systemd pre-start recovery to restore the exact prior disabled environment.
+cat >/etc/systemd/system/euryphos.service.d/90-ci-interrupt.conf <<'EOF'
+[Service]
+ExecStartPost=/usr/bin/sleep 30
+EOF
+systemctl daemon-reload
+curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
+  --connect-timeout 3 --max-time 60 -H "X-Euryphos-Setup-Token: $TOKEN" \
+  -H 'Content-Type: application/json' --data-binary "$MASTER_REQUEST" \
+  -o "$WORK/master-interrupted-response.json" -w '%{http_code}' \
+  "$BASE/api/pki/activate-master-nats" >"$WORK/master-interrupted-status" 2>"$WORK/master-interrupted-curl.log" &
+INTERRUPTED_MASTER_CURL_PID=$!
+for _ in $(seq 1 200); do
+  [[ -f /etc/euryphos/master-nats-activation.pending ]] && break
+  kill -0 "$INTERRUPTED_MASTER_CURL_PID" 2>/dev/null || break
+  sleep 0.1
+done
+[[ -f /etc/euryphos/master-nats-activation.pending ]] || fail "Master helper did not persist its interruption journal"
+INTERRUPTED_MASTER_HELPER_PID="$(ps -eo pid=,comm=,args= | awk '$2 == "euryphos-pki" && $0 ~ / activate-master-nats$/ {print $1; exit}')"
+[[ "$INTERRUPTED_MASTER_HELPER_PID" =~ ^[0-9]+$ ]] || fail "could not locate the running Master activation helper for interruption injection"
+kill -KILL "$INTERRUPTED_MASTER_HELPER_PID"
+wait "$INTERRUPTED_MASTER_CURL_PID" || true
+[[ "$(cat "$WORK/master-interrupted-status" 2>/dev/null || true)" == 502 ]] || fail "killed Master helper did not return the expected uncertain HTTP 502 outcome"
+[[ -f /etc/euryphos/master-nats-activation.pending ]] || fail "killed Master helper removed its unfinished activation journal"
+rm -f /etc/systemd/system/euryphos.service.d/90-ci-interrupt.conf
+systemctl daemon-reload
+INTERRUPTED_MASTER_SLEEP_PID="$(ps -eo pid=,args= | awk '$2 == "/usr/bin/sleep" && $3 == "30" {print $1; exit}')"
+[[ -z "$INTERRUPTED_MASTER_SLEEP_PID" ]] || kill -TERM "$INTERRUPTED_MASTER_SLEEP_PID" 2>/dev/null || true
+systemctl reset-failed euryphos.service >/dev/null 2>&1 || true
+systemctl restart euryphos.service || fail "Master boot-style pre-start recovery failed after helper interruption"
+post_expect 200 /api/pki/inspect-master-nats '{}'
+jq -e '.journal_pending==false and .environment_enabled==false and .service=="euryphos.service" and .unit_file_state=="enabled" and .active_state=="active" and .messaging=="disabled"' "$RESPONSE" >/dev/null || fail "Master interruption recovery did not restore the exact previous disabled state"
+[[ "$(awk -F= '$1=="EURYPHOS_NATS_ENABLED" {print $2}' /etc/euryphos/euryphos.env)" == false ]] || fail "Master interruption recovery retained the enabled product flag"
+post_expect 200 /api/pki/recover-master-nats '{}'
+jq -e '.recovered==false and .state=="no_pending_activation"' "$RESPONSE" >/dev/null || fail "Master interruption journal was not fully cleared"
+echo "[setup-ci] PASS: killed Master activation helper left a durable journal and systemd pre-start recovery restored disabled messaging."
+
 # Lose the successful Master activation response too. Reconcile by inspection,
 # not replay: once enabled, a duplicate Master activation is intentionally denied.
 cat >/etc/systemd/system/euryphos.service.d/90-ci-slow.conf <<'EOF'
@@ -438,5 +519,6 @@ echo "[setup-ci] PASS: pinned Setup planned, approved and installed Master + SQL
 echo "[setup-ci] PASS: source pin, installer SHA-256, deployment manifest and Master health/readiness were verified."
 echo "[setup-ci] PASS: Setup rejected wrong fingerprints, recovered failed NATS activation and reconciled a lost NATS response."
 echo "[setup-ci] PASS: Setup retained a Master journal after rollback failure, exercised pre-start recovery and reconciled a lost Master response."
+echo "[setup-ci] PASS: killed NATS and Master activation helpers left durable journals and exercised fail-closed/systemd pre-start recovery."
 echo "[setup-ci] PASS: Setup created exactly one first administrator after NATS and Master mTLS readiness."
-echo "[setup-ci] LIMIT: this is a privileged Debian 13/systemd container test, not SELinux-Enforcing VM/bare-metal, actual reboot, owner-workstation trust or mid-SSH/process-interruption qualification."
+echo "[setup-ci] LIMIT: systemd pre-start restart recovery is exercised in a privileged Debian 13 container; a real VM/bare-metal reboot, SELinux-Enforcing host, owner-workstation trust and SSH loss during install remain unqualified.
