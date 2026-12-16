@@ -305,7 +305,15 @@ if [[ "$FAULT_INJECTION" == "ssh-loss" ]]; then
   echo "[setup-ci] Resetting only the Setup-to-OpenSSH TCP connection (port=$PORT) while installer pid=$INSTALLER_PID is running."
   command -v ss >/dev/null 2>&1 || fail "iproute2 ss is required for precise SSH transport fault injection"
   ss -K dst 127.0.0.1 dport = "$PORT" >"$WORK/ss-kill.log" 2>&1 || fail "could not reset the Setup-to-OpenSSH TCP connection"
-  grep -Eq 'TCP' "$WORK/ss-kill.log" || fail "ss did not report closing the Setup SSH transport"
+  RESET_CONFIRMED=0
+  for _ in $(seq 1 50); do
+    if ! ss -Htn state established dst 127.0.0.1 dport = "$PORT" | grep -q .; then
+      RESET_CONFIRMED=1
+      break
+    fi
+    sleep 0.1
+  done
+  [[ "$RESET_CONFIRMED" == 1 ]] || fail "the Setup-to-OpenSSH TCP connection remained established after the reset"
   STOPPED=0
   for _ in $(seq 1 300); do
     get_status
