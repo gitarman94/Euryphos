@@ -158,7 +158,7 @@ func sameMaintenancePKIAuditOperation(start maintenancePKIAuditEvent, next maint
 
 // submitMaintenancePKIAudit submits a validated PKI audit record to the Server.
 func (s *Server) submitMaintenancePKIAudit(w http.ResponseWriter, r *http.Request) {
-	if !loopbackRequest(r) {
+	if !localHostRequest(r) {
 		write(w, http.StatusForbidden, response{"error": "setup_pki_audit_requires_verified_ssh_loopback"})
 		return
 	}
