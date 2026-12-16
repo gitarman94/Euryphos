@@ -92,6 +92,24 @@ if [[ "$euryphos_user_present" == true && "$nats_user_present" == true ]]; then
   }
 fi
 
+
+# BEGIN active Setup first-install process guard
+# A lost SSH channel does not prove the target-side command was terminated.
+# Never report a clean or recoverable state while the exact staged installer
+# is still executing; the operator must wait and then repeat read-only inspection.
+for proc in /proc/[0-9]*; do
+  [[ -r "$proc/comm" && -r "$proc/cmdline" ]] || continue
+  IFS= read -r process_comm <"$proc/comm" || continue
+  [[ "$process_comm" == "bash" ]] || continue
+  process_args=()
+  mapfile -d '' -t process_args <"$proc/cmdline" 2>/dev/null || continue
+  (("${#process_args[@]}" >= 3)) || continue
+  [[ "${process_args[1]}" == /tmp/euryphos-setup-*.sh && "${process_args[2]}" == "install" ]] || continue
+  echo "a Setup first-install installer process is still active; the remote outcome cannot yet be inspected safely" >&2
+  exit 72
+done
+# END active Setup first-install process guard
+
 # A clean target has no Euryphos-owned paths or service identities. Return before
 # requiring the protected NATS directories, which are correctly absent on a clean
 # machine. Any partial Euryphos footprint continues through the strict checks below.

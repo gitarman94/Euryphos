@@ -324,6 +324,16 @@ if [[ "$FAULT_INJECTION" == "ssh-loss" ]]; then
 
   INSPECTION_REQUEST="$(jq -cn --arg id "$PLAN_ID" '{operation_id:$id}')"
   api POST /api/inspect-initial-install "$INSPECTION_REQUEST" 180
+  if [[ "$CODE" == 502 ]] && jq -e '.error | contains("installer process is still active")' "$RESPONSE" >/dev/null; then
+    echo "[setup-ci] PASS: read-only recovery refused to inspect while the remote installer process remained active."
+    INSTALLER_STOPPED=0
+    for _ in $(seq 1 600); do
+      if [[ -z "$(find_setup_installer_pid || true)" ]]; then INSTALLER_STOPPED=1; break; fi
+      sleep 1
+    done
+    [[ "$INSTALLER_STOPPED" == 1 ]] || fail "remote installer process remained active after the bounded recovery wait"
+    api POST /api/inspect-initial-install "$INSPECTION_REQUEST" 180
+  fi
   [[ "$CODE" == 200 || "$CODE" == 409 ]] || fail "read-only interrupted-install inspection returned unexpected HTTP $CODE"
   DISPOSITION="$(jq -er '.disposition' "$RESPONSE")"
   case "$DISPOSITION" in
