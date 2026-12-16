@@ -113,22 +113,50 @@ func (s *Server) createMaintenanceSetupHandoff(w http.ResponseWriter, r *http.Re
 	})
 }
 
-// loopbackRequest checks whether a request originated from the local host.
-func loopbackRequest(r *http.Request) bool {
+// localHostRequest accepts only loopback or an address assigned to a local
+// interface. Setup reaches the explicit Master management listener from an
+// SSH-authenticated local process, so its source address can be the NIC IP
+// rather than 127.0.0.1. Forwarding headers are deliberately ignored.
+func localHostRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return false
 	}
 	ip := net.ParseIP(strings.Trim(host, "[]"))
-	return ip != nil && ip.IsLoopback()
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, address := range addresses {
+		var localIP net.IP
+		switch value := address.(type) {
+		case *net.IPNet:
+			localIP = value.IP
+		case *net.IPAddr:
+			localIP = value.IP
+		}
+		if localIP != nil && localIP.Equal(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // redeemMaintenanceSetupHandoff validates and consumes a one-time Setup handoff code.
 func (s *Server) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.Request) {
 	// Setup reaches this endpoint through an authenticated HTTPS request over
 	// the verified SSH channel, connected to the local 127.0.0.1 HTTPS listener.
-	// The API intentionally refuses public/LAN redemption.
-	if !loopbackRequest(r) {
+	// The API intentionally refuses every source address not assigned to this host.
+	if !localHostRequest(r) {
 		write(w, http.StatusForbidden, response{"error": "setup_handoff_requires_verified_ssh_loopback"})
 		return
 	}
