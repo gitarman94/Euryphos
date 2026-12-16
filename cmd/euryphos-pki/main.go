@@ -485,25 +485,12 @@ func runInstallIntermediate(args []string) error {
 			return err
 		}
 	}
-	if rootsErr != nil {
-		if err := store.StoreTrustedRoots(root, now); err != nil {
-			return err
-		}
-	}
-
-	// A new deployment cannot yet possess a Maintenance-issued audit
-	// capability: the first administrator is gated on successful NATS mTLS
-	// activation, which itself requires a current CRL. Bootstrap only the
-	// initial empty CRL here, inside the existing verified Setup install-
-	// intermediate operation. The helper never refreshes or replaces an
-	// existing CRL; later lifecycle mutations use Setup's centrally audited
-	// Maintenance workflow.
-	// Only a transaction installing a previously absent issuing CA chain may
-	// create a missing CRL. Missing trust-root material alone is not proof of a
-	// clean install: an existing deployment may have lost only that file.
-	// A later call against an already-installed CA with a missing CRL is an
-	// existing-deployment recovery and remains centrally audited.
-	allowInitialCRLCreation := chainErr != nil
+	// The root is published only after the initial CRL is durably written and
+	// read back. If the process is interrupted after the CA chain is stored,
+	// rootsErr remains non-nil on retry and permits only this same first-install
+	// bootstrap to resume. Existing deployments must use the audited recovery
+	// path; Setup additionally requires a durable initial_install operation.
+	allowInitialCRLCreation := chainErr != nil || rootsErr != nil
 	crlStore, issuer, crlKey, err := loadCRLIssuer()
 	if err != nil {
 		return fmt.Errorf("load installed issuing CA for initial CRL bootstrap: %w", err)
@@ -515,6 +502,12 @@ func runInstallIntermediate(args []string) error {
 	if err != nil {
 		return fmt.Errorf("initialize first-install CRL: %w", err)
 	}
+	if rootsErr != nil {
+		if err := store.StoreTrustedRoots(root, now); err != nil {
+			return fmt.Errorf("publish trust root after initial CRL verification: %w", err)
+		}
+	}
+
 	return json.NewEncoder(os.Stdout).Encode(struct {
 		Installed        bool                       `json:"installed"`
 		InitialCRL       pki.RevocationListMetadata `json:"initial_crl"`
