@@ -313,9 +313,12 @@ func validateNATSActivationPrerequisites() error {
 	if err != nil {
 		return errors.New("NATS service group has an invalid numeric ID")
 	}
-	stat, ok := info.Sys().(*unix.Stat_t)
-	if !ok || stat.Uid != 0 || stat.Gid != uint32(gid) {
-		return errors.New("NATS configuration must be owned by root:nats")
+	var stat unix.Stat_t
+	if err := unix.Lstat(natsConfigPath, &stat); err != nil {
+		return fmt.Errorf("inspect NATS configuration ownership without following symlinks: %w", err)
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != 0 || stat.Gid != uint32(gid) {
+		return errors.New("NATS configuration must be a regular root:nats file")
 	}
 	dir, _, err := openNATSActivationDirectory()
 	if err != nil {
@@ -351,9 +354,12 @@ func validateNATSUnitFile() error {
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0644 {
 		return errors.New("NATS systemd unit must be a regular non-symlink file with mode 0644")
 	}
-	stat, ok := info.Sys().(*unix.Stat_t)
-	if !ok || stat.Uid != 0 || stat.Gid != 0 || info.Size() <= 0 || info.Size() > 64<<10 {
-		return errors.New("NATS systemd unit must be a bounded root:root file")
+	var stat unix.Stat_t
+	if err := unix.Lstat(unitPath, &stat); err != nil {
+		return fmt.Errorf("inspect installed NATS systemd unit ownership without following symlinks: %w", err)
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != 0 || stat.Gid != 0 || stat.Size <= 0 || stat.Size > 64<<10 {
+		return errors.New("NATS systemd unit must be a bounded root:root regular file")
 	}
 	content, err := os.ReadFile(unitPath)
 	if err != nil {
