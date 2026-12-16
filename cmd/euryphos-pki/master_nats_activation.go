@@ -146,7 +146,16 @@ func runActivateMasterNATS(args []string) error {
 	natsEnabled, natsActive, err := natsSystemdState()
 	if err != nil { return err }
 	if natsEnabled != "enabled" || natsActive != "active" { return fmt.Errorf("NATS broker must be enabled and active before Master activation (enabled=%q active=%q)", natsEnabled, natsActive) }
-	if err := probeNATSUntilReady(serverIdentity, clientCert, clientKey, trust, readRevocationMaterial, 2*time.Second); err != nil { return fmt.Errorf("NATS broker's authenticated health probe failed: %w", err) }
+	// Before the Master service is restarted with NATS enabled, its normal
+	// auth-callout responder is not yet running. Setup therefore starts the
+	// same short-lived probe-only responder used by broker activation while
+	// verifying this preflight. It is closed before the Master restart; the
+	// restarted Master then starts its normal operational responder first.
+	activationResponder, err := startNATSActivationAuthResponder(serverIdentity, store)
+	if err != nil { return fmt.Errorf("start temporary probe-only auth responder for Master activation preflight: %w",err) }
+	preflightProbeErr := probeNATSUntilReady(serverIdentity, clientCert, clientKey, trust, readRevocationMaterial, 2*time.Second)
+	activationResponder.Close()
+	if preflightProbeErr != nil { return fmt.Errorf("NATS broker's authenticated health probe failed: %w", preflightProbeErr) }
 
 	previousEnv, err := readProtectedMasterEnvironment()
 	if err != nil { return err }
