@@ -545,7 +545,7 @@ func TestInitialInstallArtifactInspectionBlocksAnActiveInstallerProcess(t *testi
 
 	check := exec.Command(bash, "-c", guard)
 	output, err := check.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "bootstrap script is still running") {
+	if err == nil || !strings.Contains(string(output), "a Setup bootstrap script process is still active") {
 		t.Fatalf("artifact scanner did not fail closed for a running installer: err=%v output=%s", err, output)
 	}
 }

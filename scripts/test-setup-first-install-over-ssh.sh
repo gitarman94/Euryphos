@@ -302,8 +302,10 @@ if [[ "$FAULT_INJECTION" == "ssh-loss" ]]; then
     sleep 0.1
   done
   [[ "$INSTALLER_PID" =~ ^[0-9]+$ && "$SESSION_PID" =~ ^[0-9]+$ ]] || fail "could not identify the live installer process and its OpenSSH session worker"
-  echo "[setup-ci] Killing only the active OpenSSH session worker (pid=$SESSION_PID) while installer pid=$INSTALLER_PID is running."
-  kill -KILL "$SESSION_PID" || fail "could not interrupt the OpenSSH session worker"
+  echo "[setup-ci] Resetting only the Setup-to-OpenSSH TCP connection (port=$PORT) while installer pid=$INSTALLER_PID is running."
+  command -v ss >/dev/null 2>&1 || fail "iproute2 ss is required for precise SSH transport fault injection"
+  ss -K dst 127.0.0.1 dport = "$PORT" >"$WORK/ss-kill.log" 2>&1 || fail "could not reset the Setup-to-OpenSSH TCP connection"
+  grep -Eq 'TCP' "$WORK/ss-kill.log" || fail "ss did not report closing the Setup SSH transport"
   STOPPED=0
   for _ in $(seq 1 300); do
     get_status
