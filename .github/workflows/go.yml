@@ -614,6 +614,75 @@ jobs:
 
 
 
+  installer-debian13-systemd:
+    name: Production installer integration (Debian 13 + systemd container)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      INSTALLER_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Check out the exact source commit exercised by the installer
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Build disposable Debian 13 systemd target image
+        run: docker build --file scripts/ci-debian13-systemd.Dockerfile --tag euryphos-debian13-systemd:ci .
+
+      - name: Start disposable systemd target
+        run: |
+          docker run --detach \
+            --name euryphos-installer-debian13 \
+            --hostname euryphos-installer-ci \
+            --privileged \
+            --cgroupns=host \
+            --memory=5g \
+            --cpus=2 \
+            --tmpfs /run:rw,nosuid,nodev,size=64m,mode=755 \
+            --tmpfs /run/lock:rw,nosuid,nodev,size=16m,mode=1777 \
+            --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            --volume "${GITHUB_WORKSPACE}:/workspace:ro" \
+            euryphos-debian13-systemd:ci
+          ready=0
+          for attempt in $(seq 1 90); do
+            state="$(docker exec euryphos-installer-debian13 systemctl is-system-running 2>/dev/null || true)"
+            case "$state" in
+              running|degraded) ready=1; echo "Target systemd state: $state"; break ;;
+            esac
+            sleep 2
+          done
+          if [[ "$ready" -ne 1 ]]; then
+            docker logs euryphos-installer-debian13
+            exit 1
+          fi
+
+      - name: Execute the production first-install transaction and verify the ready gate
+        run: |
+          docker exec \
+            --env EURYPHOS_SOURCE_SHA="$INSTALLER_SOURCE_SHA" \
+            euryphos-installer-debian13 \
+            bash /workspace/scripts/test-installer-debian13-systemd.sh
+
+      - name: Collect disposable target installer log
+        if: always()
+        run: |
+          mkdir -p "${RUNNER_TEMP}/euryphos-installer-systemd"
+          docker cp euryphos-installer-debian13:/var/tmp/euryphos-installer-systemd.log "${RUNNER_TEMP}/euryphos-installer-systemd/" 2>/dev/null || true
+          docker logs euryphos-installer-debian13 > "${RUNNER_TEMP}/euryphos-installer-systemd/container.log" 2>&1 || true
+
+      - name: Retain installer integration logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-debian13-systemd-installer
+          path: ${{ runner.temp }}/euryphos-installer-systemd/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Remove disposable target
+        if: always()
+        run: docker rm --force euryphos-installer-debian13 2>/dev/null || true
+
   supply-chain:
     runs-on: ubuntu-latest
     timeout-minutes: 45
