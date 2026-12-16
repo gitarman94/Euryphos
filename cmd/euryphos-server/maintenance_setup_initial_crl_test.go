@@ -97,7 +97,7 @@ func TestInitialSetupPKICRLBootstrapCapabilityIsLoopbackOnlyHashedAndSingleUse(t
 		t.Fatal("raw bootstrap capability must never be stored; only its digest is allowed")
 	}
 	var issuanceAudit int
-	if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='setup.initial_pki_crl_capability.issued'").Scan(&issuanceAudit); err != nil {
+	if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='maintenance.setup.initial_pki_crl_capability.issued'").Scan(&issuanceAudit); err != nil {
 		t.Fatal(err)
 	}
 	if issuanceAudit != 1 {
@@ -197,7 +197,7 @@ func TestInitialSetupPKICRLAuditIsRestrictedReplaySafeAndCentral(t *testing.T) {
 	if receiptCount != 2 {
 		t.Fatalf("central PKI receipt rows=%d want=2", receiptCount)
 	}
-	if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type LIKE 'setup.initial.pki.crl.initialization.%'").Scan(&auditCount); err != nil {
+	if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type LIKE 'maintenance.setup.initial.pki.crl.initialization.%'").Scan(&auditCount); err != nil {
 		t.Fatal(err)
 	}
 	if auditCount != 2 {
@@ -243,7 +243,7 @@ func TestInitialSetupPKICRLAuditWriteFailureRollsBackReceipt(t *testing.T) {
 	defer db.Close()
 	token := issueInitialSetupCapability(t, handler, "0123456789abcdef0123456789abcdef")
 	if _, err := db.Exec("CREATE TRIGGER fail_initial_setup_pki_audit BEFORE INSERT ON audit_log "+
-		"WHEN NEW.event_type LIKE 'setup.initial.pki.crl.initialization.%' "+
+		"WHEN NEW.event_type LIKE 'maintenance.setup.initial.pki.crl.initialization.%' "+
 		"BEGIN SELECT RAISE(FAIL,'injected audit failure'); END"); err != nil {
 		t.Fatal(err)
 	}
