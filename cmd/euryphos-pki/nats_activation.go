@@ -233,6 +233,11 @@ func runActivateNATS(args []string) error {
 	if err := runNATSSystemctl("start", natsActivationService); err != nil {
 		return rollback(fmt.Errorf("start NATS service: %w", err))
 	}
+	activationResponder, err := startNATSActivationAuthResponder(identity, store)
+	if err != nil {
+		return rollback(fmt.Errorf("start short-lived probe-only NATS auth responder: %w", err))
+	}
+	defer activationResponder.Close()
 	if err := probeNATSUntilReady(identity, clientCertificate, clientKey, trustBundle, readRevocationMaterial, natsActivationTimeout); err != nil {
 		return rollback(fmt.Errorf("NATS did not pass its authenticated mTLS/authorization probe: %w", err))
 	}
