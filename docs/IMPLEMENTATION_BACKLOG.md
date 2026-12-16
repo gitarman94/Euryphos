@@ -13,7 +13,7 @@
 | Product maturity | Early development; not production-ready. |
 | Supported deployment | Master + local SQLite + co-located NATS. NATS is mandatory. Remote SQL/broker placement and HA are not supported by Setup yet. |
 | Agent control plane | Authenticated per-device NATS/WSS/TLS on TCP 443; no Agent HTTPS fallback. Paired lifecycle/CRL control paths are NATS-based. |
-| First-install | PR #192 source `0f12d92f`; validated source/test head `ae9134c0` passed all 11 push jobs (#49918920369), including complete Setup-over-verified-SSH Debian 13/systemd container install, initial CRL #1, NATS/Master mTLS readiness/admin gating, activation/rollback/lost-response recovery, real TCP SSH loss and exact-host read-only recovery. Live pinned-NATS integration passed (#49918931865). Current PR branch head `cac31a09` is docs-only after that validated head; its exact-head checks are pending. PR remains draft; full-system SELinux-Enforcing host, owner-workstation, native lifecycle and independent review gates remain open. |
+| First-install | PR #192 source `0f12d92f`; validated source/test head `ae9134c0` passed all 11 push jobs (#49918920369), including complete Setup-over-verified-SSH Debian 13/systemd container install, initial CRL #1, NATS/Master mTLS readiness/admin gating, activation/rollback/lost-response recovery, real TCP SSH loss and exact-host read-only recovery. Live pinned-NATS integration passed (#49918931865). Subsequent #192 commits are documentation-only; no installer source/test changes after validated head `ae9134c0`. Consult PR #192 for current branch tip. PR remains draft; full-system SELinux-Enforcing host, owner-workstation, native lifecycle and independent review gates remain open. |
 | PQC | Owner-approved mandatory hybrid TLS policy. Gate 0 remains open; Gate 1 is blocked. See [CRYPTO_TRANSPORT_PROFILE.md](CRYPTO_TRANSPORT_PROFILE.md). |
 | Product foundations | Inventory, groups, typed objects, Job-backed execution, audit, SQLite and PKI foundations are implemented to varying maturity. See P0/P1–P9. |
 | Outstanding release gates | Debian 13/systemd/SELinux host qualification, #22 → #53, #173 transport cleanup, #107 CRL policy/host tests, Windows-native lifecycle, other Linux distributions and measured fleet capacity. |
@@ -33,9 +33,11 @@ This backlog is the canonical active to-do list across the Server and Agent repo
 
 ## Current execution checkpoint — 2026-12-16
 
-Server PR [#192](https://github.com/gitarman94/Euryphos/pull/192) remains the active P0-A installer implementation stream, stacked on Setup/PQC PR #190. Latest implementation code is `0f12d92f66497d889df254a1cf99342cdb58f341`; validated source/test head is `ae9134c0b49a451d6cf3d5429f6e06909b2047ec`; current PR branch head is documentation-only commit `cac31a09f9f0bdd751c05cf665bc5d4df54122b2`. PR #192 remains open/draft.
+Server PR [#192](https://github.com/gitarman94/Euryphos/pull/192) remains the active P0-A installer implementation stream, stacked on Setup/PQC PR #190. Latest implementation code is `0f12d92f66497d889df254a1cf99342cdb58f341`; validated source/test head is `ae9134c0b49a451d6cf3d5429f6e06909b2047ec`; subsequent commits are documentation-only; no source/test changes followed validated head `ae9134c0`. PR #192 remains open/draft.
 
 The validated source/test-head push validation [#49918920369](https://github.com/gitarman94/Euryphos/actions/runs/49918920369) completed successfully with all 11 jobs green: Go tests/vet; supply-chain; seven Debian/RHEL-family minimal-image prerequisite jobs; strict OpenSSH 10.6p1 hybrid/composite interoperability; and the production Debian 13/systemd installer integration. Paired live pinned-NATS Server/Agent integration [#49918931865](https://github.com/gitarman94/Euryphos/actions/runs/49918931865) passed. The duplicate PR-triggered Go validation [#49918931866](https://github.com/gitarman94/Euryphos/actions/runs/49918931866) was cancelled; the exact same head's push workflow passed. Do not represent the cancelled run as a failure or as a pass.
+
+Stack prerequisite PR #190 had a compile blocker in eight Setup CRL audit call sites after `submitSetupPKICRLAudit` changed to an error-only return, plus an unused `net/http` import. Commits `d9e992b89f920463aa95bad7905615359771e510` and `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e` corrected those mismatches without changing audit/CRL semantics. Push validation [#49931609398](https://github.com/gitarman94/Euryphos/actions/runs/49931609398) passed all three jobs; live pinned-NATS integration [#49931618517](https://github.com/gitarman94/Euryphos/actions/runs/49931618517) passed. PR validation [#49931618533](https://github.com/gitarman94/Euryphos/actions/runs/49931618533) had passed Go tests/vet and the installer/platform/SELinux/package/provenance checks but was still completing build/browser jobs at this checkpoint.
 
 The production Debian 13/systemd container integration exercised:
 - The complete actual pinned Setup-over-verified-SSH first-install path for Master + local SQLite + staged mandatory NATS.
@@ -44,7 +46,7 @@ The production Debian 13/systemd container integration exercised:
 - Wrong-fingerprint rejection; NATS/Master activation failure, helper interruption, rollback/restart recovery and lost-response reconciliation.
 - Actual TCP SSH-session loss during installation, durable `needs_inspection`, refusal to classify while the target-side installer remained active, reconnect to the exact approved host key, and read-only clean-state recovery.
 
-This closes the previous **hosted CI implementation blocker** for P0-A. The evidence is still a privileged Debian 13/systemd container, not a full-system VM/bare-metal host or SELinux-Enforcing qualification. PR #192 remains draft; PR #190 is still its stack prerequisite. No production-readiness or operator-authorization claim is made.
+This closes the previous **hosted CI implementation blocker** for P0-A. The evidence is still a privileged Debian 13/systemd container, not a full-system VM/bare-metal host or SELinux-Enforcing qualification. PR #192 remains draft; PR #190 is still its stack prerequisite and remains draft pending independent review despite green push CI. PR #192's base snapshot remains at the prior #190 head `5bf9254`; synchronize/rebase the stack onto the accepted #190 head before review/merge. No production-readiness or operator-authorization claim is made.
 
 ## P0-A — Functional Server installer prototype (TOP IMPLEMENTATION PRIORITY)
 
@@ -88,7 +90,7 @@ Agent PR [#86](https://github.com/gitarman94/Euryphos-Agent/pull/86) remains dra
 
 ## Active work queue — 2026-12-16
 
-1. **P0-A — Server installer, PR #192:** hosted implementation/CI checkpoint passed on validated source/test head `ae9134c0` (push #49918920369; live NATS #49918931865); current docs-only branch head `cac31a09` awaits its exact-head check. Next: independent maintainer review of stacked PRs #190/#192 and runbook approval; then owner-workstation and full-system #22 qualification. #53 remains blocked on #22.
+1. **P0-A — Server installer, PR #192:** hosted implementation/CI checkpoint passed on validated source/test head `ae9134c0` (push #49918920369; live NATS #49918931865); subsequent PR commits are documentation-only after validated source/test head `ae9134c0`. Next: independent maintainer review of stacked PRs #190/#192 and runbook approval; then owner-workstation and full-system #22 qualification. #53 remains blocked on #22.
 
 ## P0 — Continuous source/spec audit and safe corrections (parallel workstream)
 
