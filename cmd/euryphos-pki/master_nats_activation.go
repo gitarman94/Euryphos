@@ -5,6 +5,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -488,37 +491,195 @@ func masterNATSSystemdState()(string,string,error){
 	return strings.TrimSpace(unit),strings.TrimSpace(active),nil
 }
 
-// masterAPIHealthURL returns the local Master health endpoint URL.
-func masterAPIHealthURL(envData []byte)(string,error){
-	listen:="0.0.0.0:80"
-	for _,line:=range bytes.Split(envData,[]byte("\n")){
-		if bytes.HasPrefix(line,[]byte("EURYPHOS_API_LISTEN=")){listen=strings.TrimSpace(strings.TrimPrefix(string(line),"EURYPHOS_API_LISTEN="))}
-	}
-	_,port,err:=net.SplitHostPort(listen);if err!=nil || port==""{return "",errors.New("EURYPHOS_API_LISTEN is invalid")}
-	return "http://127.0.0.1:"+port+"/api/health",nil
+type masterNATSHealthTarget struct {
+	URL string
+	DialAddress string
+	ServerName string
 }
 
-// waitForMasterHealth waits until the Master health endpoint reports readiness.
-func waitForMasterHealth(expected string,timeout time.Duration)error{
-	envData,err:=readProtectedMasterEnvironment();if err!=nil{return err}
-	endpoint,err:=masterAPIHealthURL(envData);if err!=nil{return err}
-	client:=&http.Client{Timeout:3*time.Second,Transport:&http.Transport{Proxy:nil},CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
-	deadline:=time.Now().Add(timeout);var last string
-	for time.Now().Before(deadline){
-		ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second)
-		req,reqErr:=http.NewRequestWithContext(ctx,http.MethodGet,endpoint,nil)
-		if reqErr==nil{
-			resp,doErr:=client.Do(req)
-			if doErr==nil{
-				var body struct{Status string `json:"status"`;Messaging string `json:"messaging"`}
-				decodeErr:=json.NewDecoder(io.LimitReader(resp.Body,16<<10)).Decode(&body);resp.Body.Close()
-				if resp.StatusCode==http.StatusOK && decodeErr==nil && body.Status=="ok" && body.Messaging==expected{cancel();return nil}
-				last=fmt.Sprintf("HTTP %d status=%q messaging=%q decode=%v",resp.StatusCode,body.Status,body.Messaging,decodeErr)
-			}else{last=doErr.Error()}
-		}else{last=reqErr.Error()}
-		cancel();time.Sleep(400*time.Millisecond)
+// masterNATSHTTPSHealthTarget derives a local, explicit HTTPS probe from the
+// same protected listener identity used by the HTTPS-only Server. It never
+// falls back to the retired HTTP/API_LISTEN port.
+func masterNATSHTTPSHealthTarget(envData []byte) (masterNATSHealthTarget, error) {
+	var target masterNATSHealthTarget
+	values, err := parseMasterEnvironment(envData)
+	if err != nil {
+		return target, fmt.Errorf("parse protected Master HTTPS environment: %w", err)
 	}
-	return fmt.Errorf("Master API did not report messaging=%s before timeout: %s",expected,last)
+	listen := values["EURYPHOS_HTTPS_LISTEN"]
+	serverName := values["EURYPHOS_HTTPS_SERVER_NAME"]
+	if listen == "" || serverName == "" {
+		return target, errors.New("protected Master environment must contain explicit EURYPHOS_HTTPS_LISTEN and EURYPHOS_HTTPS_SERVER_NAME settings")
+	}
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil || host == "" || port == "" {
+		return target, errors.New("EURYPHOS_HTTPS_LISTEN must be an explicit IPv4:port address")
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() == nil || ip.IsUnspecified() || ip.IsMulticast() {
+		return target, errors.New("EURYPHOS_HTTPS_LISTEN must use a specific IPv4 address")
+	}
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || portNumber < 1 || portNumber > 65535 || portNumber == 80 {
+		return target, errors.New("EURYPHOS_HTTPS_LISTEN must use a valid TCP port other than port 80")
+	}
+	identity := pki.Identity{Purpose:pki.PurposeBrowserHTTPS, Service:"master"}
+	if serverIP := net.ParseIP(serverName); serverIP != nil {
+		identity.IPAddresses = []string{serverIP.String()}
+	} else {
+		identity.DNSNames = []string{serverName}
+	}
+	if err := identity.Validate(); err != nil {
+		return target, fmt.Errorf("validate configured Master HTTPS identity: %w", err)
+	}
+	target.ServerName = serverName
+	target.DialAddress = net.JoinHostPort(ip.String(), port)
+	target.URL = "https://" + net.JoinHostPort(serverName, port) + "/api/health"
+	return target, nil
+}
+
+// masterNATSHTTPSHealthTLSConfig builds the same authenticated TLS 1.3
+// hybrid profile as the browser listener and pins the expected leaf fingerprint.
+// A standalone self-signed browser leaf is trusted only as that explicit leaf;
+// otherwise the configured customer/Euryphos trust bundle is mandatory.
+func masterNATSHTTPSHealthTLSConfig(store *pki.ProtectedStore, serverName string, now time.Time) (*tls.Config, string, error) {
+	if store == nil || now.IsZero() {
+		return nil, "", errors.New("protected PKI store and validation time are required for Master HTTPS health verification")
+	}
+	identity := pki.Identity{Purpose:pki.PurposeBrowserHTTPS, Service:"master"}
+	if serverIP := net.ParseIP(serverName); serverIP != nil {
+		identity.IPAddresses = []string{serverIP.String()}
+	} else {
+		identity.DNSNames = []string{serverName}
+	}
+	if err := identity.Validate(); err != nil {
+		return nil, "", fmt.Errorf("validate Master HTTPS health identity: %w", err)
+	}
+	keyPEM, err := store.ReadMasterKey()
+	if err != nil {
+		return nil, "", fmt.Errorf("read protected Master HTTPS private key: %w", err)
+	}
+	defer zero(keyPEM)
+	certPEM, err := store.ReadMasterCertificate()
+	if err != nil {
+		return nil, "", fmt.Errorf("read protected Master HTTPS certificate: %w", err)
+	}
+	rootsPEM, rootsErr := store.ReadTrustedRoots()
+	var metadata pki.CertificateMetadata
+	selfSigned := false
+	switch {
+	case rootsErr == nil:
+		metadata, err = pki.ValidateIdentityCertificate(certPEM, keyPEM, rootsPEM, identity, now)
+		if err != nil {
+			metadata, err = pki.ValidateSelfSignedBrowserCertificate(certPEM, keyPEM, identity, now)
+			selfSigned = err == nil
+		}
+	case isPKIPathMissing(rootsErr):
+		metadata, err = pki.ValidateSelfSignedBrowserCertificate(certPEM, keyPEM, identity, now)
+		selfSigned = err == nil
+	default:
+		return nil, "", fmt.Errorf("read protected Master HTTPS trust roots: %w", rootsErr)
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("validate the installed Master HTTPS identity for the local readiness probe: %w", err)
+	}
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil || len(pair.Certificate) == 0 {
+		return nil, "", errors.New("installed Master HTTPS certificate/key pair is malformed")
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return nil, "", fmt.Errorf("parse installed Master HTTPS leaf: %w", err)
+	}
+	rootPool := x509.NewCertPool()
+	if selfSigned {
+		rootPool.AddCert(leaf)
+	} else if !rootPool.AppendCertsFromPEM(rootsPEM) {
+		return nil, "", errors.New("installed Master HTTPS trust bundle contains no usable roots")
+	}
+	return &tls.Config{
+		MinVersion:tls.VersionTLS13,
+		MaxVersion:tls.VersionTLS13,
+		CurvePreferences:[]tls.CurveID{tls.X25519MLKEM768},
+		RootCAs:rootPool,
+		ServerName:serverName,
+		NextProtos:[]string{"http/1.1"},
+	}, metadata.FingerprintSHA256, nil
+}
+
+// waitForMasterHealth waits until the HTTPS-only Master health endpoint
+// reports the expected messaging state over a locally pinned connection.
+func waitForMasterHealth(expected string, timeout time.Duration) error {
+	if timeout <= 0 {
+		return errors.New("Master HTTPS health timeout must be positive")
+	}
+	envData, err := readProtectedMasterEnvironment()
+	if err != nil {
+		return err
+	}
+	target, err := masterNATSHTTPSHealthTarget(envData)
+	if err != nil {
+		return err
+	}
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	tlsConfig, expectedFingerprint, err := masterNATSHTTPSHealthTLSConfig(store, target.ServerName, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	dialer := &net.Dialer{Timeout:3*time.Second, KeepAlive:30*time.Second}
+	transport := &http.Transport{
+		Proxy:nil,
+		TLSClientConfig:tlsConfig,
+		DialContext:func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp4", target.DialAddress)
+		},
+		DisableKeepAlives:true,
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Transport:transport,
+		Timeout:3*time.Second,
+		CheckRedirect:func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	deadline := time.Now().Add(timeout)
+	var last string
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, target.URL, nil)
+		if requestErr != nil {
+			last = requestErr.Error()
+		} else {
+			response, doErr := client.Do(request)
+			if doErr != nil {
+				last = doErr.Error()
+			} else {
+				var body struct {
+					Status string `json:"status"`
+					Messaging string `json:"messaging"`
+				}
+				decodeErr := json.NewDecoder(io.LimitReader(response.Body,16<<10)).Decode(&body)
+				closeErr := response.Body.Close()
+				fingerprintMatches := false
+				if response.TLS != nil && len(response.TLS.PeerCertificates) > 0 {
+					sum := sha256.Sum256(response.TLS.PeerCertificates[0].Raw)
+					fingerprintMatches = strings.EqualFold(hex.EncodeToString(sum[:]), expectedFingerprint)
+				}
+				if response.StatusCode == http.StatusOK && decodeErr == nil && closeErr == nil &&
+					body.Status == "ok" && body.Messaging == expected && fingerprintMatches {
+					cancel()
+					return nil
+				}
+				last = fmt.Sprintf("HTTPS %s returned HTTP %d status=%q messaging=%q fingerprint_match=%t decode=%v close=%v",
+					target.URL,response.StatusCode,body.Status,body.Messaging,fingerprintMatches,decodeErr,closeErr)
+			}
+		}
+		cancel()
+		time.Sleep(400*time.Millisecond)
+	}
+	return fmt.Errorf("Master HTTPS health endpoint did not report messaging=%s before timeout: %s", expected,last)
 }
 
 type masterNATSInspection struct {

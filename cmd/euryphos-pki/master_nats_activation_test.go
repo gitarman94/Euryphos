@@ -126,26 +126,30 @@ func TestDecodeMasterNATSActivationRequestRequiresBothFingerprints(t *testing.T)
 	}
 }
 
-func TestMasterAPIHealthURLUsesLoopbackAndConfiguredPort(t *testing.T) {
-	for _, tc := range []struct {
+func TestMasterNATSHTTPSHealthTargetUsesProtectedHTTPSIdentityAndLocalDial(t *testing.T) {
+	cases := []struct {
 		name string
 		env []byte
-		want string
+		wantURL string
+		wantDial string
+		wantName string
 		bad bool
 	}{
-		{name:"default", want:"http://127.0.0.1:80/api/health"},
-		{name:"configured", env:[]byte("EURYPHOS_API_LISTEN=0.0.0.0:18080\n"), want:"http://127.0.0.1:18080/api/health"},
-		{name:"ipv6 listener", env:[]byte("EURYPHOS_API_LISTEN=[::]:18443\n"), want:"http://127.0.0.1:18443/api/health"},
-		{name:"invalid listener", env:[]byte("EURYPHOS_API_LISTEN=not-a-listener\n"), bad:true},
+		{name:"configured DNS identity", env:[]byte("EURYPHOS_HTTPS_LISTEN=192.0.2.20:18443\nEURYPHOS_HTTPS_SERVER_NAME=master.example.test\n"), wantURL:"https://master.example.test:18443/api/health", wantDial:"192.0.2.20:18443", wantName:"master.example.test"},
+		{name:"IP SAN identity", env:[]byte("EURYPHOS_HTTPS_LISTEN=192.0.2.20:443\nEURYPHOS_HTTPS_SERVER_NAME=192.0.2.20\n"), wantURL:"https://192.0.2.20:443/api/health", wantDial:"192.0.2.20:443", wantName:"192.0.2.20"},
+		{name:"invalid listener", env:[]byte("EURYPHOS_HTTPS_LISTEN=not-a-listener\nEURYPHOS_HTTPS_SERVER_NAME=master.example.test\n"), bad:true},
+		{name:"wildcard listener", env:[]byte("EURYPHOS_HTTPS_LISTEN=0.0.0.0:18443\nEURYPHOS_HTTPS_SERVER_NAME=master.example.test\n"), bad:true},
+		{name:"HTTP port prohibited", env:[]byte("EURYPHOS_HTTPS_LISTEN=192.0.2.20:80\nEURYPHOS_HTTPS_SERVER_NAME=master.example.test\n"), bad:true},
+		{name:"missing server identity", env:[]byte("EURYPHOS_HTTPS_LISTEN=192.0.2.20:18443\n"), bad:true},
+		{name:"duplicate listener", env:[]byte("EURYPHOS_HTTPS_LISTEN=192.0.2.20:18443\nEURYPHOS_HTTPS_LISTEN=192.0.2.21:18443\nEURYPHOS_HTTPS_SERVER_NAME=master.example.test\n"), bad:true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := masterAPIHealthURL(tc.env)
-			if tc.bad {
-				if err == nil { t.Fatalf("expected invalid listener to fail, got %q", got) }
-				return
+		t.Run(tc.name,func(t *testing.T){
+			got,err:=masterNATSHTTPSHealthTarget(tc.env)
+			if tc.bad { if err==nil {t.Fatalf("invalid HTTPS health target was accepted: %#v",got)}; return }
+			if err!=nil {t.Fatal(err)}
+			if got.URL!=tc.wantURL || got.DialAddress!=tc.wantDial || got.ServerName!=tc.wantName {
+				t.Fatalf("HTTPS health target=%#v; want URL=%q DialAddress=%q ServerName=%q",got,tc.wantURL,tc.wantDial,tc.wantName)
 			}
-			if err != nil { t.Fatal(err) }
-			if got != tc.want { t.Fatalf("health URL = %q, want %q", got, tc.want) }
 		})
 	}
 }
