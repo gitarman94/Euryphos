@@ -229,8 +229,8 @@ func (a *setupApp) installIntermediatePKI(w http.ResponseWriter, r *http.Request
 		writeSetupPKIError(w, http.StatusServiceUnavailable, fmt.Errorf("persist initial CRL bootstrap intent before remote mutation: %w", err))
 		return
 	}
-	recordUncertain := func(reason string) {
-		_ = a.updateOperation(operationID, func(operation *setupOperation) error {
+	recordUncertain := func(reason string) error {
+		return a.updateOperation(operationID, func(operation *setupOperation) error {
 			operation.Events = appendSetupOperationEvent(
 				operation.Events,
 				time.Now().UTC(),
@@ -240,11 +240,17 @@ func (a *setupApp) installIntermediatePKI(w http.ResponseWriter, r *http.Request
 			return nil
 		})
 	}
+	writeUncertain := func(message, reason string) {
+		if journalErr := recordUncertain(reason); journalErr != nil {
+			writeSetupPKIError(w, http.StatusServiceUnavailable, fmt.Errorf("%s; Setup could not persist the required inspection flag: %w", message, journalErr))
+			return
+		}
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New(message))
+	}
 
 	output, err := runSetupPKIHelper(client, "install-intermediate", useSudo, chain, 64<<10)
 	if err != nil {
-		recordUncertain("the verified SSH helper did not return a confirmed result; no automatic retry was issued.")
-		writeSetupPKIError(w, http.StatusBadGateway, errors.New("intermediate/initial-CRL helper outcome is uncertain; inspect the protected CA chain, CRL and Setup journal before retrying"))
+		writeUncertain("intermediate/initial-CRL helper outcome is uncertain; inspect the protected CA chain, CRL and Setup journal before retrying", "the verified SSH helper did not return a confirmed result; no automatic retry was issued.")
 		return
 	}
 	var result intermediateInstallOutput
@@ -252,24 +258,20 @@ func (a *setupApp) installIntermediatePKI(w http.ResponseWriter, r *http.Request
 		if err == nil {
 			err = errors.New("remote PKI helper did not confirm intermediate installation")
 		}
-		recordUncertain("the helper response was malformed or incomplete; the target must be inspected before retrying.")
-		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote PKI helper returned an invalid intermediate/initial-CRL receipt: %w", err))
+		writeUncertain(fmt.Sprintf("remote PKI helper returned an invalid intermediate/initial-CRL receipt: %v", err), "the helper response was malformed or incomplete; the target must be inspected before retrying.")
 		return
 	}
 	if err := validateSetupInitialCRLReceipt(chain, result.InitialCRL, result.InitialCRLCreated, result.InitialCRLSHA256, time.Now().UTC()); err != nil {
-		recordUncertain("the CRL receipt failed issuer, freshness, number, entry-count or digest validation.")
-		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote PKI helper returned an invalid initial CRL receipt: %w", err))
+		writeUncertain(fmt.Sprintf("remote PKI helper returned an invalid initial CRL receipt: %v", err), "the CRL receipt failed issuer, freshness, number, entry-count or digest validation.")
 		return
 	}
 	inventory, err := a.fetchRemotePKIInventory(client, useSudo)
 	if err != nil {
-		recordUncertain("the helper returned a receipt, but Setup could not independently read back the protected CRL inventory.")
-		writeSetupPKIError(w, http.StatusBadGateway, errors.New("initial CRL was created but its protected inventory readback is unavailable; inspect the target before further operations"))
+		writeUncertain("initial CRL was created but its protected inventory readback is unavailable; inspect the target before further operations", "the helper returned a receipt, but Setup could not independently read back the protected CRL inventory.")
 		return
 	}
 	if err := validateSetupInitialCRLInventory(result.InitialCRL, result.InitialCRLSHA256, inventory, time.Now().UTC()); err != nil {
-		recordUncertain("the independent protected CRL inventory does not match the SSH helper receipt.")
-		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("initial CRL protected inventory verification failed: %w", err))
+		writeUncertain(fmt.Sprintf("initial CRL protected inventory verification failed: %v", err), "the independent protected CRL inventory does not match the SSH helper receipt.")
 		return
 	}
 	completedAt := time.Now().UTC()
