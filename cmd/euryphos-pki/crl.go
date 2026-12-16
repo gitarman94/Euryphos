@@ -99,6 +99,74 @@ func initializeInitialCRL(
 	return metadata, created, crlSHA256(stored), nil
 }
 
+// installIntermediateBundle completes first-install CA publication in
+// crash-safe order: install the matching chain, create/read back the initial
+// CRL, then publish the trusted-root marker. A retry after interruption may
+// resume only while one of the CA publication markers is still absent.
+func installIntermediateBundle(
+	store *pki.ProtectedStore,
+	chain, intermediatePrivateKeyPEM []byte,
+	now time.Time,
+) (pki.RevocationListMetadata, bool, string, error) {
+	var empty pki.RevocationListMetadata
+	if store == nil || len(chain) == 0 || len(chain) > pki.MaxPEMBytes ||
+		len(intermediatePrivateKeyPEM) == 0 || now.IsZero() {
+		return empty, false, "", errors.New("protected PKI store, signed CA chain, intermediate key and validation time are required")
+	}
+
+	root, _, err := pki.ValidateIntermediateBundle(chain, intermediatePrivateKeyPEM, now)
+	if err != nil {
+		return empty, false, "", err
+	}
+	existingChain, chainErr := store.ReadCAChain()
+	if chainErr != nil && !isPKIPathMissing(chainErr) {
+		return empty, false, "", fmt.Errorf("inspect existing CA chain: %w", chainErr)
+	}
+	existingRoots, rootsErr := store.ReadTrustedRoots()
+	if rootsErr != nil && !isPKIPathMissing(rootsErr) {
+		return empty, false, "", fmt.Errorf("inspect existing trust roots: %w", rootsErr)
+	}
+	if chainErr == nil && !bytes.Equal(existingChain, chain) {
+		return empty, false, "", errors.New("a different CA chain is already installed; CA replacement is a separately approved operation")
+	}
+	if rootsErr == nil && !bytes.Equal(existingRoots, root) {
+		return empty, false, "", errors.New("a different trust root is already installed; trust replacement is a separately approved operation")
+	}
+	if chainErr != nil {
+		if err := store.StoreCAChain(chain, intermediatePrivateKeyPEM, now); err != nil {
+			return empty, false, "", fmt.Errorf("publish issuing CA chain: %w", err)
+		}
+	}
+
+	issuerBlock, _ := pem.Decode(chain)
+	if issuerBlock == nil || issuerBlock.Type != "CERTIFICATE" {
+		return empty, false, "", errors.New("validated CA chain no longer contains an issuing intermediate certificate")
+	}
+	issuerCertificatePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuerBlock.Bytes})
+
+	// Missing chain or trust-root markers identify an in-progress first-install
+	// publication. Existing complete CA state with a missing CRL must use the
+	// centrally audited Maintenance recovery path instead.
+	allowInitialCRLCreation := chainErr != nil || rootsErr != nil
+	metadata, created, fingerprint, err := initializeInitialCRL(
+		store, issuerCertificatePEM, intermediatePrivateKeyPEM, now, allowInitialCRLCreation,
+	)
+	if err != nil {
+		return empty, false, "", fmt.Errorf("initialize first-install CRL: %w", err)
+	}
+
+	// Do not publish the trust-root marker until a signed CRL has been stored
+	// and independently read back/validated. If publication is interrupted
+	// before this point, a journaled Setup retry can resume without replacing
+	// the CRL or resetting its number/revocation set.
+	if rootsErr != nil {
+		if err := store.StoreTrustedRoots(root, now); err != nil {
+			return empty, false, "", fmt.Errorf("publish trust root after initial CRL verification: %w", err)
+		}
+	}
+	return metadata, created, fingerprint, nil
+}
+
 // crlSHA256 returns the digest of the exact protected CRL bytes.
 func crlSHA256(crlPEM []byte) string {
 	digest := sha256.Sum256(crlPEM)
