@@ -181,6 +181,11 @@ post_expect() {
   api POST "$path" "$body" "$limit"
   [[ "$CODE" == "$expected" ]] || fail "$path returned HTTP $CODE, expected $expected"
 }
+get_expect() {
+  local expected="$1" path="$2" limit="${3:-60}"
+  api GET "$path" "" "$limit"
+  [[ "$CODE" == "$expected" ]] || fail "$path returned HTTP $CODE, expected $expected"
+}
 get_status() { api GET /api/status; }
 
 # Establish SSH, display the host fingerprint, explicitly approve it, then keep
@@ -298,14 +303,16 @@ MASTER_FP="$(issue_service_certificate "$MASTER_IDENTITY")"
 AUTH_FP="$(issue_service_certificate "$AUTH_IDENTITY")"
 [[ "$NATS_FP" =~ ^[[:xdigit:]]{64}$ && "$MASTER_FP" =~ ^[[:xdigit:]]{64}$ && "$AUTH_FP" =~ ^[[:xdigit:]]{64}$ ]] || fail "Setup PKI issuance returned an invalid NATS, Master or auth-responder fingerprint"
 
-# Initial CRL creation is the one remaining bootstrap gap: the Setup refresh
-# endpoint requires the central Maintenance audit handoff, which does not exist
-# on a brand-new installation. Use the installed root-owned helper for this
-# one-time clean-install initialization; the normal Setup API remains mandatory
-# for existing-deployment refresh and revocation audit.
-CRL="$("/opt/euryphos/current/euryphos-pki" ensure-crl)"
-jq -e '(.number | tostring) == "1" and .revoked_count == 0' <<<"$CRL" >/dev/null || fail "clean-install PKI helper did not create the expected initial CRL"
-echo "[setup-ci] PASS: Setup created the offline root, target-held intermediate, and NATS/Master/auth service certificates; clean-install initial CRL seeded by the protected PKI helper."
+# Initial CRL #1 is created as part of the verified Setup install-intermediate
+# operation. Setup journals the operation locally before SSH mutation and
+# verifies the returned issuer, freshness, empty revocation set and file hash.
+# This bootstrap is available only on a journaled first install; existing-
+# deployment refresh and revocation continue to require central Maintenance
+# audit through POST /api/pki/ensure-crl.
+jq -e '.installed == true and .initial_crl.number == "1" and .initial_crl.revoked_count == 0 and .initial_crl_created == true and (.initial_crl_sha256 | test("^[[:xdigit:]]{64}$"))' "$RESPONSE" >/dev/null || fail "Setup did not verify the clean-install initial CRL receipt"
+get_expect 200 /api/pki/crl
+jq -e '.status == "current" and .number == "1" and .revoked_count == 0 and .refresh_available == false' "$RESPONSE" >/dev/null || fail "Setup's remote PKI inventory did not confirm the initial signed CRL"
+echo "[setup-ci] PASS: Setup installed the intermediate and bootstrapped/inspected the signed initial CRL through its verified SSH workflow."
 ID_REQUEST="$(jq -cn --argjson id "$IDENTITY" '{service:$id.service,purpose:$id.purpose,deployment_id:$id.deployment_id,node_id:$id.node_id,dns_names:$id.dns_names,ip_addresses:$id.ip_addresses}')"
 post_expect 200 /api/pki/configure-nats "$ID_REQUEST"
 jq -e '.ready==true and .config_path=="/etc/euryphos/nats/nats.conf" and .listen=="127.0.0.1:4222" and .service_started==false and .authentication=="mutual_tls_uri_san_mapping" and .websocket_authentication=="mutual_tls_uri_san_mapping"' "$RESPONSE" >/dev/null || fail "Setup NATS configuration receipt is invalid"
