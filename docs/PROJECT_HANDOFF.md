@@ -11,29 +11,23 @@
 - [Installer Runbook](INSTALLER_OPERATOR_RUNBOOK.md): detailed host qualification procedure; DRAFT, not authorized for owner or production execution.
 - Server PR #192 and its CI runs: implementation and current automated evidence. GitHub issues own their individual acceptance criteria.
 
-## Immediate priority — finish the installer recovery gate
+## Immediate priority — installer CI passed; review and host qualification remain
 
-**Active implementation:** [Server PR #192](https://github.com/gitarman94/Euryphos/pull/192), branch `p0a-installer-serialization`, stacked on PR #190.  
-**Last implementation commit:** `0f12d92f66497d889df254a1cf99342cdb58f341`. The PR link is authoritative for the live branch head because documentation-only commits follow this code change.
+**Active implementation:** [Server PR #192](https://github.com/gitarman94/Euryphos/pull/192), branch `p0a-installer-serialization`, stacked on Setup/PQC PR #190.
+**Latest implementation code:** `0f12d92f66497d889df254a1cf99342cdb58f341`.
+**Latest PR branch head:** `ae9134c0b49a451d6cf3d5429f6e06909b2047ec` (documentation synchronization after the code commit).
 
-The supported increment is one Linux host running Euryphos Master, embedded SQLite and mandatory co-located NATS. The regular Setup-over-SSH first-install path—including Setup-driven offline CA/intermediate/service issuance, initial CRL #1 bootstrap and verification, NATS/Master mTLS activation, readiness and first-administrator gating—passed in the previous exact-head Debian 13/systemd container run (`addf6dbc`). Do not generalize that result to native-host acceptance.
+The supported P0-A increment remains one Linux host running Master, embedded SQLite and mandatory co-located NATS. The exact PR-head push workflow [#49918920369](https://github.com/gitarman94/Euryphos/actions/runs/49918920369) passed all 11 jobs, including Go tests/vet, supply-chain validation, seven minimal-image prerequisite jobs, strict OpenSSH 10.6p1 hybrid/composite interoperability, and the production Debian 13/systemd installer integration. The paired live pinned-NATS integration [#49918931865](https://github.com/gitarman94/Euryphos/actions/runs/49918931865) also passed. The duplicate PR-triggered Go run [#49918931866](https://github.com/gitarman94/Euryphos/actions/runs/49918931866) was cancelled; the exact same head's push validation passed.
 
-**Next blocking task:** complete exact-head validation of the new SSH-loss-during-install recovery test. The previous run's fault injection killed a per-session worker, not the TCP connection; Setup therefore remained connected and correctly did not quarantine the operation. The current harness now resets the exact loopback SSH TCP connection with `ss -K` and verifies that the established connection is gone before checking recovery. The previous Go run also found a test diagnostic mismatch; the expected message is corrected. Current-head CI must prove both changes before this gate is accepted.
-
-Required assertions in that scenario:
-1. Setup detects the dead SSH transport and reports disconnected.
-2. The durable operation is `needs_inspection`; the plan is not replayable.
-3. Read-only inspection refuses to classify the host while the remote installer process is still active.
-4. Setup reconnects only to the same host, port, account and previously approved composite host-key fingerprint.
-5. After the remote process exits, read-only inspection returns a validated `clean`, `installed` or `partial` disposition; partial state remains blocked.
+The production integration exercised the complete pinned Setup-over-verified-SSH first-install: Master + SQLite + staged NATS, Setup-managed offline CA/intermediate/service issuance, signed initial CRL #1 bootstrap and independent protected-inventory/hash verification, fingerprint-confirmed NATS/Master mTLS activation, readiness and first-admin gating. It also passed activation failure/lost-response/helper-interruption recovery, live TCP SSH-session loss detection, durable `needs_inspection`, active-installer inspection blocking, exact approved-host-key reconnect and read-only clean recovery. These results are privileged Debian 13/systemd **container CI**, not full-system host qualification.
 
 ## Current repository state
 
-- PR #192 is open and draft. Use the linked PR for its live head; the latest implementation code is the commit above and the subsequent branch commits reconcile documentation.
-- Latest-head Go validation: pending at handoff update time.
-- Latest-head live NATS/Agent integration: in progress at handoff update time.
-- On the preceding completed head `addf6dbc`, live NATS/Agent integration passed. Go validation failed on the scanner regression's expected diagnostic text. The production Debian 13/systemd installer transaction and normal Setup-over-SSH first-install path passed; the added SSH-loss scenario failed because the harness had not reset the TCP connection.
-- The current head contains the diagnostic correction and targeted TCP reset/connection-state assertion. Do not report these newest changes as passed until the exact-head jobs complete.
+- PR #192 remains open/draft and stacked on PR #190; it is not merged or authorized for operator/production execution.
+- The previous outstanding source/CI blocker (SSH transport-loss detection and active-installer recovery guard) is now passed on the exact PR head. No further P0-A implementation blocker is identified by the current CI evidence.
+- PR #190 remains a prerequisite for the stack. Do not merge or advance the dependent work independently of its review/acceptance.
+- The qualification runbook remains DRAFT. Independent maintainer review and explicit runbook approval are still required before owner-workstation or disposable-host execution.
+- Hosted CI results do not establish full-system systemd/SELinux-Enforcing, reboot, native distro lifecycle or owner-workstation trust qualification.
 
 ## Remaining acceptance gates
 
@@ -79,11 +73,6 @@ Start from live branch/PR state. Follow the backlog order. Implement one coheren
 
 
 
-## Current installer implementation status — 2026-12-16
+## Installer implementation status — 2026-12-16
 
-- The Setup-over-SSH harness now drives the actual pinned Setup executable and strict OpenSSH 10.6p1 target. It approves and checks the composite host key, hybrid KEX, composite user signature, same-source commit pin and independently verified installer SHA-256.
-- Setup itself now creates the offline root, target-held intermediate CSR, signs/installs the intermediate, issues NATS/Master/NATS-auth service identities, and bootstraps CRL #1 only during the journaled first-install intermediate publication. Setup validates the signed receipt and independently compares the protected CRL inventory/hash. The regular existing-deployment CRL refresh/revocation path remains Maintenance-audited.
-- The previous exact-head regular Setup-over-SSH path passed through NATS/Master activation, readiness and first-admin gating. The new unexpected-SSH-loss recovery scenario is not yet accepted: the prior fault injection did not reset the TCP transport. The current branch uses a targeted TCP reset and fail-closed active-installer inspection; exact-head CI is pending.
-- NATS/Master activation journals and systemd pre-start restart recovery have integration coverage. These are container restart tests, not proof of an actual VM reboot.
-- The installer status, scanner and test coverage are documented in [Implementation Backlog](IMPLEMENTATION_BACKLOG.md). Preserve tests and failure evidence; do not treat comments or test names as acceptance evidence.
-
+P0-A's automated implementation checkpoint is green on PR head `ae9134c0b49a451d6cf3d5429f6e06909b2047ec`: [exact-head push CI #49918920369](https://github.com/gitarman94/Euryphos/actions/runs/49918920369) and [live pinned-NATS integration #49918931865](https://github.com/gitarman94/Euryphos/actions/runs/49918931865). The normal first-install, CRL bootstrap, NATS/Master readiness, durable activation recovery, actual TCP SSH loss and exact-host read-only recovery assertions passed in the privileged Debian 13/systemd container job. Keep the host/review gates above open.
