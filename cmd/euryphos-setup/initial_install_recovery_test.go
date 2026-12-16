@@ -507,8 +507,8 @@ func TestInitialInstallArtifactInspectionBlocksAnActiveInstallerProcess(t *testi
 		t.Skip("procfs is unavailable")
 	}
 
-	const startMarker = "# BEGIN active Setup first-install process guard"
-	const endMarker = "# END active Setup first-install process guard"
+	const startMarker = "# BEGIN active Setup bootstrap process guard"
+	const endMarker = "# END active Setup bootstrap process guard"
 	start := strings.Index(initialInstallArtifactsScript, startMarker)
 	end := strings.Index(initialInstallArtifactsScript, endMarker)
 	if start < 0 || end <= start {
@@ -545,7 +545,7 @@ func TestInitialInstallArtifactInspectionBlocksAnActiveInstallerProcess(t *testi
 
 	check := exec.Command(bash, "-c", guard)
 	output, err := check.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "installer process is still active") {
+	if err == nil || !strings.Contains(string(output), "bootstrap script is still running") {
 		t.Fatalf("artifact scanner did not fail closed for a running installer: err=%v output=%s", err, output)
 	}
 }
