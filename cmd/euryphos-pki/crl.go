@@ -4,6 +4,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -21,6 +23,83 @@ import (
 type crlMutationRequest struct {
 	SerialNumbers []string `json:"serial_numbers"`
 	ReasonCode int `json:"reason_code"`
+}
+
+// initializeInitialCRL is the clean-install-only CRL bootstrap used by
+// install-intermediate. It creates CRL #1 with no revoked entries only when
+// the protected CRL file is absent. Existing current CRLs are returned
+// read-only; stale, malformed or otherwise invalid CRLs are never refreshed
+// or replaced by this bootstrap path.
+func initializeInitialCRL(
+	store *pki.ProtectedStore,
+	issuerCertificatePEM, issuerPrivateKeyPEM []byte,
+	now time.Time,
+) (pki.RevocationListMetadata, bool, string, error) {
+	var empty pki.RevocationListMetadata
+	if store == nil || len(issuerCertificatePEM) == 0 || len(issuerPrivateKeyPEM) == 0 || now.IsZero() {
+		return empty, false, "", errors.New("protected PKI store, CRL issuer, issuer key and validation time are required")
+	}
+
+	stored, readErr := store.ReadCertificateRevocationList()
+	created := false
+	if readErr == nil {
+		metadata, inspectErr := pki.InspectCertificateRevocationList(issuerCertificatePEM, stored, now)
+		if inspectErr != nil {
+			if previous, previousErr := pki.InspectCertificateRevocationListForUpdate(issuerCertificatePEM, stored, now); previousErr == nil && !previous.NextUpdate.After(now) {
+				return empty, false, "", errors.New("existing CRL is stale; clean-install bootstrap will not refresh it; use the centrally audited Maintenance refresh workflow")
+			}
+			return empty, false, "", fmt.Errorf("existing CRL is invalid; clean-install bootstrap will not replace it: %w", inspectErr)
+		}
+		return metadata, false, crlSHA256(stored), nil
+	}
+	if !isPKIPathMissing(readErr) {
+		return empty, false, "", fmt.Errorf("inspect protected CRL before initial bootstrap: %w", readErr)
+	}
+
+	candidate, err := pki.CreateCertificateRevocationList(
+		issuerCertificatePEM,
+		issuerPrivateKeyPEM,
+		nil,
+		big.NewInt(1),
+		now.Add(-time.Minute),
+		now.Add(7*24*time.Hour),
+	)
+	if err != nil {
+		return empty, false, "", fmt.Errorf("create initial empty CRL: %w", err)
+	}
+	if err := store.StoreCertificateRevocationList(candidate, now); err != nil {
+		// A concurrent Setup retry may have won the no-replace create. Accept
+		// only the protected, current CRL it left behind; never overwrite it.
+		stored, readErr = store.ReadCertificateRevocationList()
+		if readErr != nil {
+			return empty, false, "", fmt.Errorf("store initial CRL: %w (inspect after failed create: %v)", err, readErr)
+		}
+		metadata, inspectErr := pki.InspectCertificateRevocationList(issuerCertificatePEM, stored, now)
+		if inspectErr != nil {
+			return empty, false, "", fmt.Errorf("initial CRL create collided with an invalid protected CRL: %w", inspectErr)
+		}
+		return metadata, false, crlSHA256(stored), nil
+	}
+
+	stored, err = store.ReadCertificateRevocationList()
+	if err != nil {
+		return empty, false, "", fmt.Errorf("read back initial protected CRL after publication: %w", err)
+	}
+	metadata, err := pki.InspectCertificateRevocationList(issuerCertificatePEM, stored, now)
+	if err != nil {
+		return empty, false, "", fmt.Errorf("validate initial protected CRL after publication: %w", err)
+	}
+	if metadata.Number != "1" || metadata.RevokedCount != 0 {
+		return empty, false, "", errors.New("newly initialized CRL is not number 1 with an empty revocation set")
+	}
+	created = true
+	return metadata, created, crlSHA256(stored), nil
+}
+
+// crlSHA256 returns the digest of the exact protected CRL bytes.
+func crlSHA256(crlPEM []byte) string {
+	digest := sha256.Sum256(crlPEM)
+	return hex.EncodeToString(digest[:])
 }
 
 // runEnsureCRL creates or refreshes the protected certificate revocation list.
