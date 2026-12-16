@@ -813,6 +813,7 @@ func (a *setupApp) configureNATS(w http.ResponseWriter, r *http.Request) {
 		ConfigPath      string   `json:"config_path"`
 		Listen          string   `json:"listen"`
 		Authentication       string   `json:"authentication"`
+		WebsocketAuthentication string `json:"websocket_authentication"`
 		WebsocketListen      string   `json:"websocket_listen"`
 		WebsocketURL         string   `json:"websocket_url"`
 		WebsocketExposure    string   `json:"websocket_exposure"`
@@ -825,6 +826,7 @@ func (a *setupApp) configureNATS(w http.ResponseWriter, r *http.Request) {
 	}
 	if !result.Ready || result.ConfigPath != "/etc/euryphos/nats/nats.conf" ||
 		result.Listen != "127.0.0.1:4222" || result.Authentication != "mutual_tls_uri_san_mapping" ||
+		result.WebsocketAuthentication != "mutual_tls_uri_san_mapping" ||
 		result.WebsocketListen != expectedWSSListen ||
 		result.WebsocketURL != "wss://" + identity.DNSNames[0] ||
 		result.WebsocketExposure != "direct_nats_tls" ||

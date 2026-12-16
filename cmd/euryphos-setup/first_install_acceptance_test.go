@@ -1016,3 +1016,70 @@ func TestFirstInstallAcceptanceRequiresInspectionAfterRemoteInstallerFailure(t *
 		t.Fatal("failed installation must remain inspection-gated until a new reviewed operation is created")
 	}
 }
+
+func TestConfigureNATSValidatesInternalAndWebsocketAuthenticationReceipt(t *testing.T) {
+	request := setupPKIServiceIdentityRequest{
+		Service: "nats", Purpose: pki.PurposeInternalServiceServer,
+		DeploymentID: "deployment-01", NodeID: "master-01",
+		DNSNames: []string{"nats.euryphos.invalid"},
+		IPAddresses: []string{"127.0.0.1", "192.0.2.10"},
+	}
+	identity, err := setupNATSActivationIdentity(request)
+	if err != nil {
+		t.Fatalf("build NATS service identity: %v", err)
+	}
+	websocketListen, err := natsconfig.AgentWSSListenAddress(identity)
+	if err != nil {
+		t.Fatalf("derive expected WSS listen address: %v", err)
+	}
+	validReceipt := map[string]any{
+		"ready": true,
+		"config_path": "/etc/euryphos/nats/nats.conf",
+		"listen": "127.0.0.1:4222",
+		"authentication": "mutual_tls_uri_san_mapping",
+		"websocket_authentication": "mutual_tls_uri_san_mapping",
+		"websocket_listen": websocketListen,
+		"websocket_url": "wss://" + identity.DNSNames[0],
+		"websocket_exposure": "direct_nats_tls",
+		"allowed_subjects": []string{"euryphos.v1.health.probe"},
+		"service_started": false,
+	}
+	for _, test := range []struct {
+		name string
+		mutate func(map[string]any)
+		wantStatus int
+	}{
+		{name: "valid strict receipt", wantStatus: http.StatusOK},
+		{name: "missing websocket authentication", wantStatus: http.StatusBadGateway, mutate: func(v map[string]any) {
+			delete(v, "websocket_authentication")
+		}},
+		{name: "non-mTLS websocket authentication", wantStatus: http.StatusBadGateway, mutate: func(v map[string]any) {
+			v["websocket_authentication"] = "token"
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			receipt := make(map[string]any, len(validReceipt))
+			for key, value := range validReceipt { receipt[key] = value }
+			if test.mutate != nil { test.mutate(receipt) }
+			receiptJSON, err := json.Marshal(receipt)
+			if err != nil { t.Fatal(err) }
+			fixture := &firstInstallSSHFixture{natsConfigReceipt: string(receiptJSON)}
+			app, target, _ := newFirstInstallAcceptanceApp(t, fixture)
+			target.state.ExistingInstallation = true
+			requestJSON, err := json.Marshal(request)
+			if err != nil { t.Fatal(err) }
+			response := invokeFirstInstallHandler(app, "/api/pki/configure-nats", app.configureNATS, requestJSON)
+			if response.Code != test.wantStatus {
+				t.Fatalf("configure NATS status = %d, want %d: %s", response.Code, test.wantStatus, response.Body.String())
+			}
+			if test.wantStatus == http.StatusOK {
+				var decoded map[string]any
+				if err := json.Unmarshal(response.Body.Bytes(), &decoded); err != nil { t.Fatal(err) }
+				if decoded["websocket_authentication"] != "mutual_tls_uri_san_mapping" {
+					t.Fatalf("successful response omitted the verified WSS authentication mode: %#v", decoded)
+				}
+			}
+		})
+	}
+}
+
