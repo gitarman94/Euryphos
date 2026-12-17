@@ -175,7 +175,7 @@ func TestInitialSetupPKICRLBootstrapCapabilityRequiresNoAdministratorAndMasterTa
 		"admin-test", "admin-test", "Admin", "test-hash", "admin", 1, now, now); err != nil {
 		t.Fatal(err)
 	}
-	response := callInitialSetupCapability(handler, "127.0.0.1:50222", initialSetupTestCapabilityRequest("0123456789abcdef0123456789abcdef"))
+	response := callInitialSetupCapability(handler, "127.0.0.1:50222", initialSetupRequestWithProof(t, server, "0123456789abcdef0123456789abcdef"))
 	if response.Code != http.StatusConflict {
 		t.Fatalf("capability issuance after administrator creation status=%d want=409", response.Code)
 	}
