@@ -90,15 +90,15 @@ func validatePendingInitialSetupPKIAuditReceipts(
 	tx *sql.Tx,
 	operationID, deploymentID, masterNodeID, targetHost, hostKeyFingerprint string,
 ) (started bool, completed bool, err error) {
-	rows, err := tx.Query("SELECT phase,payload_json,actor_id,deployment_id,master_node_id FROM setup_pki_audit_receipts WHERE operation_id=? ORDER BY recorded_at,event_id", operationID)
+	rows, err := tx.Query("SELECT event_id,phase,payload_json,actor_id,deployment_id,master_node_id FROM setup_pki_audit_receipts WHERE operation_id=? ORDER BY recorded_at,event_id", operationID)
 	if err != nil {
 		return false, false, err
 	}
 	defer rows.Close()
 	events := make(map[string]maintenancePKIAuditEvent, 2)
 	for rows.Next() {
-		var phase, payload, actorID, receiptDeploymentID, receiptMasterNodeID string
-		if err := rows.Scan(&phase, &payload, &actorID, &receiptDeploymentID, &receiptMasterNodeID); err != nil {
+		var storedEventID, phase, payload, actorID, receiptDeploymentID, receiptMasterNodeID string
+		if err := rows.Scan(&storedEventID, &phase, &payload, &actorID, &receiptDeploymentID, &receiptMasterNodeID); err != nil {
 			return false, false, err
 		}
 		if len(events) >= 3 || actorID != "initial-setup" ||
@@ -113,7 +113,7 @@ func validatePendingInitialSetupPKIAuditReceipts(
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&event); err != nil || decoder.Decode(new(any)) != io.EOF ||
 			validateMaintenancePKIAuditEvent(event) != nil || event.Phase != phase ||
-			event.OperationID != operationID || event.Action != "crl.initialization" ||
+			event.EventID != storedEventID || event.OperationID != operationID || event.Action != "crl.initialization" ||
 			event.TargetHost != targetHost || event.HostKeyFingerprint != hostKeyFingerprint ||
 			event.PriorCRLNumber != "0" {
 			return false, false, errors.New("initial Setup CRL audit receipt binding is invalid")

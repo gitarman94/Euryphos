@@ -313,6 +313,27 @@ func TestInitialSetupPKICRLBootstrapCapabilityReauthorizesOnlySameOperationAndBi
 }
 
 
+
+func TestInitialSetupPKICRLBootstrapReauthorizationRejectsReceiptColumnPayloadMismatch(t *testing.T) {
+	server, handler, db := setupHandoffTestServer(t)
+	defer db.Close()
+	operationID := "fedcba9876543210fedcba9876543210"
+	token := issueInitialSetupCapability(t, server, handler, operationID)
+	started := initialSetupCRLAuditEvent(operationID, "started", "started")
+	if response := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", token, started); response.Code != http.StatusOK {
+		t.Fatalf("initial audit start status=%d: %s", response.Code, response.Body.String())
+	}
+	if _, err := db.Exec("UPDATE setup_pki_audit_receipts SET event_id=? WHERE event_id=?",
+		started.EventID+"-tampered", started.EventID); err != nil {
+		t.Fatal(err)
+	}
+	freshProof := reissueInitialSetupProof(t, server, operationID)
+	response := callInitialSetupCapability(handler, "127.0.0.1:50222", freshProof)
+	if response.Code != http.StatusConflict {
+		t.Fatalf("Master reauthorized a capability when stored receipt event_id disagreed with its payload: status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
 func TestInitialSetupPKICRLBootstrapReauthorizesAfterUnknownResultReconciliation(t *testing.T) {
 	server, handler, db := setupHandoffTestServer(t)
 	defer db.Close()
