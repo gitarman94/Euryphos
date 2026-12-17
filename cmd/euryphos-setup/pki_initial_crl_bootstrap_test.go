@@ -279,3 +279,46 @@ func TestParseInitialSetupCapabilityResponse(t *testing.T) {
 		}
 	})
 }
+
+func TestDecodeSetupPKIBootstrapCapabilityAcceptsExplicitDuplicateField(t *testing.T) {
+	now := time.Date(2026, 12, 17, 15, 0, 0, 0, time.UTC)
+	operationID := "0123456789abcdef0123456789abcdef"
+	manifest := setupDeploymentManifest{
+		SchemaVersion: 1,
+		DeploymentID: "deployment-test",
+		MasterNodeID: "master-test",
+		Nodes: []setupDeploymentNode{{ID: "master-test", Hostname: "master.example.test"}},
+	}
+	for _, duplicate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("duplicate_%t", duplicate), func(t *testing.T) {
+			payload, err := json.Marshal(map[string]any{
+				"status": "issued",
+				"token": strings.Repeat("a", 64),
+				"operation_id": operationID,
+				"deployment_id": manifest.DeploymentID,
+				"master_node_id": manifest.MasterNodeID,
+				"created_at": now.Format(time.RFC3339Nano),
+				"expires_at": now.Add(2*time.Minute).Format(time.RFC3339Nano),
+				"duplicate": duplicate,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoder := json.NewDecoder(strings.NewReader(string(payload)))
+			decoder.DisallowUnknownFields()
+			var capability setupPKIBootstrapCRLCapability
+			if err := decoder.Decode(&capability); err != nil {
+				t.Fatalf("Master capability response rejected: %v", err)
+			}
+			if err := decoder.Decode(new(any)); err != io.EOF {
+				t.Fatalf("Master capability response trailing data: %v", err)
+			}
+			if capability.Duplicate != duplicate {
+				t.Fatalf("duplicate=%t want=%t", capability.Duplicate, duplicate)
+			}
+			if err := validateSetupPKIBootstrapCRLCapability(capability, operationID, manifest, now); err != nil {
+				t.Fatalf("valid Master capability rejected: %v", err)
+			}
+		})
+	}
+}
