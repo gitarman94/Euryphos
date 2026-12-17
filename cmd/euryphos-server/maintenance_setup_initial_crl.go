@@ -186,8 +186,6 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 	}
 	createdAt := now.Format(time.RFC3339Nano)
 	expiresText := now.Add(initialSetupPKICRLBootstrapTTL).Format(time.RFC3339Nano)
-	createdAt := now.Format(time.RFC3339Nano)
-	expiresText := now.Add(initialSetupPKICRLBootstrapTTL).Format(time.RFC3339Nano)
 
 	if _, err := tx.ExecContext(r.Context(), "INSERT INTO setup_pki_bootstrap_crl_capabilities "+
 		"(deployment_id,token_hash,operation_id,master_node_id,target_host,host_key_fingerprint,created_at,expires_at) "+
