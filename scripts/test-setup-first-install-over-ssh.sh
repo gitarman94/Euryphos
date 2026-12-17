@@ -584,10 +584,18 @@ curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" 
   --output "$WORK/setup-recovery.html" "$BASE/"
 TOKEN="$(sed -n 's/.*const setupToken="\([[:xdigit:]]\{64\}\)";.*/\1/p' "$WORK/setup-recovery.html" | head -1)"
 [[ "$TOKEN" =~ ^[[:xdigit:]]{64}$ ]] || fail "restarted Setup request token was not embedded in the UI"
-post_expect 202 /api/connect "$CONNECT"
+api POST /api/connect "$CONNECT"
+[[ "$CODE" == "200" || "$CODE" == "202" ]] || fail "restarted Setup SSH reconnect returned HTTP $CODE, expected verified-connected 200 or first-contact approval 202"
 RECOVERY_PRESENTED_FP="$(jq -er '.target.fingerprint' "$RESPONSE")"
 [[ "$RECOVERY_PRESENTED_FP" == "$HOST_FP" ]] || fail "restarted Setup presented a different SSH host fingerprint"
-post_expect 200 /api/trust-host-key "$(jq -cn --arg fingerprint "$RECOVERY_PRESENTED_FP" '{fingerprint:$fingerprint}')"
+if [[ "$CODE" == "202" ]]; then
+  jq -e --arg fingerprint "$HOST_FP" '.status == "host_key_confirmation_required" and .target.fingerprint == $fingerprint and .target.needs_trust == true' "$RESPONSE" >/dev/null ||
+    fail "restarted Setup did not present the exact untrusted host key for explicit approval"
+  post_expect 200 /api/trust-host-key "$(jq -cn --arg fingerprint "$RECOVERY_PRESENTED_FP" '{fingerprint:$fingerprint}')"
+else
+  jq -e --arg fingerprint "$HOST_FP" '.status == "connected" and .target.connected == true and .target.fingerprint == $fingerprint' "$RESPONSE" >/dev/null ||
+    fail "restarted Setup did not reconnect to the previously approved exact SSH host key"
+fi
 get_expect 200 /api/pki/crl
 jq -e '.status=="not_initialized" and .audit_recovery_required==true and (.audit_recovery_operation_id | test("^[[:xdigit:]]{32}$"))' "$RESPONSE" >/dev/null ||
   fail "restarted Setup did not recover the original pending initial-CRL journal entry"
