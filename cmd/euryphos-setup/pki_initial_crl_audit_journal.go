@@ -275,9 +275,15 @@ func (s *setupPKIBootstrapCRLAuditJournalStore) upsert(record setupPKIBootstrapC
 		}
 		switch {
 		case prior.ResultEvent == nil && record.ResultEvent != nil:
-			if prior.State != "started" || record.State != "result_pending" ||
-				record.ResultEvent.Phase != "result" {
-				return errors.New("initial-CRL result event cannot be added before the accepted start receipt")
+			ordinaryResult := prior.State == "started" && record.State == "result_pending" &&
+				record.ResultEvent.Phase == "result"
+			directLostResultReconciliation := prior.State == "started" &&
+				record.State == "reconciliation_pending" &&
+				record.ResultEvent.Phase == "reconciled" &&
+				record.ResultEvent.Outcome == "success" &&
+				validPositiveDecimal(record.ResultEvent.ResultCRLNumber)
+			if !ordinaryResult && !directLostResultReconciliation {
+				return errors.New("initial-CRL result event must follow the accepted start receipt and use a valid result or lost-result reconciliation")
 			}
 		case prior.ResultEvent != nil && record.ResultEvent == nil:
 			return errors.New("durable initial-CRL result event cannot be removed")
