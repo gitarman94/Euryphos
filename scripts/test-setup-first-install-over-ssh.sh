@@ -347,7 +347,7 @@ if [[ "$FAULT_INJECTION" == "ssh-loss" ]]; then
 
   INSPECTION_REQUEST="$(jq -cn --arg id "$PLAN_ID" '{operation_id:$id}')"
   api POST /api/inspect-initial-install "$INSPECTION_REQUEST" 180
-  if [[ "$CODE" == 502 ]] && jq -e '.error | contains("installer process is still active")' "$RESPONSE" >/dev/null; then
+  if [[ "$CODE" == 502 ]] && jq -e '.error | contains("Setup bootstrap script process is still active")' "$RESPONSE" >/dev/null; then
     echo "[setup-ci] PASS: read-only recovery refused to inspect while the remote installer process remained active."
     INSTALLER_STOPPED=0
     for _ in $(seq 1 600); do
