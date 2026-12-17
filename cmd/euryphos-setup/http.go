@@ -206,7 +206,12 @@ export trust_bundle https_port url_host connect_to
 // command string and curl's process arguments. The shared command cleanup trap
 // removes the config file on success, failure or signal.
 func remoteMasterHTTPSCommandWithBearer(curlCommand string) string {
-	authorizationPrelude := `authorization_file="$(mktemp /dev/shm/euryphos-authorization.XXXXXX)"
+	authorizationPrelude := `[ -d /dev/shm ] && [ ! -L /dev/shm ] || { echo "Private HTTPS authorization tmpfs is unavailable" >&2; exit 48; }
+authorization_fs="$(stat -f -c %T /dev/shm 2>/dev/null)" || { echo "Cannot verify HTTPS authorization filesystem" >&2; exit 49; }
+[ "$authorization_fs" = "tmpfs" ] || { echo "HTTPS authorization storage is not tmpfs" >&2; exit 50; }
+authorization_owner="$(stat -c %u /dev/shm 2>/dev/null)" || { echo "Cannot verify HTTPS authorization directory owner" >&2; exit 51; }
+[ "$authorization_owner" = "0" ] || { echo "HTTPS authorization directory is not root-owned" >&2; exit 52; }
+authorization_file="$(mktemp /dev/shm/euryphos-authorization.XXXXXX)"
 chmod 0600 "$authorization_file"
 IFS= read -r authorization_token || { echo "Missing HTTPS bearer credential" >&2; exit 45; }
 case "$authorization_token" in
