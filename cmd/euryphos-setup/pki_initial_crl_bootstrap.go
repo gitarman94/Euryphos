@@ -36,6 +36,7 @@ type setupPKIBootstrapCRLAuditState struct {
 // pre-administrator capability over the verified SSH and Master HTTPS path.
 func requestInitialSetupPKICRLBootstrapCapability(
 	client *ssh.Client,
+	useSudo bool,
 	operationID string,
 	target targetState,
 	manifest setupDeploymentManifest,
@@ -47,10 +48,32 @@ func requestInitialSetupPKICRLBootstrapCapability(
 	if err := manifest.validate(); err != nil {
 		return capability, fmt.Errorf("validate the remote deployment manifest: %w", err)
 	}
+	proofRequest, err := json.Marshal(map[string]string{
+		"operation_id": operationID,
+		"target_host": target.Host,
+		"host_key_fingerprint": target.Fingerprint,
+	})
+	if err != nil {
+		return capability, err
+	}
+	proofOutput, err := runSetupPKIHelper(client, "authorize-initial-setup-crl", useSudo, proofRequest, 16<<10)
+	if err != nil {
+		return capability, fmt.Errorf("obtain privileged initial-CRL authorization over verified SSH: %w", err)
+	}
+	var proof pki.SetupBootstrapProof
+	proofDecoder := json.NewDecoder(bytes.NewReader(proofOutput))
+	proofDecoder.DisallowUnknownFields()
+	if err := proofDecoder.Decode(&proof); err != nil || proofDecoder.Decode(new(any)) != io.EOF {
+		return capability, errors.New("the privileged PKI helper returned an invalid initial-CRL proof")
+	}
+	if err := validateSetupPKIBootstrapProof(proof, operationID, target, time.Now().UTC()); err != nil {
+		return capability, err
+	}
 	payload, err := json.Marshal(map[string]string{
 		"operation_id": operationID,
 		"target_host": target.Host,
 		"host_key_fingerprint": target.Fingerprint,
+		"proof_token": proof.Token,
 	})
 	if err != nil {
 		return capability, err
@@ -71,6 +94,19 @@ func requestInitialSetupPKICRLBootstrapCapability(
 		return setupPKIBootstrapCRLCapability{}, err
 	}
 	return capability, nil
+}
+
+// validateSetupPKIBootstrapProof binds the helper's short-lived proof to the
+// exact verified SSH peer and initial-CRL operation.
+func validateSetupPKIBootstrapProof(proof pki.SetupBootstrapProof, operationID string, target targetState, now time.Time) error {
+	if now.IsZero() || proof.Status != "authorized" ||
+		!setupMaintenanceHandoffCodePattern.MatchString(proof.Token) ||
+		proof.OperationID != operationID || proof.TargetHost != target.Host ||
+		proof.HostKeyFingerprint != target.Fingerprint || proof.ExpiresAt.IsZero() ||
+		!proof.ExpiresAt.After(now) || proof.ExpiresAt.After(now.Add(3*time.Minute)) {
+		return errors.New("the privileged PKI helper returned an expired or mismatched initial-CRL proof")
+	}
+	return nil
 }
 
 // validateSetupPKIBootstrapCRLCapability verifies the one-operation response
@@ -173,7 +209,7 @@ func (a *setupApp) submitSetupPKICRLAudit(
 			if err != nil {
 				return fmt.Errorf("verify the Master deployment manifest before initial CRL bootstrap: %w", err)
 			}
-			capability, err := requestInitialSetupPKICRLBootstrapCapability(client, event.OperationID, target, manifest)
+			capability, err := requestInitialSetupPKICRLBootstrapCapability(client, useSudo, event.OperationID, target, manifest)
 			if err != nil {
 				return err
 			}
