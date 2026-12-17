@@ -4,7 +4,14 @@ umask 077
 LOG=/var/tmp/euryphos-setup-ssh-systemd.log
 exec > >(tee -a "$LOG") 2>&1
 WORK="$(mktemp -d /var/tmp/euryphos-setup-ssh.XXXXXX)"
+XDG_CONFIG_HOME="$WORK/xdg-config"
+export XDG_CONFIG_HOME
 SETUP_PID=""; SSHD_PID=""
+PKI_PATH="/opt/euryphos/current/euryphos-pki"
+PKI_REAL_HELPER="$WORK/euryphos-pki.real"
+PKI_WRAPPER_ACTIVE=0
+PKI_RESTART_SENTINEL="$WORK/stop-setup-before-crl"
+PKI_SETUP_PID_FILE="$WORK/setup.pid"
 SSH_USER="euryphos-setup-ci-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
 SUDOERS="/etc/sudoers.d/$SSH_USER"
 RESPONSE="$WORK/response.json"
@@ -86,6 +93,10 @@ cleanup() {
   local rc=$?
   trap - EXIT
   [[ -z "$SETUP_PID" ]] || { kill -TERM "$SETUP_PID" 2>/dev/null || true; wait "$SETUP_PID" 2>/dev/null || true; }
+  if [[ "$PKI_WRAPPER_ACTIVE" == "1" && -s "$PKI_REAL_HELPER" ]]; then
+    install -o root -g root -m 0755 "$PKI_REAL_HELPER" "$PKI_PATH" || true
+  fi
+  rm -f "$PKI_RESTART_SENTINEL" "$PKI_SETUP_PID_FILE"
   [[ -z "$SSHD_PID" ]] || { kill -TERM "$SSHD_PID" 2>/dev/null || true; wait "$SSHD_PID" 2>/dev/null || true; }
   rm -f "$SUDOERS"
   getent passwd "$SSH_USER" >/dev/null 2>&1 && userdel --remove "$SSH_USER" >/dev/null 2>&1 || true
@@ -483,11 +494,102 @@ CRL_FILE_META="$(stat -c '%F:%u:%g:%a:%h' "$CRL_FILE")"
 [[ "$CRL_FILE_META" == "regular file:0:0:644:1" ]] || fail "disposable target initial CRL ownership/mode/link count is unexpected: $CRL_FILE_META"
 rm -- "$CRL_FILE"
 get_expect 200 /api/pki/crl
-jq -e '.status=="not_initialized" and .refresh_available==true' "$RESPONSE" >/dev/null || fail "Setup did not detect the intentionally missing CRL on the disposable target"
-post_expect 200 /api/pki/ensure-crl '{}' 120
-jq -e '.status=="initialized" and .changed==true and .number=="1" and .revoked_count==0 and .central_audit=="recorded"' "$RESPONSE" >/dev/null || fail "verified-SSH initial CRL recovery did not return a current audited CRL #1"
+jq -e '.status=="not_initialized" and .refresh_available==true and .audit_recovery_required==false' "$RESPONSE" >/dev/null || fail "Setup did not detect the intentionally missing CRL before bootstrap"
+
+# Replace only the disposable target's PKI helper with a one-shot wrapper that
+# kills this Setup process immediately before the CRL mutation. The preceding
+# root-helper proof and Master start receipt have already been accepted, and
+# Setup has atomically persisted their non-secret operation/target journal.
+[[ -x "$PKI_PATH" && ! -L "$PKI_PATH" ]] || fail "installed PKI helper path is not a regular executable"
+cp -L -- "$PKI_PATH" "$PKI_REAL_HELPER"
+chmod 0755 "$PKI_REAL_HELPER"
+printf '%s\n' "$SETUP_PID" >"$PKI_SETUP_PID_FILE"
+touch "$PKI_RESTART_SENTINEL"
+cat >"$PKI_PATH" <<EOF
+#!/usr/bin/env bash
+set -Eeuo pipefail
+if [[ "${1:-}" == "ensure-crl" && -e "$PKI_RESTART_SENTINEL" ]]; then
+  rm -f "$PKI_RESTART_SENTINEL"
+  setup_pid="$(cat "$PKI_SETUP_PID_FILE")"
+  kill -KILL "$setup_pid" 2>/dev/null || true
+  exit 75
+fi
+exec "$PKI_REAL_HELPER" "\$@"
+EOF
+chmod 0755 "$PKI_PATH"
+PKI_WRAPPER_ACTIVE=1
+
+set +e
+INTERRUPTED_HTTP_CODE="$(printf '{}' | curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
+  --connect-timeout 3 --max-time 120 -H "X-Euryphos-Setup-Token: $TOKEN" \
+  -H 'Content-Type: application/json' --data-binary @- -o "$RESPONSE" -w '%{http_code}' \
+  "$BASE/api/pki/ensure-crl" 2>"$WORK/setup-restart-curl.log")"
+INTERRUPTED_CURL_RC=$?
+set -e
+[[ "$INTERRUPTED_CURL_RC" != 0 || "$INTERRUPTED_HTTP_CODE" == "000" ]] ||
+  fail "Setup returned an HTTP response instead of being terminated at the pre-mutation boundary"
+for _ in $(seq 1 100); do
+  kill -0 "$SETUP_PID" 2>/dev/null || break
+  sleep 0.1
+done
+kill -0 "$SETUP_PID" 2>/dev/null && fail "Setup process did not terminate at the injected pre-mutation boundary"
+wait "$SETUP_PID" 2>/dev/null || true
+SETUP_PID=""
+[[ -s "$XDG_CONFIG_HOME/Euryphos/Setup/pki-initial-crl-audits.json" ]] ||
+  fail "Setup did not durably persist the initial-CRL audit journal before process termination"
+JOURNAL_META="$(stat -c '%u:%g:%a' "$XDG_CONFIG_HOME/Euryphos/Setup/pki-initial-crl-audits.json")"
+[[ "$JOURNAL_META" == "$(id -u):$(id -g):600" ]] || fail "Setup audit journal ownership/mode is unsafe: $JOURNAL_META"
+! grep -Eq '"(token|bearer|proof_token)"' "$XDG_CONFIG_HOME/Euryphos/Setup/pki-initial-crl-audits.json" ||
+  fail "durable Setup audit journal contains bearer-token fields"
+
+# Restore the real helper before relaunching Setup. The new process must load
+# the same XDG journal, reconnect to the same exact SSH key, reauthorize the
+# original operation with a fresh root-helper proof, and then finish CRL #1.
+install -o root -g root -m 0755 "$PKI_REAL_HELPER" "$PKI_PATH"
+PKI_WRAPPER_ACTIVE=0
+rm -f "$PKI_RESTART_SENTINEL" "$PKI_SETUP_PID_FILE"
+echo "[setup-ci] Restarting Setup after a persisted initial-CRL audit start."
+rm -f /var/tmp/euryphos-setup-recovery.log
+"$SETUP" -listen 127.0.0.1:17443 -no-browser >/var/tmp/euryphos-setup-recovery.log 2>&1 &
+SETUP_PID=$!
+for _ in $(seq 1 60); do
+  grep -q 'Temporary public Setup root CA certificate file:' /var/tmp/euryphos-setup-recovery.log && break
+  kill -0 "$SETUP_PID" >/dev/null 2>&1 || fail "restarted Setup exited on startup"
+  sleep 1
+done
+CA="$(sed -n 's/^Temporary public Setup root CA certificate file: //p' /var/tmp/euryphos-setup-recovery.log | tail -1)"
+CA_FP="$(sed -n 's/^Temporary Setup root CA SHA-256 fingerprint: //p' /var/tmp/euryphos-setup-recovery.log | tail -1)"
+[[ -s "$CA" && "$CA_FP" =~ ^[[:xdigit:]]{64}$ ]] || fail "restarted Setup root CA path/fingerprint is missing"
+ACTUAL_CA_FP="$(openssl x509 -in "$CA" -outform DER | sha256sum | awk '{print $1}')"
+[[ "${ACTUAL_CA_FP,,}" == "${CA_FP,,}" ]] || fail "restarted Setup root CA fingerprint mismatch"
+curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
+  --output "$WORK/setup-recovery.html" "$BASE/"
+TOKEN="$(sed -n 's/.*const setupToken="\([[:xdigit:]]\{64\}\)";.*/\1/p' "$WORK/setup-recovery.html" | head -1)"
+[[ "$TOKEN" =~ ^[[:xdigit:]]{64}$ ]] || fail "restarted Setup request token was not embedded in the UI"
+post_expect 202 /api/connect "$CONNECT"
+RECOVERY_PRESENTED_FP="$(jq -er '.target.fingerprint' "$RESPONSE")"
+[[ "$RECOVERY_PRESENTED_FP" == "$HOST_FP" ]] || fail "restarted Setup presented a different SSH host fingerprint"
+post_expect 200 /api/trust-host-key "$(jq -cn --arg fingerprint "$RECOVERY_PRESENTED_FP" '{fingerprint:$fingerprint}')"
 get_expect 200 /api/pki/crl
-jq -e '.status=="current" and .number=="1" and .revoked_count==0 and .refresh_available==false' "$RESPONSE" >/dev/null || fail "initial CRL proof flow did not leave a verified current CRL"
+jq -e '.status=="not_initialized" and .audit_recovery_required==true and (.audit_recovery_operation_id | test("^[[:xdigit:]]{32}$"))' "$RESPONSE" >/dev/null ||
+  fail "restarted Setup did not recover the original pending initial-CRL journal entry"
+RECOVERY_OPERATION_ID="$(jq -er '.audit_recovery_operation_id' "$RESPONSE")"
+MASTER_PENDING_OPERATION_ID="$(sqlite3 -readonly "$DB" "SELECT operation_id FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id='$(sqlite3 -readonly "$DB" "SELECT deployment_id FROM setup_pki_bootstrap_crl_capabilities LIMIT 1;")' LIMIT 1;")"
+[[ "$MASTER_PENDING_OPERATION_ID" == "$RECOVERY_OPERATION_ID" ]] || fail "restarted Setup operation differs from the exact Master pending operation"
+[[ "$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id='$RECOVERY_OPERATION_ID' AND phase='started';")" == "1" ]] ||
+  fail "pre-restart Master start receipt was missing or duplicated"
+post_expect 200 /api/pki/ensure-crl '{}' 120
+jq -e '.status=="initialized" and .changed==true and .number=="1" and .revoked_count==0 and .central_audit=="recorded"' "$RESPONSE" >/dev/null ||
+  fail "same-operation initial CRL recovery after Setup process restart did not complete successfully"
+get_expect 200 /api/pki/crl
+jq -e '.status=="current" and .number=="1" and .revoked_count==0 and .refresh_available==false and .audit_recovery_required==false' "$RESPONSE" >/dev/null ||
+  fail "initial CRL proof flow did not leave a verified current CRL and completed journal"
+[[ "$(sqlite3 -readonly "$DB" "SELECT operation_id FROM setup_pki_bootstrap_crl_capabilities LIMIT 1;")" == "$RECOVERY_OPERATION_ID" ]] ||
+  fail "Setup process restart created or completed a different Master operation"
+[[ "$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id='$RECOVERY_OPERATION_ID' AND phase IN ('started','result');")" == "2" ]] ||
+  fail "same-operation restart recovery did not retain exactly one start/result receipt pair"
+[[ "$(sqlite3 -readonly "$DB" "SELECT count(*) FROM audit_log WHERE event_type='maintenance.setup.initial_pki_crl_capability.reauthorized';")" == "1" ]] ||
+  fail "Setup process restart did not obtain exactly one freshly reauthorized Master capability"
 BOOTSTRAP_RECEIPTS="$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_audit_receipts WHERE action='crl.initialization' AND prior_crl_number='0';")"
 [[ "$BOOTSTRAP_RECEIPTS" == "2" ]] || fail "initial CRL proof flow did not record exactly one central start/result receipt pair"
 BOOTSTRAP_COMPLETED="$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_bootstrap_crl_capabilities WHERE completed_at IS NOT NULL AND completed_at<>'';")"
