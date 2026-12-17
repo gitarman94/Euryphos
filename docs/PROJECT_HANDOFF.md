@@ -11,52 +11,49 @@
 - [Installer Runbook](INSTALLER_OPERATOR_RUNBOOK.md): detailed host qualification procedure; DRAFT, not authorized for owner or production execution.
 - Server PR #192 and its CI runs: implementation and current automated evidence. GitHub issues own their individual acceptance criteria.
 
-## Immediate priority — P0-A installer proof/qualification
+## Immediate priority — P0-A exact-head qualification
 
-**Active implementation:** [Server PR #192](https://github.com/gitarman94/Euryphos/pull/192), branch `p0a-installer-serialization`, stacked on Setup/PQC PR #190.  
-**Current PR source/test head:** `884422e9e1f25491f915e3d0d7bf50afbf546115`.  
-**Base:** PR #190 source/test head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`. PR #192 is mergeable but draft/open; neither PR is merged.
+**Active implementation:** [Server PR #192](https://github.com/gitarman94/Euryphos/pull/192), branch `p0a-installer-serialization`, stacked on prerequisite PR #190.  
+**Current code head:** `7d1ed989c25378bc1f89a43d172f0a1cf9e27f4d`.  
+**Base:** PR #190 head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`. PR #192 remains draft/open and unmerged; do not mark ready or advance dependent phases.
 
-The pre-admin initial-CRL authorization chain is implemented on PR #192 but remains under qualification. Setup obtains a short-lived proof from the root PKI helper over its verified SSH connection and passes it to Master over the SSH-tunneled, CA-verified HTTPS channel. The root-owned runtime directory is `root:euryphos` mode `0710`; proof files are digest-only, `root:euryphos` mode `0640`, single-link regular files. The unprivileged Master verifies a known proof path through an `O_PATH` directory handle and read-only file descriptor; it does not list, rewrite or unlink the root-owned directory. Redemption is recorded by the deployment-scoped SQLite capability row, so the exact same-token retry is idempotent. A later privileged helper invocation may remove an expired proof only for the same operation/target/fingerprint. The capability remains limited to initial CRL initialization and cannot authorize refresh or revocation.
+### Initial-CRL audit restart recovery
 
-The Setup-over-SSH Debian 13 integration exercises the exceptional missing-CRL path only inside its explicitly marked disposable container. On the last completed exact-head run (`32bfabe9`), ordinary install and first CRL #1 creation passed, but the simulated missing-CRL path failed because Setup's strict response decoder did not model Master's explicit `duplicate` boolean. The current head adds that field and a strict-decoder regression test. The proof remains on disk until its bounded expiry; CI now checks its owner/group/mode, digest binding, target/fingerprint and expiry rather than expecting the service to unlink it.
+The exceptional missing-initial-CRL path retains the original operation and audit context in a durable, versioned Setup journal under the user's Euryphos configuration directory. The journal records only operation/deployment identity, SSH target/account/port, approved host-key fingerprint, timestamps and audit events. It has no bearer-token field. POSIX publication uses a protected temporary file, file sync, atomic rename and directory sync. Windows publication uses MoveFileEx with replace-existing and write-through semantics; this is a code-path change, not native Windows runtime qualification.
 
-**Current exact-head CI (head `884422e9`):**
-- Push Go validation [#50098037809](https://github.com/gitarman94/Euryphos/actions/runs/50098037809), PR Go validation [#50098055845](https://github.com/gitarman94/Euryphos/actions/runs/50098055845), and paired live NATS integration [#50098055858](https://github.com/gitarman94/Euryphos/actions/runs/50098055858) were in progress at the last status check. Several minimal-image prerequisite jobs had passed; no final exact-head result was available.
-- The prior exact-head runs on `32bfabe9` failed at the separate Setup missing-CRL fallback. Retained logs proved ordinary first install and initial CRL #1 passed, then the fallback returned HTTP 503 because the strict Setup response decoder rejected Master's documented `duplicate:false` field. That cause is now fixed in the capability response struct and covered by a strict-decoding regression test; the new head still requires CI confirmation.
-- Agent main was cross-checked at `d412aaa16c0123561d8dee73339cfd4109adf1f6`; no Agent runtime/code change is required for this Server-only path. Agent remains SSH-free.
+On process restart, Setup reloads the journal, requires the exact original target and fingerprint, reconnects over verified SSH, and asks the root PKI helper to reissue a fresh proof for that same operation/target/fingerprint. The root helper atomically replaces the digest-only proof and invalidates the previous token. Master rotates the capability digest/expiry while preserving the original creation time and refuses a different operation or binding. Exact receipt replay is idempotent. A replay-only capability may be obtained after first-admin creation only for exact duplicate recorded receipts; it cannot add another phase. The Master validator also handles the legitimate started → unknown result → reconciled success lifecycle.
 
-**Current response-contract fix:** Setup's capability response type now explicitly includes Master's `duplicate` field while retaining `DisallowUnknownFields()`. The regression test decodes both `duplicate:false` and `duplicate:true`, validates the operation/deployment binding and confirms unrelated unknown fields remain rejected. Do not claim the exceptional fallback works until exact-head Debian 13 Setup-over-SSH CI proves the start/result receipts and current CRL readback.
+The CRL UI exposes pending audit recovery rather than silently creating a new operation. Normal first install still creates and verifies CRL #1 through the journaled intermediate-install transaction; this restart path is for the exceptional missing-CRL fallback.
 
-**Recovery limitation still open:** the exceptional initial-CRL audit state and bearer capability are currently held in Setup process memory. If Setup exits after Master accepts the audit start but before the result/reconciliation receipt, a restarted Setup cannot yet recover that token/state. Master refuses a new capability for a different operation once receipts exist, so the state remains fail-closed but its audit may remain pending. Normal first install creates CRL #1 in the journaled intermediate-install transaction and does not use this fallback. Implement same-operation restart re-authorization/reconciliation with a fresh root-helper proof before claiming process-interruption recovery for this exceptional path.
+### Current exact-head CI
 
-## Current repository state
+For head `7d1ed989`:
+- Push Go validation [#50107852030](https://github.com/gitarman94/Euryphos/actions/runs/50107852030) and PR Go validation [#50107865777](https://github.com/gitarman94/Euryphos/actions/runs/50107865777) were pending/in progress at the last check.
+- Paired live NATS integration [#50107865863](https://github.com/gitarman94/Euryphos/actions/runs/50107865863) was queued at the last check.
 
-- PR #192 remains open/draft on the #190 stack. Do not merge, mark ready, or treat a mergeable draft as accepted.
-- The original local-source-only authorization weakness is fixed in this branch: local-interface source matching is defense in depth, not authentication.
-- Current exact-head validation is pending. Do not carry successful results from earlier commits to this head.
-- PR #190 remains a prerequisite and both PRs require independent maintainer review. The qualification runbook remains DRAFT and requires explicit approval.
-- The special initial-CRL fallback still needs a restart-safe recovery design and regression coverage.
-- Agent stays SSH-free; no Agent HTTPS fallback or SSH credentials/trust may be added.
+The preceding code head `1db82635` passed paired live-NATS integration. Its Go run was superseded after a Master regression assertion was corrected: an old bearer capability presented as a root-helper proof is correctly rejected with HTTP 401. A separate regression test verifies replay-only reauthorization using a fresh root-generated proof. Do not carry that prior NATS pass or earlier Go results forward as exact-head evidence.
 
-## Remaining acceptance gates
+The Debian 13/systemd Setup-over-SSH integration now kills the Setup process after Master has accepted the original audit-start receipt but before the CRL helper mutation, then relaunches Setup and checks the journal, proof rotation, same operation and target/fingerprint, one central start/result pair and CRL #1 readback. **This new process-restart integration has not yet passed on the current exact head.** Inspect the retained artifacts and fix every failure before calling it green.
 
-- Finish exact-head PR/push Go workflows, OpenSSH hybrid/composite interoperability, all minimal-image prerequisites, privileged Debian 13/systemd direct install, actual Setup-over-verified-SSH flow, SSH-loss recovery and paired live NATS evidence.
-- Resolve Setup-process-restart re-authorization/reconciliation for a pending initial-CRL audit.
-- Independent maintainer review of #190/#192 and explicit runbook approval.
-- Owner-workstation browser trust import/removal and Setup restart/reconnect.
-- Full disposable Debian 13 systemd VM/bare-metal qualification with SELinux Enforcing, including failure, rollback, interruption and actual reboot/recovery. Hosted CI and containers are not substitutes.
-- Keep PQC Gate 0 open and Gate 1 blocked. Keep external Agent #53 and public WSS/TCP 443 acceptance downstream of Server #22.
+### Current repository state and remaining gates
 
-## Dependency order
+- PR #192 remains open/draft on the #190 stack. PR #190 and #192 require independent maintainer review; the operator runbook remains DRAFT and needs explicit approval.
+- The original local-source-only authorization weakness is fixed: local-interface source matching is defense in depth, not authentication.
+- Exact-head Go, OpenSSH hybrid/composite interop, supply-chain, minimal-image, Debian 13/systemd, Setup-over-verified-SSH and process-restart evidence remain pending.
+- Owner-workstation browser trust import/removal, fingerprint verification, Setup restart/reconnect and journal behavior remain outstanding.
+- Full disposable Debian 13 systemd VM/bare-metal qualification with SELinux Enforcing, failure/rollback/interruption and actual reboot/recovery remains outstanding. Hosted containers are not substitutes.
+- Keep Server #22 ahead of Agent enrollment #53. Agent remains SSH-free; no Agent HTTPS fallback or SSH credentials/trust may be added.
+- Keep PQC Gate 0 open and Gate 1 blocked. No production-readiness, native Windows, full-system host or SELinux qualification is claimed.
 
-1. Finish Server PR #192 exact-head implementation tests and the exceptional initial-CRL restart-recovery design.
-2. Independent review of #190/#192 and approval of the DRAFT operator runbook.
-3. Owner-workstation browser trust and Setup restart/reconnect validation.
-4. Server #22 full-system Debian 13/systemd/SELinux-Enforcing activation/recovery qualification.
+### Dependency order
+
+1. Complete exact-head PR/push CI and the Debian 13 Setup-over-SSH process-restart test; inspect artifacts and address failures.
+2. Independent review of PR #190/#192 and approval of the DRAFT operator runbook.
+3. Owner-workstation browser trust and Setup restart/reconnect qualification.
+4. Server #22 full-system Debian 13/systemd/SELinux-Enforcing activation/recovery qualification, including actual reboot.
 5. Agent #53 external NATS-only WSS/TCP 443 enrollment, only after #22 passes.
 6. PQC Gate 0 closure and Gate 1 proof remain separate mandatory gates; preserve the no-downgrade/no-classical-fallback requirement.
-7. #173 legacy Agent URL/HTTP compatibility retirement, #107 CRL policy/host gates, and #171 distributed topology remain separate downstream tasks.
+7. #173 legacy Agent URL/HTTP retirement, #107 CRL policy/host gates and #171 distributed topology remain separate downstream tasks.
 
 ## Architecture and security invariants
 
@@ -90,13 +87,3 @@ Keep evidence levels separate: unit/API/SQLite tests; CI/static/package/build ch
 ## Continuation discipline
 
 Start from live branch/PR state. Follow the backlog order. Implement one coherent change at a time, add focused regression tests, run exact-head CI, update the owning issue and keep this handoff limited to current state. Do not claim completion without the required evidence.
-
-
-
-## Current installer implementation status — 2026-12-17
-
-PR #192 remains draft/open, stacked on PR #190 at base `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`; neither PR is merged. Current branch head is `884422e9e1f25491f915e3d0d7bf50afbf546115`.
-
-The verified-SSH initial-CRL proof no longer relies on service-side unlink/consume. The root helper creates a digest-only root-owned proof; Master performs read-only verification and redeems it through a SQLite capability transaction. The previous exact-head live integration confirmed the normal first-install path but failed the exceptional missing-CRL path on the strict JSON `duplicate` response-field mismatch. The response type and regression test are fixed on the current head; the exact-head PR/push CI runs above are still required to confirm the fix.
-
-Outstanding blockers: (1) exact-head PR/push Go, OpenSSH, supply-chain, minimal-image and Debian 13 Setup-over-SSH checks; (2) durable same-operation reauthorization/reconciliation after Setup process restart, without persisting raw bearer tokens; (3) independent review and DRAFT runbook approval; (4) owner workstation trust/reconnect checks; and (5) full Debian 13/systemd/SELinux-Enforcing VM or bare-metal qualification including actual reboot/recovery. Keep #22 open, #53 blocked, PQC Gate 0 open and Gate 1 blocked.
