@@ -51,6 +51,12 @@ func TestRemoteMasterHTTPSBearerCommandKeepsCredentialOutOfArguments(t *testing.
 		"[ \"$authorization_fs\" = \"tmpfs\" ]",
 		"authorization_owner=\"$(stat -c %u /dev/shm 2>/dev/null)\"",
 		"[ \"$authorization_owner\" = \"0\" ]",
+		"authorization_mode=\"$(stat -c %a /dev/shm 2>/dev/null)\"",
+		"case \"$authorization_mode\" in",
+		"authorization_mode_value=$((0$authorization_mode))",
+		"authorization_mode_value & 0022",
+		"authorization_mode_value & 01000",
+		"HTTPS authorization directory is writable without sticky protection",
 		"authorization_file=\"$(mktemp /dev/shm/euryphos-authorization.XXXXXX)\"",
 		"chmod 0600 \"$authorization_file\"",
 		"IFS= read -r authorization_token",
@@ -68,6 +74,10 @@ func TestRemoteMasterHTTPSBearerCommandKeepsCredentialOutOfArguments(t *testing.
 		"[ \"$authorization_fs\" = \"tmpfs\" ]",
 		"authorization_owner=\"$(stat -c %u /dev/shm 2>/dev/null)\"",
 		"[ \"$authorization_owner\" = \"0\" ]",
+		"authorization_mode=\"$(stat -c %a /dev/shm 2>/dev/null)\"",
+		"authorization_mode_value=$((0$authorization_mode))",
+		"authorization_mode_value & 0022",
+		"authorization_mode_value & 01000",
 		"authorization_file=\"$(mktemp /dev/shm/euryphos-authorization.XXXXXX)\"",
 	}
 	last := -1

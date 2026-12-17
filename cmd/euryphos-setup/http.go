@@ -211,6 +211,15 @@ authorization_fs="$(stat -f -c %T /dev/shm 2>/dev/null)" || { echo "Cannot verif
 [ "$authorization_fs" = "tmpfs" ] || { echo "HTTPS authorization storage is not tmpfs" >&2; exit 50; }
 authorization_owner="$(stat -c %u /dev/shm 2>/dev/null)" || { echo "Cannot verify HTTPS authorization directory owner" >&2; exit 51; }
 [ "$authorization_owner" = "0" ] || { echo "HTTPS authorization directory is not root-owned" >&2; exit 52; }
+authorization_mode="$(stat -c %a /dev/shm 2>/dev/null)" || { echo "Cannot verify HTTPS authorization directory permissions" >&2; exit 53; }
+case "$authorization_mode" in
+  ""|*[!0-7]*) echo "Invalid HTTPS authorization directory permissions" >&2; exit 54 ;;
+esac
+authorization_mode_value=$((0$authorization_mode))
+if [ $((authorization_mode_value & 0022)) -ne 0 ] && [ $((authorization_mode_value & 01000)) -eq 0 ]; then
+  echo "HTTPS authorization directory is writable without sticky protection" >&2
+  exit 55
+fi
 authorization_file="$(mktemp /dev/shm/euryphos-authorization.XXXXXX)"
 chmod 0600 "$authorization_file"
 IFS= read -r authorization_token || { echo "Missing HTTPS bearer credential" >&2; exit 45; }
