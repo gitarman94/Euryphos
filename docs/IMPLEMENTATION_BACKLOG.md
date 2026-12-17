@@ -13,7 +13,7 @@
 | Product maturity | Early development; not production-ready. |
 | Supported deployment | Master + local SQLite + co-located NATS. NATS is mandatory. Remote SQL/broker placement and HA are not supported by Setup yet. |
 | Agent control plane | Authenticated per-device NATS/WSS/TLS on TCP 443; no Agent HTTPS fallback. Paired lifecycle/CRL control paths are NATS-based. |
-| First-install | P0-A implementation on Server PR #192, current head `7d1ed989c25378bc1f89a43d172f0a1cf9e27f4d`. The exceptional initial-CRL audit now has a non-secret durable Setup journal, same-operation fresh-root-proof reauthorization, replay-only terminal handling and a Debian 13 Setup-process-restart test. Exact-head Go/NATS/Debian CI remains pending; PR #192 stays draft/open. #22, independent review, runbook and owner-workstation gates remain open; #53 stays downstream of #22. |
+| First-install | P0-A implementation on Server PR #192, current head `84e7f45f43b3d92cd995f180544cc07f8197669e`. Setup restart recovery now reuses the UI's read-only first-install inspection before restoring installed state; exact-head push/PR Go, Debian 13 Setup-over-SSH and paired NATS workflows are in progress. PR #192 stays draft/open; #22, review, runbook, owner-workstation and full-host gates remain open; #53 stays downstream of #22. |
 | PQC | Owner-approved mandatory hybrid TLS policy. Gate 0 remains open; Gate 1 is blocked. See [CRYPTO_TRANSPORT_PROFILE.md](CRYPTO_TRANSPORT_PROFILE.md). |
 | Product foundations | Inventory, groups, typed objects, Job-backed execution, audit, SQLite and PKI foundations are implemented to varying maturity. See P0/P1–P9. |
 | Outstanding release gates | Debian 13/systemd/SELinux host qualification, #22 → #53, #173 transport cleanup, #107 CRL policy/host tests, Windows-native lifecycle, other Linux distributions and measured fleet capacity. |
@@ -33,40 +33,40 @@ This backlog is the canonical active to-do list across the Server and Agent repo
 
 ## START HERE — NEXT DEVELOPMENT SESSION (P0-A SECURITY BLOCKER)
 
-**Immediate action:** finish exact-head PR/push validation and the Debian 13 Setup-over-SSH process-restart integration on Server PR #192. The restart-safe audit implementation is committed; its exact-head integration evidence is not yet complete. Do not advance host qualification or dependent work from earlier CI.
+**Immediate action:** complete exact-head validation for Server PR #192 head `84e7f45f43b3d92cd995f180544cc07f8197669e`, especially the Debian 13 Setup-over-SSH process-restart flow that now performs the same explicit read-only install inspection exposed in the UI. Do not advance host qualification or dependent work from earlier CI.
 
 **Repository / branch:** `gitarman94/Euryphos`, branch `p0a-installer-serialization`, PR [#192](https://github.com/gitarman94/Euryphos/pull/192).  
-**Current code head:** `7d1ed989c25378bc1f89a43d172f0a1cf9e27f4d`.  
+**Current code head:** `84e7f45f43b3d92cd995f180544cc07f8197669e`.  
 **Stack base:** PR #190 head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`; PR #192 remains draft/open and unmerged.
 
 ### Implemented recovery behavior
 
-- Setup persists a versioned initial-CRL audit journal in the workstation configuration directory. The journal contains operation/deployment identity, SSH target/account/port, approved host-key fingerprint, timestamps and audit events only. It never stores the bearer capability.
-- Journal publication is bounded and validated, uses protected directories/files and atomic replacement, and syncs the file plus containing directory on POSIX. Windows uses `MoveFileEx(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`; current CI is a cross-compile/runtime-code check, not native Windows qualification.
-- The root PKI helper reissues a fresh proof only for the exact same operation, target and approved SSH fingerprint. Replacement is atomic and invalidates the old proof token.
-- Setup reloads the same operation after process restart, reconnects to the exact approved SSH peer, obtains a fresh root-helper proof and resumes start/result/reconciliation. Master preserves the original operation creation time, rejects target/operation/fingerprint substitution, and offers replay-only authorization after completion/admin creation only for exact existing receipts.
-- Master accepts the started → unknown result → reconciled success lifecycle. Exact receipt replay cannot add a new audit phase.
-- Focused tests cover non-secret journal persistence/reopen, permissions and symlink rejection, operation/target/fingerprint binding, root-proof rotation/old-token invalidation, Master reauthorization, terminal duplicate replay and unknown-result reconciliation.
-- The Debian 13/systemd Setup-over-SSH script injects Setup process termination after Master accepts the audit-start receipt and before CRL mutation, then relaunches Setup and verifies same-operation recovery, fresh proof rotation, exact target/fingerprint and CRL #1 readback. This automated scenario still requires an exact-head green run.
+- Setup persists a versioned initial-CRL audit journal in the private workstation configuration directory. It contains operation/deployment identity, SSH target/account/port, approved host-key fingerprint, timestamps and audit events only; it has no bearer-token field.
+- Journal writes use atomic replacement and file/directory sync on POSIX. Windows uses `MoveFileEx(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`; no native Windows qualification is claimed.
+- The root PKI helper atomically reissues a fresh proof only for the same operation, target and approved SSH fingerprint; the previous token digest is invalidated.
+- Setup reloads the journal, reconnects to the exact approved SSH peer, obtains a fresh proof and resumes the original start/result/reconciliation lifecycle. Master preserves operation creation time, rejects binding substitution, validates receipt order/identity, and permits replay-only post-admin authorization solely for exact prior receipts.
+- Journal state transitions are monotonic and event-immutable, except for the specifically permitted `unknown result → reconciled success` transition. Master rejects duplicate phases and verifies the receipt table event ID equals the strict JSON payload event ID.
+- The Debian 13/systemd test kills Setup after the Master start receipt but before the CRL helper mutation, then relaunches Setup and checks fresh proof rotation, same operation/target/fingerprint, central receipts and CRL #1 readback.
+- On restart, the normal Setup operation journal marks the previously installed operation interrupted. The UI's Recent Setup operations panel exposes **Inspect first-install outcome**. That endpoint performs read-only exact-host/fingerprint, manifest, release, active Master, HTTPS health and SQLite integrity checks before setting the new process's installed state. The CI harness now exercises this same explicit recovery action before attempting further NATS/admin steps.
 
 ### Exact-head workflows
 
-For code head `7d1ed989`:
-- Push Go validation [#50107852030](https://github.com/gitarman94/Euryphos/actions/runs/50107852030) and PR Go validation [#50107865777](https://github.com/gitarman94/Euryphos/actions/runs/50107865777) were pending/in progress at the last check.
-- Paired live NATS integration [#50107865863](https://github.com/gitarman94/Euryphos/actions/runs/50107865863) was queued at the last check.
-- The seven minimal-image prerequisite jobs and Debian 13/systemd Setup-over-SSH test are part of the Go validation workflow. Earlier-head results do not satisfy exact-head acceptance.
+For code head `84e7f45f`:
+- Push Go validation [#50126614538](https://github.com/gitarman94/Euryphos/actions/runs/50126614538) — in progress.
+- PR Go validation [#50126626339](https://github.com/gitarman94/Euryphos/actions/runs/50126626339) — in progress.
+- Paired live NATS integration [#50126626330](https://github.com/gitarman94/Euryphos/actions/runs/50126626330) — in progress.
 
-The preceding head `1db82635` passed paired live-NATS integration. Its Go run was superseded after correcting an assertion that expected HTTP 409 when an old bearer token was presented as a new root-helper proof; the correct response is 401. The current head contains that test correction plus the Windows write-through journal publisher. No final exact-head Go, Debian or paired-NATS result is available yet.
+Previous head `a4939782` passed Go validation, paired live NATS, the OpenSSH hybrid/composite workflow, supply-chain checks and all seven minimal-image prerequisite jobs. Its direct Debian 13 installer transaction passed. Its Setup-over-SSH run successfully exercised Setup kill/relaunch, verified SSH reconnect, root-proof reissue/rotation, same-operation audit receipts and CRL #1 readback; it failed only at first-admin creation because the test skipped the already-existing explicit **Inspect first-install outcome** action. That failure confirmed the product's intended fail-closed gate. Head `84e7f45f` adds the missing read-only recovery call and verifies restored installed state before continuing. This fix remains unqualified until the exact-head Debian test passes.
 
 ### Remaining acceptance gates and dependency order
 
-1. Complete exact-head push/PR Go workflows, OpenSSH hybrid/composite interoperability, supply-chain, seven minimal-image prerequisites, Debian 13/systemd Setup-over-SSH, and the process-restart/reconciliation scenario. Inspect the retained artifact logs; fix failures and rerun the exact head.
-2. Independent maintainer review of PR #190 and stacked PR #192, including installer locking, SSH/PKI boundaries, root-proof rotation, journal integrity, receipt replay/reconciliation and interruption recovery.
+1. Complete exact-head push/PR Go workflows, OpenSSH hybrid/composite interoperability, supply-chain, all seven minimal-image prerequisites, Debian 13/systemd Setup-over-SSH with process restart and paired live NATS. Inspect retained artifacts, fix failures and rerun exact-head CI.
+2. Independent maintainer review of PR #190 and stacked PR #192, including installer locking, SSH/PKI boundaries, root-proof rotation, journal integrity, receipt replay/reconciliation and the explicit post-restart install-inspection gate.
 3. Explicit approval of the DRAFT installer operator runbook.
 4. Owner-workstation browser trust import/removal, fingerprint verification, Setup restart/reconnect and journal behavior on the intended workstation OS.
 5. Server issue [#22](https://github.com/gitarman94/Euryphos/issues/22): full-system Debian 13/systemd VM or bare-metal qualification with SELinux Enforcing, real installed services/accounts/protected files, activation, failure/rollback/interruption and actual reboot/recovery. Containers, mocks and isolated systemd fixtures are not substitutes.
 6. Only after #22 passes, proceed to Agent enrollment [#53](https://github.com/gitarman94/Euryphos/issues/53). Agent remains SSH-free and must not add an HTTPS fallback.
-7. Keep PQC Gate 0 open and Gate 1 blocked until separate inventory, owner-disposition, trust, downgrade-rejection and installed-host acceptance criteria pass. Do not advance #171 topology, #173 compatibility retirement or #107 CRL-policy work ahead of the dependency gates.
+7. Keep PQC Gate 0 open and Gate 1 blocked until separate inventory, owner-disposition, trust, downgrade-rejection and installed-host acceptance criteria pass. Do not advance #171 topology, #173 compatibility retirement or #107 CRL-policy work ahead of these gates.
 
 PR #192 remains draft/open and neither stacked PR is merged. No full-system VM/bare-metal, SELinux-Enforcing, actual reboot/recovery, owner-workstation, independent-review or production-readiness claim is made.
 
