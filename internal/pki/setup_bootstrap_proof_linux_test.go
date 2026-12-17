@@ -52,7 +52,7 @@ func TestSetupBootstrapProofIsRootOwnedScopedHashedAndSingleUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	if dirStat.Mode&unix.S_IFMT != unix.S_IFDIR || dirStat.Uid != uid || dirStat.Gid != gid || dirStat.Mode&07777 != 0710 {
-		t.Fatalf("proof directory ownership/mode is not restricted: %+v", dirStat)
+		t.Fatalf("proof directory ownership/mode is not restricted: got uid=%d gid=%d mode=%#o; want uid=%d gid=%d mode=%#o", dirStat.Uid, dirStat.Gid, dirStat.Mode&07777, uid, gid, uint32(0710))
 	}
 	var fileStat unix.Stat_t
 	if err := unix.Lstat(filepath.Join(directory, name), &fileStat); err != nil {
