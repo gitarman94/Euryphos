@@ -113,3 +113,14 @@ Keep evidence levels separate: unit/API/SQLite tests; CI/static/package/build ch
 ## Continuation discipline
 
 Start from live branch/PR state. Follow the backlog order. Implement one coherent change at a time, add focused regression tests, run exact-head CI, update the owning issue and keep this handoff limited to current state. Do not claim completion without the required evidence.
+
+## 2026-12-17 Setup bearer-storage hardening — exact-head validation pending
+
+The current code/test change at `5c671a86f97c0fcb9865ba309924a0bbe5a5d483` hardens the scoped Master HTTPS bearer transport. Before writing the bearer received over verified SSH stdin, Setup now verifies that `/dev/shm` is a real directory (not a symlink), that its filesystem type is `tmpfs`, and that the directory is root-owned. Failure to verify any condition fails closed. The one-operation curl authorization file remains mode `0600`, is removed by the shared cleanup trap, and the bearer remains absent from the remote shell command and curl process arguments. Regression checks assert the tmpfs, path-type and owner guards.
+
+Exact-head validation for this change is pending; do not count earlier CI as validation of this revision:
+- Push Go validation [#50172516755](https://github.com/gitarman94/Euryphos/actions/runs/50172516755).
+- PR Go validation [#50172521273](https://github.com/gitarman94/Euryphos/actions/runs/50172521273).
+- Paired live Agent/NATS integration [#50172521501](https://github.com/gitarman94/Euryphos/actions/runs/50172521501).
+
+The change does not alter deployment topology, TLS policy, SSH scope, Agent behavior or acceptance criteria. PR #192 remains draft/open and unmerged. Independent review of #190/#192, explicit runbook approval, owner-workstation trust/reconnect qualification, and #22 full-system Debian 13/systemd/SELinux-Enforcing VM or bare-metal qualification with failure/rollback/interruption and actual reboot/recovery remain outstanding. Agent #53 remains blocked by #22.
