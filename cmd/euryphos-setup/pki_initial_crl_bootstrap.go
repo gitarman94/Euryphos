@@ -22,11 +22,12 @@ type setupPKIBootstrapProof struct {
 }
 
 type setupPKIBootstrapCRLCapability struct {
-	Status       string `json:"status"`
-	Token        string `json:"token"`
-	OperationID  string `json:"operation_id"`
-	DeploymentID string `json:"deployment_id"`
-	MasterNodeID string `json:"master_node_id"`
+	Status       string    `json:"status"`
+	Token        string    `json:"token"`
+	OperationID  string    `json:"operation_id"`
+	DeploymentID string    `json:"deployment_id"`
+	MasterNodeID string    `json:"master_node_id"`
+	CreatedAt    time.Time `json:"created_at"`
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
@@ -131,10 +132,33 @@ func validateSetupPKIBootstrapCRLCapability(
 		capability.OperationID != operationID ||
 		capability.DeploymentID != manifest.DeploymentID ||
 		capability.MasterNodeID != manifest.MasterNodeID ||
-		capability.ExpiresAt.IsZero() || !capability.ExpiresAt.After(now) {
+		capability.CreatedAt.IsZero() || capability.ExpiresAt.IsZero() ||
+		!capability.ExpiresAt.After(capability.CreatedAt) || !capability.ExpiresAt.After(now) {
 		return errors.New("Master returned an invalid or mismatched initial-CRL audit capability")
 	}
 	return nil
+}
+
+// bindSetupPKIBootstrapStartToCapability anchors the initial-CRL started receipt
+// to the Master-issued capability creation time. This avoids using the
+// workstation clock and ensures the event cannot predate the authorization
+// boundary that Master validates.
+func bindSetupPKIBootstrapStartToCapability(
+	event setupPKIAuditEvent,
+	capability setupPKIBootstrapCRLCapability,
+	target targetState,
+) (setupPKIAuditEvent, error) {
+	if event.Phase != "started" || event.Action != "crl.initialization" ||
+		event.PriorCRLNumber != "0" ||
+		event.EventID != setupPKIAuditEventID(event.OperationID, event.Phase) ||
+		event.OperationID != capability.OperationID ||
+		event.TargetHost != target.Host || event.HostKeyFingerprint != target.Fingerprint ||
+		capability.CreatedAt.IsZero() || capability.ExpiresAt.IsZero() ||
+		!capability.ExpiresAt.After(capability.CreatedAt) {
+		return setupPKIAuditEvent{}, errors.New("initial-CRL start event does not match the Master-issued capability")
+	}
+	event.OccurredAt = capability.CreatedAt.UTC().Format(time.RFC3339Nano)
+	return event, nil
 }
 
 // postInitialSetupPKICRLAuditOverSSH submits the initial-CRL audit receipt
@@ -219,6 +243,10 @@ func (a *setupApp) submitSetupPKICRLAudit(
 				return fmt.Errorf("verify the Master deployment manifest before initial CRL bootstrap: %w", err)
 			}
 			capability, err := requestInitialSetupPKICRLBootstrapCapability(client, useSudo, event.OperationID, target, manifest)
+			if err != nil {
+				return err
+			}
+			event, err = bindSetupPKIBootstrapStartToCapability(event, capability, target)
 			if err != nil {
 				return err
 			}
