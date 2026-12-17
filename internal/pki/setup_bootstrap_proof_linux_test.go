@@ -287,3 +287,37 @@ func TestSetupBootstrapProofRejectsPermissionDrift(t *testing.T) {
 		t.Fatal("proof file with unsafe permissions was accepted")
 	}
 }
+
+func TestSetupBootstrapProofVerificationIsReadOnlyAndRetryable(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "proofs")
+	now := time.Now().UTC()
+	proof, uid, gid := createTestSetupProof(t, directory, now)
+	name := setupBootstrapProofName(proof.OperationID)
+	path := filepath.Join(directory, name)
+
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := VerifySetupBootstrapProofAt(directory, uid, gid, proof.Token,
+			proof.OperationID, proof.TargetHost, proof.HostKeyFingerprint, now.Add(time.Second)); err != nil {
+			t.Fatalf("valid proof verification attempt %d failed: %v", attempt+1, err)
+		}
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatalf("read-only proof verification removed the root-owned proof: %v", err)
+		}
+	}
+
+	if err := VerifySetupBootstrapProofAt(directory, uid, gid, strings.Repeat("b", 64),
+		proof.OperationID, proof.TargetHost, proof.HostKeyFingerprint, now.Add(time.Second)); err == nil {
+		t.Fatal("wrong token was accepted by read-only proof verification")
+	}
+	if err := VerifySetupBootstrapProofAt(directory, uid, gid, proof.Token,
+		proof.OperationID, "other.example.test", proof.HostKeyFingerprint, now.Add(time.Second)); err == nil {
+		t.Fatal("proof was accepted for a different target")
+	}
+	if err := VerifySetupBootstrapProofAt(directory, uid, gid, proof.Token,
+		proof.OperationID, proof.TargetHost, proof.HostKeyFingerprint, now.Add(3*time.Minute)); err == nil {
+		t.Fatal("expired proof was accepted")
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("invalid verification attempt removed the root-owned proof: %v", err)
+	}
+}

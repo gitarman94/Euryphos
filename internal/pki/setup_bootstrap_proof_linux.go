@@ -250,6 +250,127 @@ func removeExpiredSetupBootstrapProofAt(
 
 // ConsumeSetupBootstrapProofAt validates and atomically removes the privileged
 // one-time proof. An invalid token never consumes the legitimate proof.
+// VerifySetupBootstrapProofAt validates a root-helper proof without modifying
+// its root-owned directory. The Master redeems the proof transactionally by
+// storing its digest in the deployment-scoped SQLite capability row. Keeping
+// the runtime directory at root:service-group 0710 prevents the unprivileged
+// Master service from minting or deleting proofs; O_PATH permits traversal
+// without granting directory listing access.
+func VerifySetupBootstrapProofAt(directory string, ownerUID, serviceGID uint32, token, operationID, targetHost, hostKeyFingerprint string, now time.Time) error {
+	if now.IsZero() || !setupBootstrapTokenPattern.MatchString(token) ||
+		!setupBootstrapOperationPattern.MatchString(operationID) ||
+		!setupBootstrapHostPattern.MatchString(targetHost) ||
+		!setupBootstrapFingerprintPattern.MatchString(hostKeyFingerprint) {
+		return errors.New("initial Setup CRL bootstrap proof request is invalid")
+	}
+	dir, err := openSetupBootstrapProofDirectoryForLookup(directory, ownerUID, serviceGID)
+	if err != nil {
+		return fmt.Errorf("open protected initial Setup CRL proof directory for lookup: %w", err)
+	}
+	defer dir.Close()
+
+	name := setupBootstrapProofName(operationID)
+	var before unix.Stat_t
+	if err := unix.Fstatat(int(dir.Fd()), name, &before, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return fmt.Errorf("find privileged initial Setup CRL proof: %w", err)
+	}
+	if before.Mode&unix.S_IFMT != unix.S_IFREG || before.Uid != ownerUID ||
+		before.Gid != serviceGID || before.Mode&07777 != 0640 || before.Nlink != 1 ||
+		before.Size < 1 || before.Size > maxSetupBootstrapProofBytes {
+		return errors.New("initial Setup CRL proof is not a bounded protected regular file")
+	}
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return fmt.Errorf("open initial Setup CRL proof without following symlinks: %w", err)
+	}
+	file := os.NewFile(uintptr(fd), name)
+	defer file.Close()
+
+	var after unix.Stat_t
+	if err := unix.Fstat(fd, &after); err != nil {
+		return err
+	}
+	if after.Dev != before.Dev || after.Ino != before.Ino || after.Uid != ownerUID ||
+		after.Gid != serviceGID || after.Mode&unix.S_IFMT != unix.S_IFREG ||
+		after.Mode&07777 != 0640 || after.Nlink != 1 || after.Size != before.Size {
+		return errors.New("initial Setup CRL proof changed during secure open")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxSetupBootstrapProofBytes+1))
+	if err != nil {
+		return fmt.Errorf("read initial Setup CRL proof: %w", err)
+	}
+	if len(data) == 0 || len(data) > maxSetupBootstrapProofBytes {
+		return errors.New("initial Setup CRL proof is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var record setupBootstrapProofRecord
+	if err := decoder.Decode(&record); err != nil || decoder.Decode(new(any)) != io.EOF {
+		return errors.New("initial Setup CRL proof record is malformed or contains trailing data")
+	}
+	digest := sha256.Sum256([]byte(token))
+	expected, decodeErr := hex.DecodeString(record.TokenSHA256)
+	if record.Version != 1 || decodeErr != nil || len(expected) != sha256.Size ||
+		subtle.ConstantTimeCompare(expected, digest[:]) != 1 ||
+		record.OperationID != operationID || record.TargetHost != targetHost ||
+		record.HostKeyFingerprint != hostKeyFingerprint || record.ExpiresAt.IsZero() ||
+		!record.ExpiresAt.After(now.UTC()) ||
+		record.ExpiresAt.After(now.UTC().Add(setupBootstrapProofLifetime+time.Minute)) {
+		return errors.New("initial Setup CRL proof is expired or does not match the verified SSH operation")
+	}
+
+	// Do not unlink or rewrite this file as the euryphos service. Redemption is
+	// committed by the caller's SQLite transaction; retaining the root-owned
+	// proof lets an exact same-token request retry idempotently after a lost
+	// HTTPS response. The privileged helper alone performs expiry cleanup.
+	var current unix.Stat_t
+	if err := unix.Fstatat(int(dir.Fd()), name, &current, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return fmt.Errorf("recheck initial Setup CRL proof after validation: %w", err)
+	}
+	if current.Dev != after.Dev || current.Ino != after.Ino {
+		return errors.New("initial Setup CRL proof was replaced during validation")
+	}
+	return nil
+}
+
+// openSetupBootstrapProofDirectoryForLookup opens a protected proof directory
+// with O_PATH. The service group has execute-only access (0710), so it can
+// traverse to a known operation filename without listing or mutating the tree.
+func openSetupBootstrapProofDirectoryForLookup(directory string, ownerUID, serviceGID uint32) (*os.File, error) {
+	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory ||
+		filepath.Base(directory) == "." || filepath.Base(directory) == string(filepath.Separator) {
+		return nil, errors.New("initial Setup CRL proof directory path is invalid")
+	}
+	parentPath, name := filepath.Dir(directory), filepath.Base(directory)
+	parentFD, err := unix.Open(parentPath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open proof directory parent without following symlinks: %w", err)
+	}
+	defer unix.Close(parentFD)
+	var parent unix.Stat_t
+	if err := unix.Fstat(parentFD, &parent); err != nil {
+		return nil, err
+	}
+	if parent.Mode&unix.S_IFMT != unix.S_IFDIR || parent.Uid != ownerUID || parent.Mode&0022 != 0 {
+		return nil, errors.New("initial Setup CRL proof parent must be a protected directory owned by the privileged helper")
+	}
+	fd, err := unix.Openat(parentFD, name, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open initial Setup CRL proof directory without following symlinks: %w", err)
+	}
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		_ = unix.Close(fd)
+		return nil, err
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Uid != ownerUID ||
+		stat.Gid != serviceGID || stat.Mode&07777 != 0710 {
+		_ = unix.Close(fd)
+		return nil, errors.New("initial Setup CRL proof directory must be privileged-owner:service-group mode 0710")
+	}
+	return os.NewFile(uintptr(fd), directory), nil
+}
+
 func ConsumeSetupBootstrapProofAt(directory string, ownerUID, serviceGID uint32, token, operationID, targetHost, hostKeyFingerprint string, now time.Time) error {
 	if now.IsZero() || !setupBootstrapTokenPattern.MatchString(token) ||
 		!setupBootstrapOperationPattern.MatchString(operationID) ||

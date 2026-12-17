@@ -54,7 +54,7 @@ func initialSetupPKICRLTargetMatchesManifest(manifest deploymentManifest, target
 // short-lived proof created by the root PKI helper over Setup's verified SSH
 // session. The fixed production path is root-owned; tests inject a private
 // temporary directory with the current test UID/GID.
-func (s *Server) consumeInitialSetupPKICRLBootstrapProof(input initialSetupPKICRLBootstrapRequest, now time.Time) error {
+func (s *Server) verifyInitialSetupPKICRLBootstrapProof(input initialSetupPKICRLBootstrapRequest, now time.Time) error {
 	directory := pki.SetupBootstrapProofDirectory
 	ownerUID := uint32(0)
 	serviceGID := uint32(0)
@@ -73,7 +73,7 @@ func (s *Server) consumeInitialSetupPKICRLBootstrapProof(input initialSetupPKICR
 		}
 		serviceGID = uint32(gid)
 	}
-	if err := pki.ConsumeSetupBootstrapProofAt(
+	if err := pki.VerifySetupBootstrapProofAt(
 		directory, ownerUID, serviceGID, input.ProofToken,
 		input.OperationID, input.TargetHost, input.HostKeyFingerprint, now,
 	); err != nil {
@@ -170,11 +170,11 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 		write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_unavailable"})
 		return
 	}
-	// Consume the privileged proof only after all non-destructive preconditions
-	// pass and before any bearer capability or audit row is minted. The proof
-	// token itself becomes the scoped bearer capability, so a lost successful
-	// response can be retried idempotently by the same caller.
-	if err := s.consumeInitialSetupPKICRLBootstrapProof(input, now); err != nil {
+	// Verify the root-helper proof only after all non-destructive preconditions
+	// pass. Redemption is the deployment-scoped capability row committed in
+	// this SQLite transaction; the service never mutates the root-owned proof
+	// directory. Exact same-token retries remain idempotent after a lost response.
+	if err := s.verifyInitialSetupPKICRLBootstrapProof(input, now); err != nil {
 		write(w, http.StatusUnauthorized, response{"error": "initial_setup_pki_proof_unavailable"})
 		return
 	}
