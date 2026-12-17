@@ -89,12 +89,17 @@ func requestInitialSetupPKICRLBootstrapCapability(
 	if err != nil {
 		return capability, err
 	}
-	curl := "curl --silent --show-error --fail --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
+	curl := "curl --silent --show-error --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
 		"--header \"Accept: application/json\" --header \"Content-Type: application/json\" --data-binary @- " +
+		"--write-out 'EURYPHOS_HTTP_STATUS:%{http_code}' " +
 		"\"https://$url_host:$https_port/api/v1/setup/pki-bootstrap-crl/capability\""
-	body, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommand(curl), payload, 16<<10)
+	response, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommand(curl), payload, 16<<10)
 	if err != nil {
 		return capability, fmt.Errorf("request initial-CRL audit capability through verified SSH: %w", err)
+	}
+	body, err := parseInitialSetupCapabilityResponse(response)
+	if err != nil {
+		return capability, err
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
@@ -105,6 +110,36 @@ func requestInitialSetupPKICRLBootstrapCapability(
 		return setupPKIBootstrapCRLCapability{}, err
 	}
 	return capability, nil
+}
+
+// parseInitialSetupCapabilityResponse extracts the HTTP status emitted by curl
+// and returns only a successful JSON body. For rejected requests it includes
+// only a bounded Master error identifier; response bodies and bearer material
+// are never copied into the returned error.
+func parseInitialSetupCapabilityResponse(response []byte) ([]byte, error) {
+	const statusMarker = "EURYPHOS_HTTP_STATUS:"
+	markerAt := bytes.LastIndex(response, []byte(statusMarker))
+	if markerAt < 0 {
+		return nil, errors.New("Master initial-CRL capability response omitted its HTTP status")
+	}
+	status, err := strconv.Atoi(strings.TrimSpace(string(response[markerAt+len(statusMarker):])))
+	if err != nil || status < 100 || status > 599 {
+		return nil, errors.New("Master initial-CRL capability response contained an invalid HTTP status")
+	}
+	body := response[:markerAt]
+	if status < 200 || status >= 300 {
+		var apiError struct {
+			Error string `json:"error"`
+		}
+		decoder := json.NewDecoder(bytes.NewReader(body))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&apiError); err != nil || decoder.Decode(new(any)) != io.EOF ||
+			!isSafeInitialSetupAPIErrorCode(strings.TrimSpace(apiError.Error)) {
+			return nil, fmt.Errorf("Master rejected initial-CRL capability request (HTTP %d)", status)
+		}
+		return nil, fmt.Errorf("Master rejected initial-CRL capability request (HTTP %d, error %s)", status, strings.TrimSpace(apiError.Error))
+	}
+	return body, nil
 }
 
 // validateSetupPKIBootstrapProof binds the helper's short-lived proof to the
