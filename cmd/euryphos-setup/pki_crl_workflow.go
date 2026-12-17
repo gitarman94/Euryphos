@@ -18,7 +18,6 @@ type setupPKICRLMetadata struct {
 	RevokedCount int `json:"revoked_count"`
 }
 
-// inspectPKICRL inspects the current protected CRL on the selected target.
 // inspectPKICRL inspects the current protected CRL and reports pending
 // initial-CRL audit recovery without exposing any authorization material.
 func (a *setupApp) inspectPKICRL(w http.ResponseWriter, r *http.Request) {
@@ -30,6 +29,10 @@ func (a *setupApp) inspectPKICRL(w http.ResponseWriter, r *http.Request) {
 	inventory, err := a.fetchRemotePKIInventory(client, useSudo)
 	if err != nil {
 		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	if a.bootstrapCRLAuditJournal == nil {
+		writeSetupPKIError(w, http.StatusServiceUnavailable, errors.New("private initial-CRL audit journal is unavailable: "+a.bootstrapCRLAuditJournalError))
 		return
 	}
 	recoveryRequired := false
