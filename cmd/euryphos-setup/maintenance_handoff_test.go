@@ -63,6 +63,21 @@ func TestRemoteMasterHTTPSBearerCommandKeepsCredentialOutOfArguments(t *testing.
 			t.Errorf("bearer request command missing %q", required)
 		}
 	}
+	ordered := []string{
+		"authorization_fs=\\\"$(stat -f -c %T /dev/shm 2>/dev/null)\\\"",
+		"[ \\\"$authorization_fs\\\" = \\\"tmpfs\\\" ]",
+		"authorization_owner=\\\"$(stat -c %u /dev/shm 2>/dev/null)\\\"",
+		"[ \\\"$authorization_owner\\\" = \\\"0\\\" ]",
+		"authorization_file=\\\"$(mktemp /dev/shm/euryphos-authorization.XXXXXX)\\\"",
+	}
+	last := -1
+	for _, fragment := range ordered {
+		at := strings.Index(command, fragment)
+		if at <= last {
+			t.Fatalf("bearer tmpfs verification must precede file creation; fragment %q at %d after %d", fragment, at, last)
+		}
+		last = at
+	}
 	for _, forbidden := range []string{
 		"Authorization: Bearer " + strings.Repeat("a", 64),
 		"--header \"Authorization: Bearer ",
