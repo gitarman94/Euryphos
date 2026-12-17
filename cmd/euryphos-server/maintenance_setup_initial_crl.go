@@ -139,8 +139,8 @@ func validatePendingInitialSetupPKIAuditReceipts(
 	if hasResult && hasReconciled ||
 		hasResult && (resultEvent.Outcome != "unknown" && resultEvent.Outcome != "success" ||
 			resultEvent.Outcome == "unknown" && resultEvent.ResultCRLNumber != "" ||
-			resultEvent.Outcome == "success" && !validPositiveDecimal(resultEvent.ResultCRLNumber)) ||
-		hasReconciled && (reconciledEvent.Outcome != "success" || !validPositiveDecimal(reconciledEvent.ResultCRLNumber)) ||
+			resultEvent.Outcome == "success" && !validMaintenancePKIAuditPositiveDecimal(resultEvent.ResultCRLNumber, false)) ||
+		hasReconciled && (reconciledEvent.Outcome != "success" || !validMaintenancePKIAuditPositiveDecimal(reconciledEvent.ResultCRLNumber, false)) ||
 		!hasResult && !hasReconciled {
 		return false, false, errors.New("initial Setup CRL audit result receipt is not eligible for reauthorization")
 	}
