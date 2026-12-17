@@ -46,6 +46,11 @@ func TestRemoteMasterHTTPSBearerPayloadFramesCredentialAndBody(t *testing.T) {
 func TestRemoteMasterHTTPSBearerCommandKeepsCredentialOutOfArguments(t *testing.T) {
 	command := remoteMasterHTTPSCommandWithBearer(`curl --config "$authorization_file" --data-binary @- "https://$url_host:$https_port/api/v1/setup/pki-audit/receipt"`)
 	for _, required := range []string{
+		"[ -d /dev/shm ] && [ ! -L /dev/shm ]",
+		"authorization_fs=\"$(stat -f -c %T /dev/shm 2>/dev/null)\"",
+		"[ \"$authorization_fs\" = \"tmpfs\" ]",
+		"authorization_owner=\"$(stat -c %u /dev/shm 2>/dev/null)\"",
+		"[ \"$authorization_owner\" = \"0\" ]",
 		"authorization_file=\"$(mktemp /dev/shm/euryphos-authorization.XXXXXX)\"",
 		"chmod 0600 \"$authorization_file\"",
 		"IFS= read -r authorization_token",
