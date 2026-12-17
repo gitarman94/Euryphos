@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gitarman94/euryphos/internal/pki"
 )
 
 func validSetupPKIBootstrapCRLCapability(now time.Time) (setupPKIBootstrapCRLCapability, setupDeploymentManifest) {
@@ -82,11 +84,49 @@ func TestRequestInitialSetupPKICRLBootstrapCapabilityRequiresVerifiedSSH(t *test
 		MasterNodeID: "master-test",
 		Nodes: []setupDeploymentNode{{ID: "master-test", Hostname: "master.example.test"}},
 	}
-	_, err := requestInitialSetupPKICRLBootstrapCapability(nil,
+	_, err := requestInitialSetupPKICRLBootstrapCapability(nil, false,
 		"0123456789abcdef0123456789abcdef",
 		targetState{Host: "master.example.test", Fingerprint: "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 		manifest)
 	if err == nil {
 		t.Fatal("bootstrap capability request accepted without a verified SSH client")
+	}
+}
+
+func TestValidateSetupPKIBootstrapProofBindsVerifiedSSHOperationAndExpiry(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	operationID := "0123456789abcdef0123456789abcdef"
+	target := targetState{Host: "master.example.test", Fingerprint: "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+	valid := pki.SetupBootstrapProof{
+		Status: "authorized",
+		OperationID: operationID,
+		TargetHost: target.Host,
+		HostKeyFingerprint: target.Fingerprint,
+		Token: strings.Repeat("a", 64),
+		ExpiresAt: now.Add(2*time.Minute),
+	}
+	if err := validateSetupPKIBootstrapProof(valid, operationID, target, now); err != nil {
+		t.Fatalf("valid root-helper proof rejected: %v", err)
+	}
+	cases := []struct {
+		name string
+		mutate func(*pki.SetupBootstrapProof)
+	}{
+		{"wrong status", func(p *pki.SetupBootstrapProof) { p.Status = "issued" }},
+		{"wrong token shape", func(p *pki.SetupBootstrapProof) { p.Token = "short" }},
+		{"wrong operation", func(p *pki.SetupBootstrapProof) { p.OperationID = strings.Repeat("b", 32) }},
+		{"wrong host", func(p *pki.SetupBootstrapProof) { p.TargetHost = "other.example.test" }},
+		{"wrong fingerprint", func(p *pki.SetupBootstrapProof) { p.HostKeyFingerprint = "SHA256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }},
+		{"expired", func(p *pki.SetupBootstrapProof) { p.ExpiresAt = now }},
+		{"excessive lifetime", func(p *pki.SetupBootstrapProof) { p.ExpiresAt = now.Add(4*time.Minute) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := valid
+			tc.mutate(&candidate)
+			if err := validateSetupPKIBootstrapProof(candidate, operationID, target, now); err == nil {
+				t.Fatal("invalid privileged proof was accepted")
+			}
+		})
 	}
 }
