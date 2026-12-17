@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gitarman94/euryphos/internal/pki"
 )
 
 func validSetupPKIBootstrapCRLCapability(now time.Time) (setupPKIBootstrapCRLCapability, setupDeploymentManifest) {
