@@ -12,7 +12,6 @@ PROOF_DIR="/run/euryphos-setup-bootstrap"
 PKI_REAL_HELPER="$WORK/euryphos-pki.real"
 PKI_WRAPPER_ACTIVE=0
 PKI_RESTART_SENTINEL="$WORK/stop-setup-before-crl"
-PKI_SETUP_PID_FILE="$WORK/setup.pid"
 SSH_USER="euryphos-setup-ci-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
 SUDOERS="/etc/sudoers.d/$SSH_USER"
 RESPONSE="$WORK/response.json"
@@ -97,7 +96,7 @@ cleanup() {
   if [[ "$PKI_WRAPPER_ACTIVE" == "1" && -s "$PKI_REAL_HELPER" ]]; then
     install -o root -g root -m 0755 "$PKI_REAL_HELPER" "$PKI_PATH" || true
   fi
-  rm -f "$PKI_RESTART_SENTINEL" "$PKI_SETUP_PID_FILE"
+  rm -f "$PKI_RESTART_SENTINEL"
   [[ -z "$SSHD_PID" ]] || { kill -TERM "$SSHD_PID" 2>/dev/null || true; wait "$SSHD_PID" 2>/dev/null || true; }
   rm -f "$SUDOERS"
   getent passwd "$SSH_USER" >/dev/null 2>&1 && userdel --remove "$SSH_USER" >/dev/null 2>&1 || true
@@ -504,7 +503,6 @@ jq -e '.status=="not_initialized" and .refresh_available==true and .audit_recove
 [[ -x "$PKI_PATH" && ! -L "$PKI_PATH" ]] || fail "installed PKI helper path is not a regular executable"
 cp -L -- "$PKI_PATH" "$PKI_REAL_HELPER"
 chmod 0755 "$PKI_REAL_HELPER"
-printf '%s\n' "$SETUP_PID" >"$PKI_SETUP_PID_FILE"
 touch "$PKI_RESTART_SENTINEL"
 cat >"$PKI_PATH" <<EOF
 #!/usr/bin/env bash
