@@ -30,6 +30,7 @@ type setupPKIBootstrapCRLCapability struct {
 	MasterNodeID string    `json:"master_node_id"`
 	CreatedAt    time.Time `json:"created_at"`
 	ExpiresAt    time.Time `json:"expires_at"`
+	Duplicate    bool      `json:"duplicate"`
 }
 
 type setupPKIBootstrapCRLAuditState struct {
