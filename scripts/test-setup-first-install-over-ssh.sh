@@ -498,10 +498,29 @@ PROOF_GROUP="$(getent group euryphos | cut -d: -f3)"
 PROOF_DIR_META="$(stat -c '%u:%g:%a' "$PROOF_DIR")"
 [[ "$PROOF_DIR_META" == "0:$PROOF_GROUP:710" ]] || fail "privileged proof directory ownership/mode is unsafe: $PROOF_DIR_META"
 shopt -s nullglob
-PROOF_FILES=( "$PROOF_DIR"/*.json )
+PROOF_FILES=( "$PROOF_DIR"/* )
 shopt -u nullglob
-(( "${#PROOF_FILES[@]}" == 0 )) || fail "consumed initial Setup proof file remained on disk"
-echo "[setup-ci] PASS: privileged SSH-scoped initial CRL proof, Master one-use consumption, central audit and proof cleanup."
+(( "${#PROOF_FILES[@]}" == 1 )) || fail "expected exactly one short-lived root-helper proof record after transactional Master redemption"
+PROOF_FILE="${PROOF_FILES[0]}"
+[[ -f "$PROOF_FILE" && ! -L "$PROOF_FILE" ]] || fail "retained initial Setup proof is not a regular non-symlink file"
+PROOF_FILE_META="$(stat -c '%F:%u:%g:%a:%h' "$PROOF_FILE")"
+[[ "$PROOF_FILE_META" == "regular file:0:$PROOF_GROUP:640:1" ]] || fail "retained proof ownership/mode/link count is unsafe: $PROOF_FILE_META"
+CAPABILITY_BINDING="$(sqlite3 -readonly "$DB" "SELECT operation_id || '|' || target_host || '|' || host_key_fingerprint || '|' || token_hash FROM setup_pki_bootstrap_crl_capabilities WHERE completed_at IS NOT NULL AND completed_at<>'';")"
+IFS='|' read -r PROOF_OPERATION PROOF_TARGET PROOF_FINGERPRINT PROOF_DIGEST <<<"$CAPABILITY_BINDING"
+[[ -n "$PROOF_OPERATION" && "$PROOF_TARGET" == "$BIND_IP" && "$PROOF_FINGERPRINT" == "$HOST_FP" && "$PROOF_DIGEST" =~ ^[[:xdigit:]]{64}$ ]] ||
+  fail "completed capability is not bound to the exact verified SSH target and host key"
+jq -e --arg operation "$PROOF_OPERATION" --arg target "$PROOF_TARGET" --arg fingerprint "$PROOF_FINGERPRINT" --arg digest "$PROOF_DIGEST" '
+  .version == 1 and .operation_id == $operation and .target_host == $target and
+  .host_key_fingerprint == $fingerprint and .token_sha256 == $digest and
+  (.token_sha256 | test("^[[:xdigit:]]{64}$")) and
+  (.expires_at | type == "string" and length > 0)
+' "$PROOF_FILE" >/dev/null || fail "retained proof is not digest-only or does not match the completed deployment capability"
+PROOF_EXPIRES="$(jq -r '.expires_at' "$PROOF_FILE")"
+PROOF_EXPIRES_EPOCH="$(date -u -d "$PROOF_EXPIRES" +%s 2>/dev/null)" || fail "retained proof expiry is malformed"
+NOW_EPOCH="$(date -u +%s)"
+(( PROOF_EXPIRES_EPOCH > NOW_EPOCH && PROOF_EXPIRES_EPOCH <= NOW_EPOCH + 120 )) ||
+  fail "retained root-helper proof is not within its bounded two-minute lifetime"
+echo "[setup-ci] PASS: privileged SSH-scoped proof redemption, central audit, root-only proof storage, exact target/fingerprint binding and two-minute expiry."
 
 ID_REQUEST="$(jq -cn --argjson id "$IDENTITY" '{service:$id.service,purpose:$id.purpose,deployment_id:$id.deployment_id,node_id:$id.node_id,dns_names:$id.dns_names,ip_addresses:$id.ip_addresses}')"
 post_expect 200 /api/pki/configure-nats "$ID_REQUEST"
