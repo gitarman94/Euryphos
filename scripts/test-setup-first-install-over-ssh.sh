@@ -8,6 +8,7 @@ XDG_CONFIG_HOME="$WORK/xdg-config"
 export XDG_CONFIG_HOME
 SETUP_PID=""; SSHD_PID=""
 PKI_PATH="/opt/euryphos/current/euryphos-pki"
+PROOF_DIR="/run/euryphos-setup-bootstrap"
 PKI_REAL_HELPER="$WORK/euryphos-pki.real"
 PKI_WRAPPER_ACTIVE=0
 PKI_RESTART_SENTINEL="$WORK/stop-setup-before-crl"
@@ -508,7 +509,7 @@ touch "$PKI_RESTART_SENTINEL"
 cat >"$PKI_PATH" <<EOF
 #!/usr/bin/env bash
 set -Eeuo pipefail
-if [[ "${1:-}" == "ensure-crl" && -e "$PKI_RESTART_SENTINEL" ]]; then
+if [[ "\${1:-}" == "ensure-crl" && -e "$PKI_RESTART_SENTINEL" ]]; then
   rm -f "$PKI_RESTART_SENTINEL"
   kill -KILL "$SETUP_PID" 2>/dev/null || true
   exit 75
@@ -595,7 +596,7 @@ jq -e '.status=="current" and .number=="1" and .revoked_count==0 and .refresh_av
   fail "same-operation restart recovery did not retain exactly one start/result receipt pair"
 [[ "$(sqlite3 -readonly "$DB" "SELECT count(*) FROM audit_log WHERE event_type='maintenance.setup.initial_pki_crl_capability.reauthorized';")" == "1" ]] ||
   fail "Setup process restart did not obtain exactly one freshly reauthorized Master capability"
-POST_RESTART_PROOF_DIGEST="$(jq -er '.token_sha256' "${PROOF_FILES[0]}")"
+POST_RESTART_PROOF_DIGEST="$(jq -er '.token_sha256' "${PRE_RESTART_PROOF_FILES[0]}")"
 [[ "$POST_RESTART_PROOF_DIGEST" =~ ^[[:xdigit:]]{64}$ && "$POST_RESTART_PROOF_DIGEST" != "$PRE_RESTART_PROOF_DIGEST" ]] ||
   fail "Setup process restart did not replace the old root-helper proof with a fresh same-binding proof"
 BOOTSTRAP_RECEIPTS="$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_audit_receipts WHERE action='crl.initialization' AND prior_crl_number='0';")"
