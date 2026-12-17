@@ -125,3 +125,52 @@ func TestTargetPreflightChecksPackageRepositoriesWithoutPackageTransactions(t *t
 		}
 	}
 }
+
+func TestInspectTargetParsesPlatformAndPrivilegeMarkersWithoutSeparators(t *testing.T) {
+	output := strings.Join([]string{
+		targetUIDMarker + "0",
+		targetSudoUIDMarker + "0",
+		targetPlatformIDMarker + "debian",
+		targetPlatformVersionMarker + "13",
+		targetSystemdMarker + "/usr/bin/systemctl",
+		targetAPTMarker + "/usr/bin/apt-get",
+		targetDNFMarker,
+		targetSELinuxModeMarker + "unavailable",
+		targetExistingMarker + "no",
+	}, "\n")
+
+	checks := []struct {
+		marker string
+		want   string
+	}{
+		{targetUIDMarker, "0"},
+		{targetSudoUIDMarker, "0"},
+		{targetPlatformIDMarker, "debian"},
+		{targetPlatformVersionMarker, "13"},
+		{targetSystemdMarker, "/usr/bin/systemctl"},
+		{targetAPTMarker, "/usr/bin/apt-get"},
+		{targetDNFMarker, ""},
+		{targetSELinuxModeMarker, "unavailable"},
+		{targetExistingMarker, "no"},
+	}
+	for _, check := range checks {
+		if got := captureValue(output, check.marker); got != check.want {
+			t.Errorf("captureValue(%q) = %q, want %q", check.marker, got, check.want)
+		}
+	}
+
+	osName, packageManager, err := classifySetupTarget(
+		captureValue(output, targetPlatformIDMarker),
+		captureValue(output, targetPlatformVersionMarker),
+		strings.HasPrefix(captureValue(output, targetSystemdMarker), "/"),
+		strings.HasPrefix(captureValue(output, targetAPTMarker), "/"),
+		strings.HasPrefix(captureValue(output, targetDNFMarker), "/"),
+		captureValue(output, targetSELinuxModeMarker),
+	)
+	if err != nil {
+		t.Fatalf("classify parsed Debian 13 target: %v", err)
+	}
+	if osName != "Debian" || packageManager != "apt" {
+		t.Fatalf("parsed target classified as %q/%q, want %q/%q", osName, packageManager, "Debian", "apt")
+	}
+}
