@@ -197,13 +197,13 @@ func postInitialSetupPKICRLAuditOverSSH(
 	curl := "curl --silent --show-error --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
 		"--header \"Authorization: Bearer " + token + "\" --header \"Accept: application/json\" " +
 		"--header \"Content-Type: application/json\" --data-binary @- " +
-		"--write-out '\\nEURYPHOS_HTTP_STATUS:%{http_code}' " +
+		"--write-out 'EURYPHOS_HTTP_STATUS:%{http_code}' " +
 		"\"https://$url_host:$https_port/api/v1/setup/pki-bootstrap-crl/receipt\""
 	response, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommand(curl), payload, 16<<10)
 	if err != nil {
 		return setupPKIAuditReceipt{}, fmt.Errorf("submit initial-CRL audit receipt through verified SSH: %w", err)
 	}
-	const statusMarker = "\\nEURYPHOS_HTTP_STATUS:"
+	const statusMarker = "EURYPHOS_HTTP_STATUS:"
 	markerAt := bytes.LastIndex(response, []byte(statusMarker))
 	if markerAt < 0 {
 		return setupPKIAuditReceipt{}, errors.New("Master initial-CRL audit response omitted its HTTP status")
