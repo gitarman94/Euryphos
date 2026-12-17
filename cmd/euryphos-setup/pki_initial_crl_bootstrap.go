@@ -9,9 +9,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gitarman94/euryphos/internal/pki"
 	"golang.org/x/crypto/ssh"
 )
+
+type setupPKIBootstrapProof struct {
+	Status string `json:"status"`
+	OperationID string `json:"operation_id"`
+	TargetHost string `json:"target_host"`
+	HostKeyFingerprint string `json:"host_key_fingerprint"`
+	Token string `json:"token"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
 
 type setupPKIBootstrapCRLCapability struct {
 	Status       string `json:"status"`
@@ -61,7 +69,7 @@ func requestInitialSetupPKICRLBootstrapCapability(
 	if err != nil {
 		return capability, fmt.Errorf("obtain privileged initial-CRL authorization over verified SSH: %w", err)
 	}
-	var proof pki.SetupBootstrapProof
+	var proof setupPKIBootstrapProof
 	proofDecoder := json.NewDecoder(bytes.NewReader(proofOutput))
 	proofDecoder.DisallowUnknownFields()
 	if err := proofDecoder.Decode(&proof); err != nil || proofDecoder.Decode(new(any)) != io.EOF {
@@ -99,7 +107,7 @@ func requestInitialSetupPKICRLBootstrapCapability(
 
 // validateSetupPKIBootstrapProof binds the helper's short-lived proof to the
 // exact verified SSH peer and initial-CRL operation.
-func validateSetupPKIBootstrapProof(proof pki.SetupBootstrapProof, operationID string, target targetState, now time.Time) error {
+func validateSetupPKIBootstrapProof(proof setupPKIBootstrapProof, operationID string, target targetState, now time.Time) error {
 	if now.IsZero() || proof.Status != "authorized" ||
 		!setupMaintenanceHandoffCodePattern.MatchString(proof.Token) ||
 		proof.OperationID != operationID || proof.TargetHost != target.Host ||
