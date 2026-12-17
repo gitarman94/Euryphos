@@ -8,6 +8,9 @@
 /var/lib/euryphos(/.*)? gen_context(system_u:object_r:euryphos_var_lib_t,s0)
 /var/lib/nats(/.*)? gen_context(system_u:object_r:euryphos_nats_var_lib_t,s0)
 
+# Short-lived root-helper proof is readable/consumable only by the Master domain.
+/run/euryphos-setup-bootstrap(/.*)? gen_context(system_u:object_r:euryphos_setup_bootstrap_t,s0)
+
 # Root-owned configuration and activation journals.
 /etc/euryphos -d gen_context(system_u:object_r:euryphos_config_t,s0)
 /etc/euryphos/euryphos\.env -- gen_context(system_u:object_r:euryphos_config_t,s0)
