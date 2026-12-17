@@ -20,7 +20,7 @@ type authorizeInitialSetupCRLRequest struct {
 	OperationID string `json:"operation_id"`
 	TargetHost string `json:"target_host"`
 	HostKeyFingerprint string `json:"host_key_fingerprint"`
-	Reauthorize bool `json:"reauthorize,omitempty"``
+	Reauthorize bool `json:"reauthorize,omitempty"`
 }
 
 // decodeAuthorizeInitialSetupCRLRequest accepts only the bounded, exact
