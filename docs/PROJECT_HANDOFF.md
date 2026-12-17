@@ -28,8 +28,8 @@ All of the above is hosted CI using a privileged Debian 13/systemd container and
 ## Current repository state
 
 - PR #192 remains open/draft and stacked on PR #190; it is not merged or authorized for operator/production execution.
-- The previous outstanding source/CI blocker (SSH transport-loss detection and active-installer recovery guard) passed on validated source/test head `ae9134c0`. No further P0-A implementation blocker is identified by the current CI evidence.
-- PR #190 remains a prerequisite for the stack. Its compile blocker is fixed and exact-head push CI is green, but PR #190 remains draft pending independent maintainer review. PR #192's base snapshot still points to the earlier #190 head `5bf9254`; synchronize/rebase #192 onto the accepted #190 head before review/merge. Do not merge or advance the dependent work independently of its review/acceptance.
+- The previously outstanding source/CI blocker (live SSH transport-loss detection and active-installer recovery guard) passed on current validated source/test head `6e7b3d5`. Both exact-head PR/push workflows completed all 11 jobs successfully; no P0-A implementation blocker is identified by the current automated evidence.
+- PR #190 remains a prerequisite for the stack. Its compile blocker is fixed and exact-head push/PR validation is green. PR #192 is synchronized to #190 head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e` (zero commits behind); both PRs remain draft pending independent maintainer review. Do not merge the dependent work out of order or treat a mergeable draft as accepted.
 - The qualification runbook remains DRAFT. Independent maintainer review and explicit runbook approval are still required before owner-workstation or disposable-host execution.
 - Hosted CI results do not establish full-system systemd/SELinux-Enforcing, reboot, native distro lifecycle or owner-workstation trust qualification.
 
