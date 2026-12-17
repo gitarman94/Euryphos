@@ -121,7 +121,7 @@ func TestInitialSetupPKICRLBootstrapCapabilityRequiresPrivilegedProofIsHashedAnd
 		t.Fatal(err)
 	}
 	token, _ := result["token"].(string)
-	if !maintenanceSetupHandoffCodePattern.MatchString(token) ||
+	if !maintenanceSetupHandoffCodePattern.MatchString(token) || token != validInput.ProofToken ||
 		result["operation_id"] != input.OperationID || result["deployment_id"] != "deployment-test" ||
 		result["master_node_id"] != "master-test" {
 		t.Fatalf("Master returned an invalid or unbound capability: %+v", result)
@@ -142,16 +142,43 @@ func TestInitialSetupPKICRLBootstrapCapabilityRequiresPrivilegedProofIsHashedAnd
 		t.Fatalf("central capability issuance audit rows=%d want=1", issuanceAudit)
 	}
 
-	// The same one-time proof cannot be replayed, even from loopback.
+	// A repeated request with the exact proof is idempotent after a lost
+	// response; it returns the same scoped bearer and creates no new audit row.
 	replay := callInitialSetupCapability(handler, "127.0.0.1:50222", validInput)
-	if replay.Code != http.StatusUnauthorized {
-		t.Fatalf("replayed initial-CRL proof status=%d want=401", replay.Code)
+	if replay.Code != http.StatusOK || !strings.Contains(replay.Body.String(), "\"duplicate\":true") {
+		t.Fatalf("same-proof retry was not idempotent: status=%d body=%s", replay.Code, replay.Body.String())
 	}
-	// A fresh proof still cannot create a second active capability.
+	var replayed map[string]any
+	if err := json.Unmarshal(replay.Body.Bytes(), &replayed); err != nil {
+		t.Fatal(err)
+	}
+	if replayed["token"] != token {
+		t.Fatal("same-proof retry returned a different bearer capability")
+	}
+	// A newly authorized proof can rotate an unused capability after an
+	// indeterminate response; the old proof token then ceases to be valid.
 	secondInput := initialSetupRequestWithProof(t, server, input.OperationID)
 	second := callInitialSetupCapability(handler, "127.0.0.1:50222", secondInput)
-	if second.Code != http.StatusConflict {
-		t.Fatalf("second active capability issuance status=%d want=409", second.Code)
+	if second.Code != http.StatusCreated {
+		t.Fatalf("fresh proof could not replace an unused capability: status=%d body=%s", second.Code, second.Body.String())
+	}
+	var secondResult map[string]any
+	if err := json.Unmarshal(second.Body.Bytes(), &secondResult); err != nil {
+		t.Fatal(err)
+	}
+	secondToken, _ := secondResult["token"].(string)
+	if secondToken != secondInput.ProofToken || secondToken == token {
+		t.Fatal("rotated capability did not use the new one-time proof")
+	}
+	if err := db.QueryRow("SELECT token_hash FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?", "deployment-test").Scan(&storedHash); err != nil {
+		t.Fatal(err)
+	}
+	if storedHash != hash(secondToken) {
+		t.Fatal("Master did not replace the unused capability digest")
+	}
+	oldStart := initialSetupCRLAuditEvent(input.OperationID, "started", "started")
+	if response := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", token, oldStart); response.Code != http.StatusUnauthorized {
+		t.Fatalf("rotated-out bootstrap bearer remained valid: status=%d", response.Code)
 	}
 }
 
