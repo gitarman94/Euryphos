@@ -234,12 +234,16 @@ func postInitialSetupPKICRLAuditOverSSH(
 	if err != nil {
 		return setupPKIAuditReceipt{}, err
 	}
-	curl := "curl --silent --show-error --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
-		"--header \"Authorization: Bearer " + token + "\" --header \"Accept: application/json\" " +
+	requestPayload, err := remoteMasterHTTPSBearerPayload(token, payload)
+	if err != nil {
+		return setupPKIAuditReceipt{}, err
+	}
+	curl := "curl --config \"$authorization_file\" --silent --show-error --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
+		"--header \"Accept: application/json\" " +
 		"--header \"Content-Type: application/json\" --data-binary @- " +
 		"--write-out 'EURYPHOS_HTTP_STATUS:%{http_code}' " +
 		"\"https://$url_host:$https_port/api/v1/setup/pki-bootstrap-crl/receipt\""
-	response, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommand(curl), payload, 16<<10)
+	response, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommandWithBearer(curl), requestPayload, 16<<10)
 	if err != nil {
 		return setupPKIAuditReceipt{}, fmt.Errorf("submit initial-CRL audit receipt through verified SSH: %w", err)
 	}
