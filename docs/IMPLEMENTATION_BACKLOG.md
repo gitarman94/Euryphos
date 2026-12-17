@@ -761,3 +761,14 @@ Issue/PR chronology and superseded validation snapshots are retained in Git hist
 Server PR #190 uses hybrid KEX `mlkem768x25519-sha256` and composite ML-DSA-44/Ed25519 host and public-key user signatures `ssh-mldsa44-ed25519` only; classical-only KEX/host/user signatures fail closed. The checksum-pinned OpenSSH 10.6p1 CI harness passed and runs an authenticated Setup client command using composite keys. Debian 13 stable OpenSSH 10.0p1 is below this requirement; use a verified 10.6+ target such as the documented backports candidate, with explicit host/user key migration and rollback.
 
 This is upstream interoperability evidence only. Actual supported target daemon/key migration, workstation SSH-agent compatibility and rollback remain host qualification. Setup must not replace the target daemon or keys automatically. Agents never use SSH.
+
+## 2026-12-17 Setup bearer-storage hardening — exact-head validation pending
+
+The current code/test change at `5c671a86f97c0fcb9865ba309924a0bbe5a5d483` hardens the scoped Master HTTPS bearer transport. Before writing the bearer received over verified SSH stdin, Setup now verifies that `/dev/shm` is a real directory (not a symlink), that its filesystem type is `tmpfs`, and that the directory is root-owned. Failure to verify any condition fails closed. The one-operation curl authorization file remains mode `0600`, is removed by the shared cleanup trap, and the bearer remains absent from the remote shell command and curl process arguments. Regression checks assert the tmpfs, path-type and owner guards.
+
+Exact-head validation for this change is pending; do not count earlier CI as validation of this revision:
+- Push Go validation [#50172516755](https://github.com/gitarman94/Euryphos/actions/runs/50172516755).
+- PR Go validation [#50172521273](https://github.com/gitarman94/Euryphos/actions/runs/50172521273).
+- Paired live Agent/NATS integration [#50172521501](https://github.com/gitarman94/Euryphos/actions/runs/50172521501).
+
+The change does not alter deployment topology, TLS policy, SSH scope, Agent behavior or acceptance criteria. PR #192 remains draft/open and unmerged. Independent review of #190/#192, explicit runbook approval, owner-workstation trust/reconnect qualification, and #22 full-system Debian 13/systemd/SELinux-Enforcing VM or bare-metal qualification with failure/rollback/interruption and actual reboot/recovery remain outstanding. Agent #53 remains blocked by #22.
