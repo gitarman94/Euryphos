@@ -109,15 +109,15 @@ func TestValidateSetupPKIBootstrapProofBindsVerifiedSSHOperationAndExpiry(t *tes
 	}
 	cases := []struct {
 		name string
-		mutate func(*pki.SetupBootstrapProof)
+		mutate func(*setupPKIBootstrapProof)
 	}{
-		{"wrong status", func(p *pki.SetupBootstrapProof) { p.Status = "issued" }},
-		{"wrong token shape", func(p *pki.SetupBootstrapProof) { p.Token = "short" }},
-		{"wrong operation", func(p *pki.SetupBootstrapProof) { p.OperationID = strings.Repeat("b", 32) }},
-		{"wrong host", func(p *pki.SetupBootstrapProof) { p.TargetHost = "other.example.test" }},
-		{"wrong fingerprint", func(p *pki.SetupBootstrapProof) { p.HostKeyFingerprint = "SHA256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }},
-		{"expired", func(p *pki.SetupBootstrapProof) { p.ExpiresAt = now }},
-		{"excessive lifetime", func(p *pki.SetupBootstrapProof) { p.ExpiresAt = now.Add(4*time.Minute) }},
+		{"wrong status", func(p *setupPKIBootstrapProof) { p.Status = "issued" }},
+		{"wrong token shape", func(p *setupPKIBootstrapProof) { p.Token = "short" }},
+		{"wrong operation", func(p *setupPKIBootstrapProof) { p.OperationID = strings.Repeat("b", 32) }},
+		{"wrong host", func(p *setupPKIBootstrapProof) { p.TargetHost = "other.example.test" }},
+		{"wrong fingerprint", func(p *setupPKIBootstrapProof) { p.HostKeyFingerprint = "SHA256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }},
+		{"expired", func(p *setupPKIBootstrapProof) { p.ExpiresAt = now }},
+		{"excessive lifetime", func(p *setupPKIBootstrapProof) { p.ExpiresAt = now.Add(4*time.Minute) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
