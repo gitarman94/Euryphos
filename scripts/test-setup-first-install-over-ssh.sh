@@ -510,8 +510,7 @@ cat >"$PKI_PATH" <<EOF
 set -Eeuo pipefail
 if [[ "${1:-}" == "ensure-crl" && -e "$PKI_RESTART_SENTINEL" ]]; then
   rm -f "$PKI_RESTART_SENTINEL"
-  setup_pid="$(cat "$PKI_SETUP_PID_FILE")"
-  kill -KILL "$setup_pid" 2>/dev/null || true
+  kill -KILL "$SETUP_PID" 2>/dev/null || true
   exit 75
 fi
 exec "$PKI_REAL_HELPER" "\$@"
@@ -539,6 +538,12 @@ SETUP_PID=""
   fail "Setup did not durably persist the initial-CRL audit journal before process termination"
 JOURNAL_META="$(stat -c '%u:%g:%a' "$XDG_CONFIG_HOME/Euryphos/Setup/pki-initial-crl-audits.json")"
 [[ "$JOURNAL_META" == "$(id -u):$(id -g):600" ]] || fail "Setup audit journal ownership/mode is unsafe: $JOURNAL_META"
+shopt -s nullglob
+PRE_RESTART_PROOF_FILES=( "$PROOF_DIR"/* )
+shopt -u nullglob
+(( "${#PRE_RESTART_PROOF_FILES[@]}" == 1 )) || fail "expected exactly one root-helper proof before process-restart recovery"
+PRE_RESTART_PROOF_DIGEST="$(jq -er '.token_sha256' "${PRE_RESTART_PROOF_FILES[0]}")"
+[[ "$PRE_RESTART_PROOF_DIGEST" =~ ^[[:xdigit:]]{64}$ ]] || fail "pre-restart root-helper proof digest is malformed"
 ! grep -Eq '"(token|bearer|proof_token)"' "$XDG_CONFIG_HOME/Euryphos/Setup/pki-initial-crl-audits.json" ||
   fail "durable Setup audit journal contains bearer-token fields"
 
@@ -574,7 +579,7 @@ get_expect 200 /api/pki/crl
 jq -e '.status=="not_initialized" and .audit_recovery_required==true and (.audit_recovery_operation_id | test("^[[:xdigit:]]{32}$"))' "$RESPONSE" >/dev/null ||
   fail "restarted Setup did not recover the original pending initial-CRL journal entry"
 RECOVERY_OPERATION_ID="$(jq -er '.audit_recovery_operation_id' "$RESPONSE")"
-MASTER_PENDING_OPERATION_ID="$(sqlite3 -readonly "$DB" "SELECT operation_id FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id='$(sqlite3 -readonly "$DB" "SELECT deployment_id FROM setup_pki_bootstrap_crl_capabilities LIMIT 1;")' LIMIT 1;")"
+MASTER_PENDING_OPERATION_ID="$(sqlite3 -readonly "$DB" "SELECT operation_id FROM setup_pki_bootstrap_crl_capabilities LIMIT 1;")"
 [[ "$MASTER_PENDING_OPERATION_ID" == "$RECOVERY_OPERATION_ID" ]] || fail "restarted Setup operation differs from the exact Master pending operation"
 [[ "$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id='$RECOVERY_OPERATION_ID' AND phase='started';")" == "1" ]] ||
   fail "pre-restart Master start receipt was missing or duplicated"
@@ -590,6 +595,9 @@ jq -e '.status=="current" and .number=="1" and .revoked_count==0 and .refresh_av
   fail "same-operation restart recovery did not retain exactly one start/result receipt pair"
 [[ "$(sqlite3 -readonly "$DB" "SELECT count(*) FROM audit_log WHERE event_type='maintenance.setup.initial_pki_crl_capability.reauthorized';")" == "1" ]] ||
   fail "Setup process restart did not obtain exactly one freshly reauthorized Master capability"
+POST_RESTART_PROOF_DIGEST="$(jq -er '.token_sha256' "${PROOF_FILES[0]}")"
+[[ "$POST_RESTART_PROOF_DIGEST" =~ ^[[:xdigit:]]{64}$ && "$POST_RESTART_PROOF_DIGEST" != "$PRE_RESTART_PROOF_DIGEST" ]] ||
+  fail "Setup process restart did not replace the old root-helper proof with a fresh same-binding proof"
 BOOTSTRAP_RECEIPTS="$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_audit_receipts WHERE action='crl.initialization' AND prior_crl_number='0';")"
 [[ "$BOOTSTRAP_RECEIPTS" == "2" ]] || fail "initial CRL proof flow did not record exactly one central start/result receipt pair"
 BOOTSTRAP_COMPLETED="$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_bootstrap_crl_capabilities WHERE completed_at IS NOT NULL AND completed_at<>'';")"
