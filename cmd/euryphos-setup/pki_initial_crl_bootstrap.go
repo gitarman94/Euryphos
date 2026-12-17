@@ -31,6 +31,8 @@ type setupPKIBootstrapCRLCapability struct {
 	CreatedAt    time.Time `json:"created_at"`
 	ExpiresAt    time.Time `json:"expires_at"`
 	Duplicate    bool      `json:"duplicate"`
+	Reauthorized bool     `json:"reauthorized,omitempty"`
+	ReplayOnly   bool      `json:"replay_only,omitempty"
 }
 
 type setupPKIBootstrapCRLAuditState struct {
@@ -52,6 +54,7 @@ func requestInitialSetupPKICRLBootstrapCapability(
 	operationID string,
 	target targetState,
 	manifest setupDeploymentManifest,
+	reauthorize bool,
 ) (setupPKIBootstrapCRLCapability, error) {
 	var capability setupPKIBootstrapCRLCapability
 	if client == nil || operationID == "" || target.Host == "" || target.Fingerprint == "" {
@@ -60,11 +63,12 @@ func requestInitialSetupPKICRLBootstrapCapability(
 	if err := manifest.validate(); err != nil {
 		return capability, fmt.Errorf("validate the remote deployment manifest: %w", err)
 	}
-	proofRequest, err := json.Marshal(map[string]string{
-		"operation_id": operationID,
-		"target_host": target.Host,
-		"host_key_fingerprint": target.Fingerprint,
-	})
+	proofRequest, err := json.Marshal(struct {
+		OperationID string `json:"operation_id"`
+		TargetHost string `json:"target_host"`
+		HostKeyFingerprint string `json:"host_key_fingerprint"`
+		Reauthorize bool `json:"reauthorize,omitempty"`
+	}{OperationID: operationID, TargetHost: target.Host, HostKeyFingerprint: target.Fingerprint, Reauthorize: reauthorize})
 	if err != nil {
 		return capability, err
 	}
@@ -274,8 +278,9 @@ func postInitialSetupPKICRLAuditOverSSH(
 }
 
 // submitSetupPKICRLAudit uses the normal Maintenance capability where one is
-// present. On a clean first install only, it obtains the separate one-operation
-// initial-CRL capability; it never broadens that token to refresh or revocation.
+// present. A clean first install uses a separate one-operation capability.
+// Initial-CRL audit state is persisted locally before capability issuance; only
+// non-secret event and target metadata enter the journal.
 func (a *setupApp) submitSetupPKICRLAudit(
 	client *ssh.Client,
 	useSudo bool,
@@ -307,25 +312,65 @@ func (a *setupApp) submitSetupPKICRLAudit(
 	if event.Action != "crl.initialization" || event.PriorCRLNumber != "0" {
 		return errors.New("pair Setup with an administrator through the verified SSH host key before refreshing a CRL or revoking a certificate")
 	}
+	if a.bootstrapCRLAuditJournal == nil {
+		return fmt.Errorf("private initial-CRL audit journal is unavailable: %s", a.bootstrapCRLAuditJournalError)
+	}
 
 	if event.Phase == "started" {
-		if bootstrap != nil {
-			if bootstrap.OperationID != event.OperationID || bootstrap.TargetHost != target.Host ||
-				bootstrap.HostKey != target.Fingerprint || !bootstrap.ExpiresAt.After(time.Now().UTC()) {
-				return errors.New("a previous initial-CRL audit operation is still pending; inspect its recorded result before starting another")
+		record, existed := a.bootstrapCRLAuditJournal.get(event.OperationID)
+		manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
+		if err != nil {
+			return fmt.Errorf("verify the Master deployment manifest before initial CRL bootstrap: %w", err)
+		}
+		if err := manifest.validate(); err != nil {
+			return fmt.Errorf("validate the Master deployment manifest before initial CRL bootstrap: %w", err)
+		}
+		targetBinding := setupOperationTarget{
+			Host: target.Host, Port: target.Port, Username: target.Username, Fingerprint: target.Fingerprint,
+		}
+		if existed {
+			if record.Target != targetBinding || record.DeploymentID != manifest.DeploymentID ||
+				record.MasterNodeID != manifest.MasterNodeID || record.State == "completed" && record.StartedEvent.OperationID != event.OperationID {
+				return errors.New("pending initial-CRL audit is bound to a different deployment, SSH account or approved host-key fingerprint")
 			}
+			event = record.StartedEvent
 		} else {
-			manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
-			if err != nil {
-				return fmt.Errorf("verify the Master deployment manifest before initial CRL bootstrap: %w", err)
+			pending, found, pendingErr := a.bootstrapCRLAuditJournal.pendingForTarget(target)
+			if pendingErr != nil {
+				return pendingErr
 			}
-			capability, err := requestInitialSetupPKICRLBootstrapCapability(client, useSudo, event.OperationID, target, manifest)
+			if found && pending.OperationID != event.OperationID {
+				return errors.New("a different initial-CRL audit operation is already pending for this verified SSH target; recover it before starting another")
+			}
+			now := time.Now().UTC()
+			record = setupPKIBootstrapCRLAuditJournalRecord{
+				OperationID: event.OperationID, DeploymentID: manifest.DeploymentID,
+				MasterNodeID: manifest.MasterNodeID, Target: targetBinding,
+				StartedEvent: event, State: "authorizing", CreatedAt: now, UpdatedAt: now,
+			}
+			if err := a.bootstrapCRLAuditJournal.upsert(record); err != nil {
+				return fmt.Errorf("persist initial-CRL audit operation before requesting authorization: %w", err)
+			}
+		}
+
+		needsFreshProof := bootstrap == nil || bootstrap.OperationID != record.OperationID ||
+			bootstrap.TargetHost != target.Host || bootstrap.HostKey != target.Fingerprint ||
+			!bootstrap.ExpiresAt.After(time.Now().UTC())
+		if needsFreshProof {
+			capability, err := requestInitialSetupPKICRLBootstrapCapability(
+				client, useSudo, record.OperationID, target, manifest, existed,
+			)
 			if err != nil {
 				return err
 			}
-			event, err = bindSetupPKIBootstrapStartToCapability(event, capability, target)
+			event, err = bindSetupPKIBootstrapStartToCapability(record.StartedEvent, capability, target)
 			if err != nil {
 				return err
+			}
+			record.StartedEvent = event
+			record.UpdatedAt = time.Now().UTC()
+			if err := a.bootstrapCRLAuditJournal.upsert(record); err != nil {
+				return fmt.Errorf("persist Master-anchored initial-CRL start event: %w", err)
 			}
 			bootstrap = &setupPKIBootstrapCRLAuditState{
 				Token: capability.Token, OperationID: capability.OperationID,
@@ -341,29 +386,118 @@ func (a *setupApp) submitSetupPKICRLAudit(
 			}
 			a.bootstrapCRLAudit = bootstrap
 			a.mu.Unlock()
+		} else {
+			event = record.StartedEvent
 		}
+		if bootstrap == nil || bootstrap.OperationID != event.OperationID ||
+			bootstrap.TargetHost != target.Host || bootstrap.HostKey != target.Fingerprint ||
+			!bootstrap.ExpiresAt.After(time.Now().UTC()) {
+			return errors.New("the initial-CRL audit capability is missing, expired or bound to another target")
+		}
+		if _, err := postInitialSetupPKICRLAuditOverSSH(client, bootstrap.Token, event); err != nil {
+			return err
+		}
+		record, _ = a.bootstrapCRLAuditJournal.get(event.OperationID)
+		if setupPKIBootstrapCRLAuditStateRank(record.State) < setupPKIBootstrapCRLAuditStateRank("started") {
+			record.State = "started"
+		}
+		record.UpdatedAt = time.Now().UTC()
+		if err := a.bootstrapCRLAuditJournal.upsert(record); err != nil {
+			return fmt.Errorf("persist accepted initial-CRL start receipt: %w", err)
+		}
+		return nil
+	}
+
+	record, found := a.bootstrapCRLAuditJournal.get(event.OperationID)
+	if !found {
+		return errors.New("the initial-CRL audit operation is missing from the durable workstation journal; refusing to submit an unjournaled result")
+	}
+	if record.Target.Host != target.Host || record.Target.Port != target.Port ||
+		record.Target.Username != target.Username || record.Target.Fingerprint != target.Fingerprint ||
+		event.TargetHost != target.Host || event.HostKeyFingerprint != target.Fingerprint {
+		return errors.New("initial-CRL audit result does not match the durably journaled SSH target and approved host-key fingerprint")
+	}
+	if record.State == "completed" {
+		if record.ResultEvent == nil || *record.ResultEvent != event {
+			return errors.New("the initial-CRL audit is already complete; only its exact recorded result may be replayed")
+		}
+	}
+
+	if bootstrap == nil || bootstrap.OperationID != event.OperationID ||
+		bootstrap.TargetHost != target.Host || bootstrap.HostKey != target.Fingerprint ||
+		!bootstrap.ExpiresAt.After(time.Now().UTC()) {
+		if err := a.submitSetupPKICRLAudit(client, useSudo, target, record.StartedEvent); err != nil {
+			return fmt.Errorf("reauthorize the same initial-CRL audit operation before submitting its result: %w", err)
+		}
+		a.mu.Lock()
+		bootstrap = a.bootstrapCRLAudit
+		a.mu.Unlock()
 	}
 	if bootstrap == nil || bootstrap.OperationID != event.OperationID ||
 		bootstrap.TargetHost != target.Host || bootstrap.HostKey != target.Fingerprint ||
 		!bootstrap.ExpiresAt.After(time.Now().UTC()) {
 		return errors.New("the initial-CRL audit capability is missing, expired or bound to another target")
 	}
-	if _, err := postInitialSetupPKICRLAuditOverSSH(client, bootstrap.Token, event); err != nil {
-		if event.Phase != "result" || event.Outcome != "success" {
-			return err
+
+	switch event.Phase {
+	case "result":
+		if event.Outcome != "success" && event.Outcome != "unknown" {
+			return errors.New("initial-CRL result outcome is invalid")
 		}
-		// The helper result may be durable even when its first central receipt
-		// response was lost. A fresh post-operation inventory is the caller's
-		// prerequisite for using this reconciliation phase.
-		reconciled := event
-		reconciled.Phase = "reconciled"
-		reconciled.EventID = setupPKIAuditEventID(reconciled.OperationID, reconciled.Phase)
-		reconciled.OccurredAt = time.Now().UTC().Format(time.RFC3339Nano)
-		if _, reconcileErr := postInitialSetupPKICRLAuditOverSSH(client, bootstrap.Token, reconciled); reconcileErr != nil {
-			return fmt.Errorf("initial CRL result receipt failed (%v) and reconciliation failed: %w", err, reconcileErr)
+		if event.Outcome == "success" && !validPositiveDecimal(event.ResultCRLNumber) ||
+			event.Outcome == "unknown" && event.ResultCRLNumber != "" {
+			return errors.New("initial-CRL result metadata is invalid")
+		}
+	case "reconciled":
+		if event.Outcome != "success" || !validPositiveDecimal(event.ResultCRLNumber) {
+			return errors.New("initial-CRL reconciliation requires a verified successful CRL number")
+		}
+	default:
+		return errors.New("unsupported initial-CRL audit phase")
+	}
+	if record.ResultEvent != nil && *record.ResultEvent != event {
+		prior := *record.ResultEvent
+		allowedReconciliation := prior.Phase == "result" && prior.Outcome == "unknown" &&
+			event.Phase == "reconciled" && event.Outcome == "success"
+		if !allowedReconciliation {
+			return errors.New("initial-CRL audit result differs from the durable pending event; inspect the target before proceeding")
 		}
 	}
-	if event.Phase == "reconciled" || event.Phase == "result" && event.Outcome != "unknown" {
+	record.ResultEvent = &event
+	switch {
+	case event.Phase == "reconciled":
+		record.State = "reconciliation_pending"
+	case event.Outcome == "unknown":
+		if record.State != "result_unknown" {
+			record.State = "result_pending"
+		}
+	default:
+		if record.State != "completed" {
+			record.State = "result_pending"
+		}
+	}
+	record.UpdatedAt = time.Now().UTC()
+	if err := a.bootstrapCRLAuditJournal.upsert(record); err != nil {
+		return fmt.Errorf("persist initial-CRL result event before central submission: %w", err)
+	}
+
+	if _, err := postInitialSetupPKICRLAuditOverSSH(client, bootstrap.Token, event); err != nil {
+		return err
+	}
+	record.State = "started"
+	switch {
+	case event.Phase == "reconciled":
+		record.State = "completed"
+	case event.Outcome == "unknown":
+		record.State = "result_unknown"
+	default:
+		record.State = "completed"
+	}
+	record.UpdatedAt = time.Now().UTC()
+	if err := a.bootstrapCRLAuditJournal.upsert(record); err != nil {
+		return fmt.Errorf("persist accepted initial-CRL central receipt: %w", err)
+	}
+	if record.State == "completed" {
 		a.mu.Lock()
 		if a.bootstrapCRLAudit == bootstrap {
 			a.bootstrapCRLAudit = nil
