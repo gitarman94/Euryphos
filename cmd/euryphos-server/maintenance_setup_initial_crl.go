@@ -101,7 +101,7 @@ func validatePendingInitialSetupPKIAuditReceipts(
 		if err := rows.Scan(&phase, &payload, &actorID, &receiptDeploymentID, &receiptMasterNodeID); err != nil {
 			return false, false, err
 		}
-		if len(events) >= 2 || actorID != "initial-setup" ||
+		if len(events) >= 3 || actorID != "initial-setup" ||
 			receiptDeploymentID != deploymentID || receiptMasterNodeID != masterNodeID {
 			return false, false, errors.New("initial Setup CRL audit receipt lifecycle is not eligible for same-operation reauthorization")
 		}
@@ -131,24 +131,32 @@ func validatePendingInitialSetupPKIAuditReceipts(
 	if len(events) == 1 {
 		return started, false, nil
 	}
-	if len(events) != 2 {
+	if len(events) < 2 || len(events) > 3 {
 		return false, false, errors.New("initial Setup CRL audit has an unsupported receipt count")
 	}
 	resultEvent, hasResult := events["result"]
 	reconciledEvent, hasReconciled := events["reconciled"]
-	if hasResult && hasReconciled ||
-		hasResult && (resultEvent.Outcome != "unknown" && resultEvent.Outcome != "success" ||
-			resultEvent.Outcome == "unknown" && resultEvent.ResultCRLNumber != "" ||
-			resultEvent.Outcome == "success" && !validMaintenancePKIAuditPositiveDecimal(resultEvent.ResultCRLNumber, false)) ||
-		hasReconciled && (reconciledEvent.Outcome != "success" || !validMaintenancePKIAuditPositiveDecimal(reconciledEvent.ResultCRLNumber, false)) ||
+	if hasResult && (resultEvent.Outcome != "unknown" && resultEvent.Outcome != "success" ||
+		resultEvent.Outcome == "unknown" && resultEvent.ResultCRLNumber != "" ||
+		resultEvent.Outcome == "success" && !validMaintenancePKIAuditPositiveDecimal(resultEvent.ResultCRLNumber, false)) ||
+		hasReconciled && (reconciledEvent.Outcome != "success" ||
+			!validMaintenancePKIAuditPositiveDecimal(reconciledEvent.ResultCRLNumber, false)) ||
 		!hasResult && !hasReconciled {
 		return false, false, errors.New("initial Setup CRL audit result receipt is not eligible for reauthorization")
+	}
+	if hasResult && hasReconciled && (len(events) != 3 || resultEvent.Outcome != "unknown") {
+		return false, false, errors.New("initial Setup CRL reconciliation is not preceded by an unknown result")
+	}
+	if hasResult && !hasReconciled && len(events) != 2 ||
+		!hasResult && hasReconciled && len(events) != 2 {
+		return false, false, errors.New("initial Setup CRL audit receipt phases are incomplete")
 	}
 	result := resultEvent
 	if hasReconciled {
 		result = reconciledEvent
 	}
-	if !sameMaintenancePKIAuditOperation(startEvent, result) {
+	if !sameMaintenancePKIAuditOperation(startEvent, result) ||
+		hasResult && hasReconciled && !sameMaintenancePKIAuditOperation(startEvent, resultEvent) {
 		return false, false, errors.New("initial Setup CRL audit result is not bound to its started operation")
 	}
 	completed = result.Outcome == "success"
