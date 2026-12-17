@@ -141,6 +141,11 @@ jobs:
           grep -Fq 'init_daemon_domain(euryphos_t, euryphos_exec_t)' deploy/selinux/euryphos.te
           grep -Fq 'init_daemon_domain(euryphos_pki_t, euryphos_pki_exec_t)' deploy/selinux/euryphos.te
           grep -Fq 'init_daemon_domain(euryphos_nats_t, euryphos_nats_exec_t)' deploy/selinux/euryphos.te
+          grep -Fq 'type euryphos_setup_bootstrap_t;' deploy/selinux/euryphos.te
+          grep -Fq '/run/euryphos-setup-bootstrap(/.*)? gen_context(system_u:object_r:euryphos_setup_bootstrap_t,s0)' deploy/selinux/euryphos.fc
+          grep -Fq 'delete_files_pattern(euryphos_t, euryphos_setup_bootstrap_t, euryphos_setup_bootstrap_t)' deploy/selinux/euryphos.te
+          grep -Fq 'manage_files_pattern(euryphos_pki_t, euryphos_setup_bootstrap_t, euryphos_setup_bootstrap_t)' deploy/selinux/euryphos.te
+          grep -Fq 'type_transition euryphos_pki_t var_run_t:dir euryphos_setup_bootstrap_t' deploy/selinux/euryphos.te
           grep -Fq 'euryphos_nats_port_t' deploy/selinux/euryphos.te
           grep -Fq '/etc/systemd/system/[^/]+\.wants/euryphos\.service' deploy/selinux/euryphos.fc
           grep -Fq '/etc/systemd/system/[^/]+\.wants/euryphos-nats\.service' deploy/selinux/euryphos.fc
