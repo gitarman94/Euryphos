@@ -206,7 +206,7 @@ export trust_bundle https_port url_host connect_to
 // command string and curl's process arguments. The shared command cleanup trap
 // removes the config file on success, failure or signal.
 func remoteMasterHTTPSCommandWithBearer(curlCommand string) string {
-	authorizationPrelude := `authorization_file="$(mktemp)"
+	authorizationPrelude := `authorization_file="$(mktemp /dev/shm/euryphos-authorization.XXXXXX)"
 chmod 0600 "$authorization_file"
 IFS= read -r authorization_token || { echo "Missing HTTPS bearer credential" >&2; exit 45; }
 case "$authorization_token" in
