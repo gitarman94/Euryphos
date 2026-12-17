@@ -1164,12 +1164,14 @@ stage_deployment_manifest() {
     master_node_id="$(jq -er '.master_node_id' "$MANIFEST_FILE")" || die "Could not read the master node identity from the deployment manifest."
     jq -e --arg master "$master_node_id" '.nodes | any(.[]; .id == $master)' "$MANIFEST_FILE" >/dev/null || die "The deployment manifest does not contain its declared master node."
     jq --arg master "$master_node_id" --arg now "$now" --arg version "$VERSION" \
+      --argjson addresses "$addresses_json" \
       --arg platform_family "$PLATFORM_FAMILY" --arg platform_distribution "$PLATFORM_ID" \
       --arg platform_version "$PLATFORM_VERSION" --arg platform_architecture "$architecture" '
       .updated_at = $now
       | .nodes |= map(
           if .id == $master then
-            .last_observed_at = $now
+            .addresses = $addresses
+            | .last_observed_at = $now
             | .platform = ((.platform // {}) + {
                 family:$platform_family,
                 distribution:$platform_distribution,
