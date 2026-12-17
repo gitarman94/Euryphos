@@ -147,6 +147,43 @@ func TestSetupBootstrapProofRejectsExpiredMalformedAndReplacedFiles(t *testing.T
 	})
 }
 
+func TestSetupBootstrapProofCanBeReissuedAfterExpiry(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "proofs")
+	now := time.Now().UTC()
+	first, uid, gid := createTestSetupProof(t, directory, now)
+	retryAt := now.Add(setupBootstrapProofLifetime + time.Second)
+	second, err := CreateSetupBootstrapProofAt(directory, uid, gid,
+		first.OperationID, first.TargetHost, first.HostKeyFingerprint, retryAt)
+	if err != nil {
+		t.Fatalf("expired proof blocked a retry: %v", err)
+	}
+	if second.Token == first.Token || !second.ExpiresAt.Equal(retryAt.Add(setupBootstrapProofLifetime)) {
+		t.Fatal("retry did not issue a fresh short-lived proof")
+	}
+	if err := ConsumeSetupBootstrapProofAt(directory, uid, gid, first.Token,
+		first.OperationID, first.TargetHost, first.HostKeyFingerprint, retryAt); err == nil {
+		t.Fatal("the superseded proof token remained valid")
+	}
+	if err := ConsumeSetupBootstrapProofAt(directory, uid, gid, second.Token,
+		second.OperationID, second.TargetHost, second.HostKeyFingerprint, retryAt); err != nil {
+		t.Fatalf("fresh proof could not be consumed: %v", err)
+	}
+}
+
+func TestSetupBootstrapProofDoesNotRemoveExpiredProofForDifferentBinding(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "proofs")
+	now := time.Now().UTC()
+	first, uid, gid := createTestSetupProof(t, directory, now)
+	retryAt := now.Add(setupBootstrapProofLifetime + time.Second)
+	if _, err := CreateSetupBootstrapProofAt(directory, uid, gid,
+		first.OperationID, first.TargetHost, "SHA256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", retryAt); err == nil {
+		t.Fatal("expired proof with a different SSH fingerprint was replaced")
+	}
+	if _, err := os.Lstat(filepath.Join(directory, setupBootstrapProofName(first.OperationID))); err != nil {
+		t.Fatalf("mismatched retry removed the existing proof: %v", err)
+	}
+}
+
 func TestSetupBootstrapProofHasExactlyOneConcurrentConsumer(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "proofs")
 	now := time.Now().UTC()
