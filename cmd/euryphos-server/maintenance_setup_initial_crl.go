@@ -86,9 +86,79 @@ func (s *Server) verifyInitialSetupPKICRLBootstrapProof(input initialSetupPKICRL
 // capability only while the deployment has no administrator. The capability
 // is bound to the manifest, Setup SSH target, host-key fingerprint and exact
 // initial-CRL operation; it cannot authorize general Maintenance actions.
+func validatePendingInitialSetupPKIAuditReceipts(
+	tx *sql.Tx,
+	operationID, deploymentID, masterNodeID, targetHost, hostKeyFingerprint string,
+) (started bool, completed bool, err error) {
+	rows, err := tx.Query("SELECT phase,payload_json,actor_id,deployment_id,master_node_id FROM setup_pki_audit_receipts WHERE operation_id=? ORDER BY recorded_at,event_id", operationID)
+	if err != nil {
+		return false, false, err
+	}
+	defer rows.Close()
+	events := make(map[string]maintenancePKIAuditEvent, 2)
+	for rows.Next() {
+		var phase, payload, actorID, receiptDeploymentID, receiptMasterNodeID string
+		if err := rows.Scan(&phase, &payload, &actorID, &receiptDeploymentID, &receiptMasterNodeID); err != nil {
+			return false, false, err
+		}
+		if len(events) >= 2 || actorID != "initial-setup" ||
+			receiptDeploymentID != deploymentID || receiptMasterNodeID != masterNodeID {
+			return false, false, errors.New("initial Setup CRL audit receipt lifecycle is not eligible for same-operation reauthorization")
+		}
+		var event maintenancePKIAuditEvent
+		decoder := json.NewDecoder(strings.NewReader(payload))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&event); err != nil || decoder.Decode(new(any)) != io.EOF ||
+			validateMaintenancePKIAuditEvent(event) != nil || event.Phase != phase ||
+			event.OperationID != operationID || event.Action != "crl.initialization" ||
+			event.TargetHost != targetHost || event.HostKeyFingerprint != hostKeyFingerprint ||
+			event.PriorCRLNumber != "0" {
+			return false, false, errors.New("initial Setup CRL audit receipt binding is invalid")
+		}
+		events[phase] = event
+	}
+	if err := rows.Err(); err != nil {
+		return false, false, err
+	}
+	if len(events) == 0 {
+		return false, false, nil
+	}
+	startEvent, ok := events["started"]
+	if !ok || startEvent.Outcome != "started" || startEvent.ResultCRLNumber != "" {
+		return false, false, errors.New("initial Setup CRL audit is missing its exact started receipt")
+	}
+	started = true
+	if len(events) == 1 {
+		return started, false, nil
+	}
+	if len(events) != 2 {
+		return false, false, errors.New("initial Setup CRL audit has an unsupported receipt count")
+	}
+	resultEvent, hasResult := events["result"]
+	reconciledEvent, hasReconciled := events["reconciled"]
+	if hasResult && hasReconciled ||
+		hasResult && (resultEvent.Outcome != "unknown" && resultEvent.Outcome != "success" ||
+			resultEvent.Outcome == "unknown" && resultEvent.ResultCRLNumber != "" ||
+			resultEvent.Outcome == "success" && !validPositiveDecimal(resultEvent.ResultCRLNumber)) ||
+		hasReconciled && (reconciledEvent.Outcome != "success" || !validPositiveDecimal(reconciledEvent.ResultCRLNumber)) ||
+		!hasResult && !hasReconciled {
+		return false, false, errors.New("initial Setup CRL audit result receipt is not eligible for reauthorization")
+	}
+	result := resultEvent
+	if hasReconciled {
+		result = reconciledEvent
+	}
+	if !sameMaintenancePKIAuditOperation(startEvent, result) {
+		return false, false, errors.New("initial Setup CRL audit result is not bound to its started operation")
+	}
+	completed = result.Outcome == "success"
+	return started, completed, nil
+}
+
+// createInitialSetupPKICRLBootstrapCapability issues or reauthorizes one
+// narrowly scoped capability. Reauthorization requires a fresh root-helper
+// proof and the exact original operation, deployment, target and SSH key.
 func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWriter, r *http.Request) {
-	// This source check is defense in depth only. It is not SSH authentication;
-	// the one-time root-helper proof below is the authorization boundary.
 	if !localHostRequest(r) {
 		write(w, http.StatusForbidden, response{"error": "initial_setup_pki_capability_requires_local_request"})
 		return
@@ -110,7 +180,8 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 	input.HostKeyFingerprint = strings.TrimSpace(input.HostKeyFingerprint)
 	if !maintenancePKIAuditOperationPattern.MatchString(input.OperationID) ||
 		!initialSetupPKIHostPattern.MatchString(input.TargetHost) ||
-		!initialSetupPKIHostKeyFingerprintPattern.MatchString(input.HostKeyFingerprint) {
+		!initialSetupPKIHostKeyFingerprintPattern.MatchString(input.HostKeyFingerprint) ||
+		!maintenanceSetupHandoffCodePattern.MatchString(input.ProofToken) {
 		write(w, http.StatusBadRequest, response{"error": "invalid_initial_setup_pki_capability_binding"})
 		return
 	}
@@ -132,27 +203,46 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 	}
 
 	now := time.Now().UTC()
-	var priorOperationID, priorTargetHost, priorHostKeyFingerprint, priorCreated, priorExpires, priorTokenHash string
+	var priorOperationID, priorTargetHost, priorHostKeyFingerprint, priorCreated, priorExpires, priorTokenHash, priorMasterNodeID string
 	var priorCompleted sql.NullString
-	err = tx.QueryRowContext(r.Context(), "SELECT operation_id,target_host,host_key_fingerprint,created_at,token_hash,expires_at,completed_at FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?",
-		manifest.DeploymentID).Scan(&priorOperationID, &priorTargetHost, &priorHostKeyFingerprint, &priorCreated, &priorTokenHash, &priorExpires, &priorCompleted)
+	err = tx.QueryRowContext(r.Context(), "SELECT operation_id,target_host,host_key_fingerprint,created_at,token_hash,expires_at,completed_at,master_node_id FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?",
+		manifest.DeploymentID).Scan(&priorOperationID, &priorTargetHost, &priorHostKeyFingerprint, &priorCreated, &priorTokenHash, &priorExpires, &priorCompleted, &priorMasterNodeID)
+	createdAt := now.Format(time.RFC3339Nano)
+	reauthorized := false
+	replayOnly := false
+	priorReceipts := false
 	if err == nil {
-		if priorCompleted.Valid && priorCompleted.String != "" {
-			write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_already_completed"})
-			return
-		}
-		var receipts int
-		if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id=?", priorOperationID).Scan(&receipts); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_audit_lookup_failed"})
-			return
-		}
-		if receipts != 0 {
+		if priorOperationID != input.OperationID || priorTargetHost != input.TargetHost ||
+			priorHostKeyFingerprint != input.HostKeyFingerprint || priorMasterNodeID != manifest.MasterNodeID {
 			write(w, http.StatusConflict, response{"error": "initial_setup_pki_audit_operation_requires_reconciliation"})
 			return
 		}
+		if _, parseErr := time.Parse(time.RFC3339Nano, priorCreated); parseErr != nil {
+			write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_state_invalid"})
+			return
+		}
+		createdAt = priorCreated
+		started, terminal, lifecycleErr := validatePendingInitialSetupPKIAuditReceipts(
+			tx, priorOperationID, manifest.DeploymentID, manifest.MasterNodeID,
+			priorTargetHost, priorHostKeyFingerprint,
+		)
+		if lifecycleErr != nil {
+			write(w, http.StatusConflict, response{"error": "initial_setup_pki_audit_operation_requires_reconciliation"})
+			return
+		}
+		priorReceipts = started
+		if priorCompleted.Valid && priorCompleted.String != "" {
+			if !terminal {
+				write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_state_invalid"})
+				return
+			}
+			replayOnly = true
+		} else if terminal {
+			write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_state_invalid"})
+			return
+		}
 		priorExpiry, parseErr := time.Parse(time.RFC3339Nano, priorExpires)
-		if parseErr == nil && now.Before(priorExpiry) && priorOperationID == input.OperationID &&
-			priorTargetHost == input.TargetHost && priorHostKeyFingerprint == input.HostKeyFingerprint &&
+		if !priorReceipts && !replayOnly && parseErr == nil && now.Before(priorExpiry) &&
 			priorTokenHash == hash(input.ProofToken) {
 			if err := tx.Commit(); err != nil {
 				write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_commit_failed"})
@@ -166,41 +256,56 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 			})
 			return
 		}
+		if priorTokenHash == hash(input.ProofToken) {
+			write(w, http.StatusUnauthorized, response{"error": "initial_setup_pki_fresh_proof_required"})
+			return
+		}
+		reauthorized = true
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_unavailable"})
 		return
 	}
-	// Verify the root-helper proof only after all non-destructive preconditions
-	// pass. Redemption is the deployment-scoped capability row committed in
-	// this SQLite transaction; the service never mutates the root-owned proof
-	// directory. Exact same-token retries remain idempotent after a lost response.
+
+	// This read-only root proof must be newly issued for same-operation
+	// recovery. Its digest is the only proof material ever retained by Master.
 	if err := s.verifyInitialSetupPKICRLBootstrapProof(input, now); err != nil {
 		write(w, http.StatusUnauthorized, response{"error": "initial_setup_pki_proof_unavailable"})
 		return
 	}
-	if priorOperationID != "" {
-		if _, err := tx.ExecContext(r.Context(), "DELETE FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?", manifest.DeploymentID); err != nil {
+	expiresText := now.Add(initialSetupPKICRLBootstrapTTL).Format(time.RFC3339Nano)
+	if reauthorized {
+		result, err := tx.ExecContext(r.Context(), "UPDATE setup_pki_bootstrap_crl_capabilities SET token_hash=?,expires_at=? WHERE deployment_id=? AND operation_id=? AND target_host=? AND host_key_fingerprint=?",
+			hash(input.ProofToken), expiresText, manifest.DeploymentID, input.OperationID, input.TargetHost, input.HostKeyFingerprint)
+		if err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_unavailable"})
 			return
 		}
+		changed, err := result.RowsAffected()
+		if err != nil || changed != 1 {
+			write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_conflict"})
+			return
+		}
+	} else {
+		if _, err := tx.ExecContext(r.Context(), "INSERT INTO setup_pki_bootstrap_crl_capabilities "+
+			"(deployment_id,token_hash,operation_id,master_node_id,target_host,host_key_fingerprint,created_at,expires_at) "+
+			"VALUES(?,?,?,?,?,?,?,?)",
+			manifest.DeploymentID, hash(input.ProofToken), input.OperationID, manifest.MasterNodeID,
+			input.TargetHost, input.HostKeyFingerprint, createdAt, expiresText); err != nil {
+			write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_conflict"})
+			return
+		}
 	}
-	createdAt := now.Format(time.RFC3339Nano)
-	expiresText := now.Add(initialSetupPKICRLBootstrapTTL).Format(time.RFC3339Nano)
-
-	if _, err := tx.ExecContext(r.Context(), "INSERT INTO setup_pki_bootstrap_crl_capabilities "+
-		"(deployment_id,token_hash,operation_id,master_node_id,target_host,host_key_fingerprint,created_at,expires_at) "+
-		"VALUES(?,?,?,?,?,?,?,?)",
-		manifest.DeploymentID, hash(input.ProofToken), input.OperationID, manifest.MasterNodeID,
-		input.TargetHost, input.HostKeyFingerprint, createdAt, expiresText); err != nil {
-		write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_conflict"})
-		return
+	eventType := "maintenance.setup.initial_pki_crl_capability.issued"
+	if reauthorized {
+		eventType = "maintenance.setup.initial_pki_crl_capability.reauthorized"
 	}
 	if err := auditEvent(r.Context(), tx, r, "bootstrap", "initial-setup",
-		"maintenance.setup.initial_pki_crl_capability.issued", "success", "deployment", manifest.DeploymentID,
+		eventType, "success", "deployment", manifest.DeploymentID,
 		map[string]any{
 			"operation_id": input.OperationID, "master_node_id": manifest.MasterNodeID,
 			"target_host": input.TargetHost, "host_key_fingerprint": input.HostKeyFingerprint,
 			"expires_at": expiresText, "scope": "initial_crl_initialization_only",
+			"reauthorized": reauthorized, "replay_only": replayOnly, "prior_audit_receipts": priorReceipts,
 		}); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_audit_failed"})
 		return
@@ -210,10 +315,11 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	write(w, http.StatusCreated, response{
+	write(w, http.StatusOK, response{
 		"status": "issued", "token": input.ProofToken, "operation_id": input.OperationID,
 		"deployment_id": manifest.DeploymentID, "master_node_id": manifest.MasterNodeID,
 		"created_at": createdAt, "expires_at": expiresText, "duplicate": false,
+		"reauthorized": reauthorized, "replay_only": replayOnly,
 	})
 }
 
