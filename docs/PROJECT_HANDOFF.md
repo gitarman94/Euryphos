@@ -14,8 +14,9 @@
 ## Immediate priority — P0-A installer qualification and host gates
 
 **Active implementation:** [Server PR #192](https://github.com/gitarman94/Euryphos/pull/192), branch `p0a-installer-serialization`, stacked on prerequisite PR #190.  
-**Code/test head validated:** `84e7f45f43b3d92cd995f180544cc07f8197669e`.  
-**Docs-synchronized branch head:** `51b6183cac9cfab7a8520848475abe3ca64acfac`.  
+**Prior fully validated code/test head:** `84e7f45f43b3d92cd995f180544cc07f8197669e`.  
+**Latest follow-up code/test head (validation pending):** `a058e956a2e1af40a5df4d5e98f7deae8ad0b4b2`.  
+**Current follow-up runs:** push Go [#50130402916](https://github.com/gitarman94/Euryphos/actions/runs/50130402916), PR Go [#50130414036](https://github.com/gitarman94/Euryphos/actions/runs/50130414036), paired NATS [#50130414034](https://github.com/gitarman94/Euryphos/actions/runs/50130414034); in progress.
 **Base:** PR #190 head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`. PR #192 remains draft/open and unmerged; neither stacked PR is merged.
 
 ### Initial-CRL audit and Setup process-restart recovery
@@ -24,9 +25,15 @@ The exceptional missing-initial-CRL path has a durable, versioned Setup journal 
 
 After Setup restarts, it reloads the audit journal, reconnects over verified SSH to the same approved key, and obtains a fresh root-helper proof for the same operation/target/fingerprint. The old proof digest/token is invalidated. Master reauthorizes only the exact existing operation, preserving its original creation time; exact receipt replay is idempotent. A replay-only capability after administrator creation is restricted to exact existing duplicate receipts and cannot add another phase. Journal event immutability and Master receipt-row/payload identity are regression-tested.
 
-The test intentionally kills Setup after Master accepted the audit-start receipt but before the CRL helper mutation. After relaunch, the normal Setup operation journal marks the previously installed operation `interrupted`; Setup leaves `a.installed=false` until the operator invokes the UI's existing **Inspect first-install outcome** action. The integration now invokes the same `POST /api/inspect-initial-install` endpoint, which performs read-only exact-host/fingerprint, manifest, release, active Master, HTTPS health and SQLite integrity checks before restoring installed state. Only after this state restoration does Setup continue to NATS readiness and first-administrator creation.
+The follow-up test now kills Setup after the real CRL helper has durably created CRL #1 but before Setup can persist or submit its result receipt. On relaunch, Setup reloads the original non-secret journal, reconnects to the same approved SSH peer, and reauthorizes the same operation with a fresh root-helper proof. It then observes the already-current, empty CRL #1 and submits a direct `reconciled` receipt under the original operation. The new journal transition accepts only this successful, positive-number reconciliation from the accepted `started` state; the current exact-head Debian 13 Setup-over-SSH run remains in progress. The prior pre-mutation restart test passed on the previous validated head.
 
-### Exact-head automated validation passed — 2026-12-17
+After relaunch, the normal Setup operation journal marks the previously installed operation `interrupted`; Setup leaves `a.installed=false` until the operator invokes the UI's existing **Inspect first-install outcome** action. The integration invokes the same `POST /api/inspect-initial-install` endpoint, which performs read-only exact-host/fingerprint, manifest, release, active Master, HTTPS health and SQLite integrity checks before restoring installed state. Only after this state restoration does Setup continue to NATS readiness and first-administrator creation.
+
+### Follow-up exact-head validation — pending
+
+At follow-up head `a058e956a2e1af40a5df4d5e98f7deae8ad0b4b2`, the targeted Go tests, `go vet`, workflow shell-syntax checks and seven minimal-image lock prerequisite jobs have completed successfully. Push Go [#50130402916](https://github.com/gitarman94/Euryphos/actions/runs/50130402916), PR Go [#50130414036](https://github.com/gitarman94/Euryphos/actions/runs/50130414036) and paired live NATS [#50130414034](https://github.com/gitarman94/Euryphos/actions/runs/50130414034) remain in progress. Do not call the new post-mutation recovery path qualified until the Setup-over-SSH artifact shows the restarted process reconciled CRL #1 with exactly one start and one reconciled receipt.
+
+### Prior exact-head automated validation passed — 2026-12-17
 
 Validated docs-synchronized head `51b6183cac9cfab7a8520848475abe3ca64acfac` (code/test head `84e7f45f`):
 
