@@ -526,11 +526,24 @@ INTERRUPTED_CURL_RC=$?
 set -e
 [[ "$INTERRUPTED_CURL_RC" != 0 || "$INTERRUPTED_HTTP_CODE" == "000" ]] ||
   fail "Setup returned an HTTP response instead of being terminated at the pre-mutation boundary"
+SETUP_PROCESS_STATE=""
 for _ in $(seq 1 100); do
-  kill -0 "$SETUP_PID" 2>/dev/null || break
+  if [[ ! -r "/proc/$SETUP_PID/stat" ]]; then
+    SETUP_PROCESS_STATE="gone"
+    break
+  fi
+  SETUP_PROCESS_STAT=""
+  IFS= read -r SETUP_PROCESS_STAT <"/proc/$SETUP_PID/stat" || {
+    SETUP_PROCESS_STATE="gone"
+    break
+  }
+  SETUP_PROCESS_REST="${SETUP_PROCESS_STAT##*) }"
+  SETUP_PROCESS_STATE="${SETUP_PROCESS_REST%% *}"
+  [[ "$SETUP_PROCESS_STATE" == "Z" || "$SETUP_PROCESS_STATE" == "X" ]] && break
   sleep 0.1
 done
-kill -0 "$SETUP_PID" 2>/dev/null && fail "Setup process did not terminate at the injected pre-mutation boundary"
+[[ "$SETUP_PROCESS_STATE" == "Z" || "$SETUP_PROCESS_STATE" == "X" || "$SETUP_PROCESS_STATE" == "gone" ]] ||
+  fail "Setup process did not terminate at the injected pre-mutation boundary (state=$SETUP_PROCESS_STATE)"
 wait "$SETUP_PID" 2>/dev/null || true
 SETUP_PID=""
 [[ -s "$XDG_CONFIG_HOME/Euryphos/Setup/pki-initial-crl-audits.json" ]] ||
