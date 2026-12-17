@@ -144,3 +144,105 @@ func TestSetupPKIBootstrapCRLAuditJournalRejectsSymlinkAndUnsupportedState(t *te
 		t.Fatal("journal accepted a symlinked state file")
 	}
 }
+
+
+func TestSetupPKIBootstrapCRLAuditJournalAllowsOnlyMasterTimeAnchoringBeforeStart(t *testing.T) {
+	root := t.TempDir()
+	store, err := openSetupPKIBootstrapCRLAuditJournalStoreAt(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Nanosecond)
+	record := validSetupPKIBootstrapCRLAuditJournalRecord(now)
+	if err := store.upsert(record); err != nil {
+		t.Fatal(err)
+	}
+
+	// Master returns the capability creation time. Setup may anchor the
+	// started event to that time while the operation is still authorizing.
+	record.StartedEvent.OccurredAt = now.Add(time.Second).Format(time.RFC3339Nano)
+	record.UpdatedAt = now.Add(time.Second)
+	if err := store.upsert(record); err != nil {
+		t.Fatalf("Master-time anchoring before start receipt was rejected: %v", err)
+	}
+	record.State = "started"
+	record.UpdatedAt = now.Add(2 * time.Second)
+	if err := store.upsert(record); err != nil {
+		t.Fatalf("advance to accepted started receipt: %v", err)
+	}
+
+	mutated := record
+	mutated.StartedEvent.OccurredAt = now.Add(3 * time.Second).Format(time.RFC3339Nano)
+	mutated.UpdatedAt = now.Add(3 * time.Second)
+	if err := store.upsert(mutated); err == nil {
+		t.Fatal("journal accepted a changed started-event timestamp after the start receipt")
+	}
+}
+
+func TestSetupPKIBootstrapCRLAuditJournalAllowsOnlyUnknownResultReconciliation(t *testing.T) {
+	root := t.TempDir()
+	store, err := openSetupPKIBootstrapCRLAuditJournalStoreAt(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Nanosecond)
+	record := validSetupPKIBootstrapCRLAuditJournalRecord(now)
+	if err := store.upsert(record); err != nil {
+		t.Fatal(err)
+	}
+	record.State = "started"
+	record.UpdatedAt = now.Add(time.Second)
+	if err := store.upsert(record); err != nil {
+		t.Fatal(err)
+	}
+	unknown := setupPKIAuditEvent{
+		EventID: setupPKIAuditEventID(record.OperationID, "result"),
+		OperationID: record.OperationID, Phase: "result", Action: "crl.initialization",
+		TargetHost: record.Target.Host, HostKeyFingerprint: record.Target.Fingerprint,
+		PriorCRLNumber: "0", OccurredAt: now.Add(2 * time.Second).Format(time.RFC3339Nano),
+		Outcome: "unknown",
+	}
+	record.ResultEvent = &unknown
+	record.State = "result_pending"
+	record.UpdatedAt = now.Add(2 * time.Second)
+	if err := store.upsert(record); err != nil {
+		t.Fatalf("persist unknown result before central submission: %v", err)
+	}
+
+	tampered := record
+	changedUnknown := *record.ResultEvent
+	changedUnknown.OccurredAt = now.Add(3 * time.Second).Format(time.RFC3339Nano)
+	tampered.ResultEvent = &changedUnknown
+	tampered.UpdatedAt = now.Add(3 * time.Second)
+	if err := store.upsert(tampered); err == nil {
+		t.Fatal("journal accepted mutation of a durable unknown-result event")
+	}
+
+	reconciled := setupPKIAuditEvent{
+		EventID: setupPKIAuditEventID(record.OperationID, "reconciled"),
+		OperationID: record.OperationID, Phase: "reconciled", Action: "crl.initialization",
+		TargetHost: record.Target.Host, HostKeyFingerprint: record.Target.Fingerprint,
+		PriorCRLNumber: "0", ResultCRLNumber: "1",
+		OccurredAt: now.Add(4 * time.Second).Format(time.RFC3339Nano), Outcome: "success",
+	}
+	record.ResultEvent = &reconciled
+	record.State = "reconciliation_pending"
+	record.UpdatedAt = now.Add(4 * time.Second)
+	if err := store.upsert(record); err != nil {
+		t.Fatalf("allow the one permitted unknown-result reconciliation: %v", err)
+	}
+	record.State = "completed"
+	record.UpdatedAt = now.Add(5 * time.Second)
+	if err := store.upsert(record); err != nil {
+		t.Fatalf("complete an accepted reconciliation receipt: %v", err)
+	}
+
+	tampered = record
+	changedReconciled := *record.ResultEvent
+	changedReconciled.ResultCRLNumber = "2"
+	tampered.ResultEvent = &changedReconciled
+	tampered.UpdatedAt = now.Add(6 * time.Second)
+	if err := store.upsert(tampered); err == nil {
+		t.Fatal("journal accepted mutation of a completed reconciliation event")
+	}
+}

@@ -105,6 +105,9 @@ func validatePendingInitialSetupPKIAuditReceipts(
 			receiptDeploymentID != deploymentID || receiptMasterNodeID != masterNodeID {
 			return false, false, errors.New("initial Setup CRL audit receipt lifecycle is not eligible for same-operation reauthorization")
 		}
+		if _, duplicatePhase := events[phase]; duplicatePhase {
+			return false, false, errors.New("initial Setup CRL audit contains a duplicate receipt phase")
+		}
 		var event maintenancePKIAuditEvent
 		decoder := json.NewDecoder(strings.NewReader(payload))
 		decoder.DisallowUnknownFields()

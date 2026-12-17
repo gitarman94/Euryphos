@@ -179,14 +179,26 @@ func validateSetupPKIBootstrapCRLAuditJournalRecord(record setupPKIBootstrapCRLA
 	default:
 		return errors.New("initial-CRL result event phase or outcome is invalid")
 	}
-	if record.State == "result_unknown" && (result.Phase != "result" || result.Outcome != "unknown") {
-		return errors.New("unknown initial-CRL audit state requires an unknown result event")
+	switch record.State {
+	case "result_pending":
+		if result.Phase != "result" {
+			return errors.New("pending initial-CRL result state requires a result event")
+		}
+	case "result_unknown":
+		if result.Phase != "result" || result.Outcome != "unknown" {
+			return errors.New("unknown initial-CRL audit state requires an unknown result event")
+		}
+	case "reconciliation_pending":
+		if result.Phase != "reconciled" || result.Outcome != "success" {
+			return errors.New("pending initial-CRL reconciliation requires a successful reconciled event")
+		}
+	case "completed":
+		if result.Outcome != "success" {
+			return errors.New("completed initial-CRL audit state requires a successful result event")
+		}
 	}
-	if record.State == "completed" && result.Outcome != "success" {
-		return errors.New("completed initial-CRL audit state requires a successful result event")
-	}
-	if record.State == "reconciliation_pending" && result.Phase != "reconciled" {
-		return errors.New("pending initial-CRL reconciliation requires a reconciled event")
+	if resultAt.Before(startedAt) || record.UpdatedAt.Before(resultAt) {
+		return errors.New("initial-CRL result timestamp precedes its start or journal update")
 	}
 	return nil
 }
@@ -247,6 +259,44 @@ func (s *setupPKIBootstrapCRLAuditJournalStore) upsert(record setupPKIBootstrapC
 		if prior.DeploymentID != record.DeploymentID || prior.MasterNodeID != record.MasterNodeID ||
 			prior.Target != record.Target || !prior.CreatedAt.Equal(record.CreatedAt) {
 			return errors.New("initial-CRL audit operation binding and creation time are immutable")
+		}
+		if record.UpdatedAt.Before(prior.UpdatedAt) {
+			return errors.New("initial-CRL audit journal update timestamp cannot move backwards")
+		}
+		if prior.StartedEvent != record.StartedEvent {
+			// The only permitted start-event mutation is Master-time anchoring
+			// before the start receipt is accepted. Once state advances to
+			// started, all event fields are immutable for the life of the audit.
+			anchored := prior.StartedEvent
+			anchored.OccurredAt = record.StartedEvent.OccurredAt
+			if prior.State != "authorizing" || prior.ResultEvent != nil || anchored != record.StartedEvent {
+				return errors.New("initial-CRL started event is immutable after its authorization boundary")
+			}
+		}
+		switch {
+		case prior.ResultEvent == nil && record.ResultEvent != nil:
+			if prior.State != "started" || record.State != "result_pending" ||
+				record.ResultEvent.Phase != "result" {
+				return errors.New("initial-CRL result event cannot be added before the accepted start receipt")
+			}
+		case prior.ResultEvent != nil && record.ResultEvent == nil:
+			return errors.New("durable initial-CRL result event cannot be removed")
+		case prior.ResultEvent != nil && record.ResultEvent != nil && *prior.ResultEvent != *record.ResultEvent:
+			previous := *prior.ResultEvent
+			next := *record.ResultEvent
+			previous.OperationID = next.OperationID
+			previous.Phase = next.Phase
+			previous.EventID = next.EventID
+			previous.OccurredAt = next.OccurredAt
+			previous.Outcome = next.Outcome
+			previous.ResultCRLNumber = next.ResultCRLNumber
+			allowedReconciliation := prior.ResultEvent.Phase == "result" &&
+				prior.ResultEvent.Outcome == "unknown" && next.Phase == "reconciled" &&
+				next.Outcome == "success" && validPositiveDecimal(next.ResultCRLNumber) &&
+				record.State == "reconciliation_pending" && previous == next
+			if !allowedReconciliation {
+				return errors.New("initial-CRL result event is immutable except unknown-result reconciliation")
+			}
 		}
 		if setupPKIBootstrapCRLAuditStateRank(record.State) < setupPKIBootstrapCRLAuditStateRank(prior.State) {
 			return errors.New("initial-CRL audit journal state cannot move backwards")
