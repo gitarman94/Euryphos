@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -85,7 +86,7 @@ func (a *setupApp) ensurePKICRL(w http.ResponseWriter,r *http.Request) {
 		startAudit = pendingBootstrapAudit.StartedEvent
 	}
 	if err:=a.submitSetupPKICRLAudit(client,useSudo,state,startAudit); err!=nil {
-		writeSetupPKIError(w,http.StatusServiceUnavailable,errors.New("central Maintenance audit did not accept the start receipt; CRL initialization or refresh was not started"))
+		writeSetupPKIError(w,http.StatusServiceUnavailable,fmt.Errorf("central Maintenance audit did not accept the start receipt; CRL initialization or refresh was not started: %w",err))
 		return
 	}
 	output,err:=runSetupPKIHelper(client,"ensure-crl",useSudo,[]byte("{}"),16<<10)
