@@ -11,7 +11,7 @@ PKI_PATH="/opt/euryphos/current/euryphos-pki"
 PROOF_DIR="/run/euryphos-setup-bootstrap"
 PKI_REAL_HELPER="$WORK/euryphos-pki.real"
 PKI_WRAPPER_ACTIVE=0
-PKI_RESTART_SENTINEL="$WORK/stop-setup-before-crl"
+PKI_RESTART_SENTINEL="$WORK/stop-setup-after-crl"
 SSH_USER="euryphos-setup-ci-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
 SUDOERS="/etc/sudoers.d/$SSH_USER"
 RESPONSE="$WORK/response.json"
@@ -497,9 +497,9 @@ get_expect 200 /api/pki/crl
 jq -e '.status=="not_initialized" and .refresh_available==true and .audit_recovery_required==false' "$RESPONSE" >/dev/null || fail "Setup did not detect the intentionally missing CRL before bootstrap"
 
 # Replace only the disposable target's PKI helper with a one-shot wrapper that
-# kills this Setup process immediately before the CRL mutation. The preceding
-# root-helper proof and Master start receipt have already been accepted, and
-# Setup has atomically persisted their non-secret operation/target journal.
+# lets the CRL mutation complete, then kills Setup before it can persist or
+# submit the result receipt. Restart must reconcile the already-current CRL #1
+# against the original operation and the existing Master start receipt.
 [[ -x "$PKI_PATH" && ! -L "$PKI_PATH" ]] || fail "installed PKI helper path is not a regular executable"
 cp -L -- "$PKI_PATH" "$PKI_REAL_HELPER"
 chmod 0755 "$PKI_REAL_HELPER"
@@ -509,6 +509,7 @@ cat >"$PKI_PATH" <<EOF
 set -Eeuo pipefail
 if [[ "\${1:-}" == "ensure-crl" && -e "$PKI_RESTART_SENTINEL" ]]; then
   rm -f "$PKI_RESTART_SENTINEL"
+  "$PKI_REAL_HELPER" "\$@"
   kill -KILL "$SETUP_PID" 2>/dev/null || true
   exit 75
 fi
@@ -526,7 +527,7 @@ else
   INTERRUPTED_CURL_RC=$?
 fi
 [[ "$INTERRUPTED_CURL_RC" != 0 || "$INTERRUPTED_HTTP_CODE" == "000" ]] ||
-  fail "Setup returned an HTTP response instead of being terminated at the pre-mutation boundary"
+  fail "Setup returned an HTTP response instead of being terminated after CRL mutation and before its result receipt"
 SETUP_PROCESS_STATE=""
 for _ in $(seq 1 100); do
   if [[ ! -r "/proc/$SETUP_PID/stat" ]]; then
@@ -544,7 +545,7 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 [[ "$SETUP_PROCESS_STATE" == "Z" || "$SETUP_PROCESS_STATE" == "X" || "$SETUP_PROCESS_STATE" == "gone" ]] ||
-  fail "Setup process did not terminate at the injected pre-mutation boundary (state=$SETUP_PROCESS_STATE)"
+  fail "Setup process did not terminate at the injected post-mutation/pre-result boundary (state=$SETUP_PROCESS_STATE)"
 wait "$SETUP_PID" 2>/dev/null || true
 SETUP_PID=""
 [[ -s "$XDG_CONFIG_HOME/Euryphos/Setup/pki-initial-crl-audits.json" ]] ||
@@ -566,7 +567,7 @@ PRE_RESTART_PROOF_DIGEST="$(jq -er '.token_sha256' "${PRE_RESTART_PROOF_FILES[0]
 install -o root -g root -m 0755 "$PKI_REAL_HELPER" "$PKI_PATH"
 PKI_WRAPPER_ACTIVE=0
 rm -f "$PKI_RESTART_SENTINEL"
-echo "[setup-ci] Restarting Setup after a persisted initial-CRL audit start."
+echo "[setup-ci] Restarting Setup after CRL #1 was written but before its result receipt was journaled."
 rm -f /var/tmp/euryphos-setup-recovery.log
 "$SETUP" -listen 127.0.0.1:17443 -no-browser >/var/tmp/euryphos-setup-recovery.log 2>&1 &
 SETUP_PID=$!
@@ -619,30 +620,32 @@ jq -e --arg id "$INSTALL_OPERATION_ID" '.installed==true and any(.operations[]; 
 echo "[setup-ci] PASS: restarted Setup restored the existing installation only after exact-target, manifest, active-service, HTTPS and SQLite read-only verification."
 
 get_expect 200 /api/pki/crl
-jq -e '.status=="not_initialized" and .audit_recovery_required==true and (.audit_recovery_operation_id | test("^[[:xdigit:]]{32}$"))' "$RESPONSE" >/dev/null ||
-  fail "restarted Setup did not recover the original pending initial-CRL journal entry"
+jq -e '.status=="current" and .number=="1" and .revoked_count==0 and .audit_recovery_required==true and (.audit_recovery_operation_id | test("^[[:xdigit:]]{32}$"))' "$RESPONSE" >/dev/null ||
+  fail "restarted Setup did not detect the already-written CRL #1 with its original pending audit journal entry"
 RECOVERY_OPERATION_ID="$(jq -er '.audit_recovery_operation_id' "$RESPONSE")"
 MASTER_PENDING_OPERATION_ID="$(sqlite3 -readonly "$DB" "SELECT operation_id FROM setup_pki_bootstrap_crl_capabilities LIMIT 1;")"
 [[ "$MASTER_PENDING_OPERATION_ID" == "$RECOVERY_OPERATION_ID" ]] || fail "restarted Setup operation differs from the exact Master pending operation"
 [[ "$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id='$RECOVERY_OPERATION_ID' AND phase='started';")" == "1" ]] ||
   fail "pre-restart Master start receipt was missing or duplicated"
 post_expect 200 /api/pki/ensure-crl '{}' 120
-jq -e '.status=="initialized" and .changed==true and .number=="1" and .revoked_count==0 and .central_audit=="recorded"' "$RESPONSE" >/dev/null ||
-  fail "same-operation initial CRL recovery after Setup process restart did not complete successfully"
+jq -e '.status=="reconciled" and .changed==false and .number=="1" and .revoked_count==0 and .central_audit=="recorded"' "$RESPONSE" >/dev/null ||
+  fail "same-operation direct reconciliation of the already-written initial CRL after Setup restart did not complete successfully"
 get_expect 200 /api/pki/crl
 jq -e '.status=="current" and .number=="1" and .revoked_count==0 and .refresh_available==false and .audit_recovery_required==false' "$RESPONSE" >/dev/null ||
   fail "initial CRL proof flow did not leave a verified current CRL and completed journal"
 [[ "$(sqlite3 -readonly "$DB" "SELECT operation_id FROM setup_pki_bootstrap_crl_capabilities LIMIT 1;")" == "$RECOVERY_OPERATION_ID" ]] ||
   fail "Setup process restart created or completed a different Master operation"
-[[ "$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id='$RECOVERY_OPERATION_ID' AND phase IN ('started','result');")" == "2" ]] ||
-  fail "same-operation restart recovery did not retain exactly one start/result receipt pair"
+[[ "$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id='$RECOVERY_OPERATION_ID' AND phase IN ('started','reconciled');")" == "2" ]] ||
+  fail "same-operation restart recovery did not retain exactly one start/reconciled receipt pair"
+jq -e --arg id "$RECOVERY_OPERATION_ID" '.records | any(.[]; .operation_id == $id and .state == "completed" and .result_event.phase == "reconciled" and .result_event.outcome == "success" and .result_event.result_crl_number == "1")' "$XDG_CONFIG_HOME/Euryphos/Setup/pki-initial-crl-audits.json" >/dev/null ||
+  fail "Setup did not durably complete the same-operation direct reconciliation event"
 [[ "$(sqlite3 -readonly "$DB" "SELECT count(*) FROM audit_log WHERE event_type='maintenance.setup.initial_pki_crl_capability.reauthorized';")" == "1" ]] ||
   fail "Setup process restart did not obtain exactly one freshly reauthorized Master capability"
 POST_RESTART_PROOF_DIGEST="$(jq -er '.token_sha256' "${PRE_RESTART_PROOF_FILES[0]}")"
 [[ "$POST_RESTART_PROOF_DIGEST" =~ ^[[:xdigit:]]{64}$ && "$POST_RESTART_PROOF_DIGEST" != "$PRE_RESTART_PROOF_DIGEST" ]] ||
   fail "Setup process restart did not replace the old root-helper proof with a fresh same-binding proof"
 BOOTSTRAP_RECEIPTS="$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_audit_receipts WHERE action='crl.initialization' AND prior_crl_number='0';")"
-[[ "$BOOTSTRAP_RECEIPTS" == "2" ]] || fail "initial CRL proof flow did not record exactly one central start/result receipt pair"
+[[ "$BOOTSTRAP_RECEIPTS" == "2" ]] || fail "initial CRL proof flow did not record exactly one central start/reconciled receipt pair"
 BOOTSTRAP_COMPLETED="$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_bootstrap_crl_capabilities WHERE completed_at IS NOT NULL AND completed_at<>'';")"
 [[ "$BOOTSTRAP_COMPLETED" == "1" ]] || fail "initial CRL proof flow did not complete its one-operation capability"
 PROOF_DIR=/run/euryphos-setup-bootstrap
