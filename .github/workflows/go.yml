@@ -742,6 +742,7 @@ jobs:
         run: |
           docker exec \
             --env EURYPHOS_SOURCE_SHA="$INSTALLER_SOURCE_SHA" \
+            --env EURYPHOS_SETUP_SSH_TEST_TARGET=ci-disposable-debian13-systemd \
             euryphos-setup-ssh-debian13 \
             bash /workspace/scripts/test-setup-first-install-over-ssh.sh
 
@@ -795,6 +796,7 @@ jobs:
         run: |
           docker exec \
             --env EURYPHOS_SOURCE_SHA="$INSTALLER_SOURCE_SHA" \
+            --env EURYPHOS_SETUP_SSH_TEST_TARGET=ci-disposable-debian13-systemd \
             --env EURYPHOS_SETUP_SSH_FAULT_INJECTION=ssh-loss \
             euryphos-setup-ssh-loss-debian13 \
             bash /workspace/scripts/test-setup-first-install-over-ssh.sh
