@@ -269,7 +269,8 @@ func TestInitialSetupPKICRLAuditIsRestrictedReplaySafeAndCentral(t *testing.T) {
 	}
 	// A successful initial-CRL bootstrap is terminal: even a fresh privileged
 	// proof cannot mint another initial capability for this deployment.
-	completedRetry := initialSetupRequestWithProof(t, server, operationID)
+	completedRetry := initialSetupTestCapabilityRequest(operationID)
+	completedRetry.ProofToken = token
 	if response := callInitialSetupCapability(handler, "127.0.0.1:50222", completedRetry); response.Code != http.StatusConflict {
 		t.Fatalf("completed deployment accepted a replacement initial-CRL capability: status=%d", response.Code)
 	}
