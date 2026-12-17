@@ -13,7 +13,7 @@
 | Product maturity | Early development; not production-ready. |
 | Supported deployment | Master + local SQLite + co-located NATS. NATS is mandatory. Remote SQL/broker placement and HA are not supported by Setup yet. |
 | Agent control plane | Authenticated per-device NATS/WSS/TLS on TCP 443; no Agent HTTPS fallback. Paired lifecycle/CRL control paths are NATS-based. |
-| First-install | Prior implementation baseline `6e7b3d5e` passed the full 11-job PR/push workflows and live NATS integration. **Current PR #192 head `62c7dacb` is not validated:** current PR workflow #50027095698 fails Go/supply-chain and Debian 13 first-install because `runAuthorizeInitialSetupCRL` is registered but undefined. The attempted pre-admin authorization fix is incomplete: root-owned proof-store/test/helper code exists on a separate commit chain but is not in PR #192; Setup does not invoke it and Master does not consume it. **START HERE:** complete and test the proof chain before treating P0-A implementation/CI as complete. See the dedicated START HERE section below. Full-host, owner-workstation, native lifecycle and independent review gates remain open. |
+| First-install | P0-A implementation and the pre-admin initial-CRL proof chain are now on Server PR #192 (`3dfaf432`). Setup obtains a short-lived proof from the root PKI helper over the verified SSH session; Master consumes it before issuing the initial-CRL-only capability. Expired proof retry, concurrent create/consume serialization and an end-to-end disposable Setup-over-SSH recovery test are included. Exact-head Go/PR/push validation and container installer qualification are still running; the paired pinned-NATS integration passed. A Setup-process restart after the central audit start but before its result still lacks durable reauthorization/reconciliation and remains an explicit recovery gate. PR #192 stays draft/open. Full-system #22, owner-workstation, native lifecycle and independent review gates remain open. |
 | PQC | Owner-approved mandatory hybrid TLS policy. Gate 0 remains open; Gate 1 is blocked. See [CRYPTO_TRANSPORT_PROFILE.md](CRYPTO_TRANSPORT_PROFILE.md). |
 | Product foundations | Inventory, groups, typed objects, Job-backed execution, audit, SQLite and PKI foundations are implemented to varying maturity. See P0/P1–P9. |
 | Outstanding release gates | Debian 13/systemd/SELinux host qualification, #22 → #53, #173 transport cleanup, #107 CRL policy/host tests, Windows-native lifecycle, other Linux distributions and measured fleet capacity. |
@@ -33,75 +33,56 @@ This backlog is the canonical active to-do list across the Server and Agent repo
 
 ## START HERE — NEXT DEVELOPMENT SESSION (P0-A SECURITY BLOCKER)
 
-**Do this before anything else. Do not start host qualification, runbook approval or another installer feature until this section is cleared.**
+**Immediate action:** finish exact-head validation for the current PR #192 head, then address the remaining recovery-state gap below. Do not start host qualification, merge the stack or advance dependent work based on earlier CI.
 
 **Repository / branch:** `gitarman94/Euryphos`, branch `p0a-installer-serialization`, PR [#192](https://github.com/gitarman94/Euryphos/pull/192).  
-**Current PR head:** `62c7dacb79586a5c59fe130781dfb7afb9567c3f`.  
-**Stack base:** PR #190 head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`; PR #192 is synchronized and GitHub reports it mergeable. Both PRs remain draft/open.  
-**Last known good installer source/test baseline:** `6e7b3d5ee88267b94a0012233042f6fafd96b90a`. That revision passed PR #50023721352 and push #50023709784 (11 jobs each), live NATS #50023721477, Setup-over-SSH and SSH-loss recovery. It is historical baseline evidence only; it does not validate later commits.  
-**Current-head CI failure:** PR workflow [#50027095698](https://github.com/gitarman94/Euryphos/actions/runs/50027095698) fails `go test ./...` and the supply-chain `govulncheck` package load because `cmd/euryphos-pki/main.go:117` dispatches to undefined `runAuthorizeInitialSetupCRL`. The Debian 13 first-install job also failed while building/using the PKI helper. The paired live NATS job [#50027095658](https://github.com/gitarman94/Euryphos/actions/runs/50027095658) passed, but does not cover this helper/Setup bootstrap path.
+**Current PR head:** `3dfaf432c60606372bc0a4f136adedd825b73e40`.  
+**Stack base:** PR #190 head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`; PR #192 is mergeable, draft/open and not merged.  
+**Current exact-head workflows:** PR Go validation [#50045104164](https://github.com/gitarman94/Euryphos/actions/runs/50045104164), push Go validation [#50045095087](https://github.com/gitarman94/Euryphos/actions/runs/50045095087), and paired live NATS integration [#50045104154](https://github.com/gitarman94/Euryphos/actions/runs/50045104154). At this update, the paired live NATS integration has passed; Go/vet and supply-chain checks have passed within PR validation, while packaging, OpenSSH interoperability and privileged Debian 13 Setup-over-SSH qualification are still running. Do not treat the exact head as fully validated until all jobs complete.
 
-### Why this is the first task
+### Why this remains a P0-A security/recovery gate
 
-The current Master endpoint uses `localHostRequest` as its pre-admin Setup authorization test. That function only establishes that `RemoteAddr` is loopback or an address assigned to a local interface. The normal Master HTTPS listener uses browser TLS and does **not** require client certificates. A local unprivileged process can therefore satisfy the source-IP check; it is not proof of a verified SSH session. It could mint or poison the initial-CRL audit capability and create false central audit state. This is an authorization/integrity defect even though the endpoint does not itself create or sign the CRL.
+The initial-CRL capability endpoint runs on the local Master HTTPS listener and does not use client-certificate authentication. A loopback/local-interface source check is not proof of a verified SSH session. The endpoint now keeps that check only as defense in depth and requires a short-lived proof generated by the root-owned PKI helper through Setup's existing verified SSH connection.
 
-### Exact partial work already on PR #192
+### Implemented on PR #192
 
-- `cmd/euryphos-pki/main.go` has the `authorize-initial-setup-crl` command dispatch, but the referenced function is missing from the current PR tree.
-- `cmd/euryphos-setup/pki_workflow.go` allowlists `authorize-initial-setup-crl`, but the Setup first-CRL flow never invokes the command.
-- `cmd/euryphos-setup/pki_initial_crl_bootstrap.go` still calls the Master capability endpoint directly and submits its bearer token without a privileged proof.
-- `cmd/euryphos-server/maintenance_setup_initial_crl.go` still authorizes capability issuance using only `localHostRequest`; it never consumes a root-generated proof.
-- The following proposed proof files were committed on a separate commit chain and are **not present in PR #192 at its current head**: commit [58a6c2c](https://github.com/gitarman94/Euryphos/commit/58a6c2c0d1f62ce95edccc7ed3515b1df2f26957) adds `internal/pki/setup_bootstrap_proof_linux.go`; [d3c5d5a](https://github.com/gitarman94/Euryphos/commit/d3c5d5a0947c837a35d04c95e73e02007833a67b) adds its tests; [fe0c8fa](https://github.com/gitarman94/Euryphos/commit/fe0c8fa7780825d388dce4709ad147bd80c99f69) adds `cmd/euryphos-pki/setup_bootstrap_proof_linux.go`. Review these commits, then deliberately port/reapply the code to the PR branch; do not assume they are included because they exist elsewhere in the repository. The helper/store code uses a short-lived operation/host/fingerprint-bound random proof, root-owned runtime storage, a hashed token, no-follow filesystem operations and one-time consumption.
+- `internal/pki/setup_bootstrap_proof_linux.go` stores only a SHA-256 digest of the random proof in a bounded root-owned runtime file. It requires the exact operation ID, target host and SSH host-key fingerprint; enforces a two-minute expiry, exact owner/group/modes, regular-file and single-link constraints, no-follow access, fsync and no-replace creation.
+- The root-only `authorize-initial-setup-crl` PKI command validates bounded strict JSON, EUID 0 and the installed `euryphos` group. It returns the bearer token only over the verified SSH command output and never writes that token to the proof file.
+- Setup invokes the helper over the already verified SSH session, validates the returned target/fingerprint/operation/expiry, and sends the proof to Master over the SSH-tunneled, CA-verified HTTPS channel.
+- Master consumes the one-use proof before issuing a narrowly scoped initial-CRL audit capability. The scope does not authorize CRL refresh or certificate revocation; administrator-present and manifest/target mismatch cases remain denied.
+- A prior proof cannot be overwritten while active. After expiry, replacement is allowed only for the exact same operation/target/fingerprint after validating the existing protected record. Creation, expiry replacement and consumption are serialized with an exclusive lock on the protected directory; the consumer also rechecks the inode before unlink. Tests cover expiry reissue, mismatched binding, symlink/hard-link/mode/owner protections and concurrent consumers.
+- The privileged Debian 13 Setup-over-SSH test now exercises the separate proof path: it removes only the initial CRL fixture inside an explicitly identified disposable container, invokes Setup recovery over the already verified SSH session, and checks CRL #1, the central start/result receipt pair, completion of the one-operation capability, proof directory permissions and proof-file cleanup. The test script refuses to run without the exact CI disposable-target marker.
 
-### Ordered implementation steps
+### Remaining implementation/recovery issue — keep this visible
 
-1. **Restore a compiling baseline first.** Bring the three proof files above onto the PR branch with their regression tests. Confirm `go test ./...` compiles before adding more references. Review their exact parent-directory, owner/group, mode, hard-link, symlink, expiry, replay and error handling against the actual installer-created `euryphos` service account/group.
-2. **Finish the privileged helper command.** Implement `runAuthorizeInitialSetupCRL` in `cmd/euryphos-pki/setup_bootstrap_proof_linux.go`. Require EUID 0, bounded strict JSON (unknown/trailing fields rejected), exact operation ID, target host and SSH fingerprint validation, the installed `euryphos` group, and output the proof only on stdout over the verified SSH session. Never log the token. Add CLI tests for non-root rejection, invalid/trailing payload, missing group/error handling and output shape.
-3. **Wire Setup to the helper.** Change `requestInitialSetupPKICRLBootstrapCapability` to invoke `runSetupPKIHelper(client, "authorize-initial-setup-crl", useSudo, ...)` over the already-verified SSH connection before the Master request. Strictly decode and validate the helper response against the exact operation ID, target host, pinned host-key fingerprint and short expiry. Send the proof to Master over the existing SSH-tunneled, certificate-verified HTTPS request; do not fall back to localHost-only authorization. Pass `useSudo` explicitly and preserve the current target-connection recheck.
-4. **Enforce proof consumption in Master.** Extend the capability request to carry the proof. In `createInitialSetupPKICRLBootstrapCapability`, keep `localHostRequest` only as defense in depth, then require and consume the matching one-time proof from `internal/pki.ConsumeSetupBootstrapProofAt` (or a deliberately equivalent protected-store API) before issuing any capability. Bind proof to operation ID, manifest Master target, exact host-key fingerprint and expiry. A source-IP check alone must never authorize the capability. Ensure concurrent/replayed proofs have exactly one winner and failures produce no capability/audit rows.
-5. **Preserve safe retry/reconciliation semantics.** The helper proof and Master capability flow must handle a response lost after proof creation, proof consumption or capability issuance without allowing a different operation/target, creating parallel active capabilities or invalidating an already accepted audit start/result. Document the chosen retry rule. Keep the initial token limited to initial CRL initialization; it must not authorize CRL refresh or certificate revocation. Do not widen the ordinary Maintenance handoff.
-6. **Add adversarial regressions at each boundary.** At minimum: direct loopback call with no proof denied; non-loopback call denied; missing/malformed/expired/replayed proof denied; wrong operation/target/fingerprint denied; valid proof succeeds once; two concurrent consumers yield one success; symlink/hard-link/unsafe owner/group/mode/oversize/trailing JSON denied; existing administrator denied; manifest mismatch denied; exact receipt replay idempotent; cross-operation, refresh and revocation scope denied; audit-write failure rolls back DB receipt/capability state. Add Setup tests proving the helper is invoked before capability issuance and that token/proof never enters logs or serialized app state.
-7. **Validate in dependency order.** Run focused `internal/pki`, PKI helper, Server initial-CRL handler and Setup initial-CRL tests; then `go test ./...`, `go vet ./...`, PKI/Server/Setup builds, shell syntax/static policy checks and `govulncheck`. Then rerun exact-head push and PR workflows, the production Debian 13/systemd direct install, actual Setup-over-verified-SSH install and SSH-loss/read-only-recovery workflow. Inspect retained artifacts; do not mark proof authorization complete on unit tests alone.
-8. **Only after all above pass:** update PR #192 source/test evidence and this backlog; then obtain independent review of #190/#192 and the DRAFT runbook. Full-system SELinux-Enforcing Debian 13 host acceptance (#22), owner-workstation trust/reconnect, and native supported-distro lifecycle remain later gates. Agent #53 remains blocked behind #22.
+`setupPKIBootstrapCRLAuditState`, including its capability token and operation context, is currently held only in the Setup process memory. If Setup exits after Master has accepted the initial audit start but before a result/reconciliation receipt is recorded, a restarted Setup process cannot recover the lost bearer token/state. Master correctly refuses to mint a new capability for a different operation once receipts exist, so the outcome remains fail-closed but the central audit can remain pending. The normal first-install `install-intermediate` transaction creates and verifies CRL #1 and does not use this fallback; the gap applies to the exceptional missing-initial-CRL recovery path. **Design and test a secure same-operation restart/re-authorization/reconciliation path before claiming this fallback's interruption recovery complete.** Do not persist the raw bearer token in ordinary app state or logs; do not weaken the existing proof binding or capability scope.
 
-### First files to open — use this list instead of rediscovering the project
+### Ordered continuation
 
-- `cmd/euryphos-server/maintenance_setup_initial_crl.go`: `createInitialSetupPKICRLBootstrapCapability`, `submitInitialSetupPKICRLAudit`.
-- `cmd/euryphos-server/maintenance_setup_initial_crl_test.go`: loopback-only capability tests must be replaced/extended to require a real proof verifier.
-- `cmd/euryphos-server/maintenance_setup_handoff.go`: `localHostRequest` and its local-interface semantics; do not treat it as SSH authentication.
-- `internal/pki/setup_bootstrap_proof_linux.go` and `internal/pki/setup_bootstrap_proof_linux_test.go`: proof storage/consumption contract to port from the separate commits above.
-- `cmd/euryphos-pki/setup_bootstrap_proof_linux.go` and a new command test: missing CLI command implementation.
-- `cmd/euryphos-pki/main.go`: command dispatcher already references `runAuthorizeInitialSetupCRL`.
-- `cmd/euryphos-setup/pki_initial_crl_bootstrap.go`: current direct capability request and receipt flow.
-- `cmd/euryphos-setup/pki_workflow.go`: `setupPKIHelperCommand` allowlist and `runSetupPKIHelper`.
-- `cmd/euryphos-setup/pki_initial_crl_bootstrap_test.go`: capability validation/token serialization tests; add helper invocation/proof-flow tests.
-- `deploy/euryphos.service` and `scripts/install.sh`: verify the actual service user/group and protected runtime-directory prerequisites; do not guess permissions.
+1. Complete the current exact-head PR/push runs. Inspect the Setup-over-SSH artifact and prove that the new privileged proof path actually executes and leaves no live proof file. Fix any test or code failures and rerun exact-head workflows.
+2. Design a restart-safe recovery for a pending initial-CRL audit using the same operation ID and a fresh root-helper proof. Prove that a restarted Setup process can reconcile an existing start/unknown receipt without changing operation, target, fingerprint, CRL state or scope. Add interruption/restart tests; keep the current fail-closed behavior until the replacement is proven.
+3. Update the PR, this backlog and both handoffs with exact-head results and the remaining evidence boundary.
+4. Obtain independent maintainer review of PR #190 and stacked PR #192, plus explicit approval of the DRAFT operator runbook. Do not self-approve or merge out of order.
+5. Only after review/approval, perform owner-workstation browser trust import/removal and Setup restart/reconnect.
+6. Complete Server issue #22 on a disposable full Debian 13/systemd VM or bare-metal host with SELinux Enforcing, including actual reboot, failure, rollback and recovery. Container CI is not host acceptance.
+7. Only after #22 passes, proceed to Agent enrollment #53. Keep PQC Gate 0 open and Gate 1 blocked until their separate acceptance criteria pass.
 
-### Commands to resume with
-
-```bash
-git status --short --branch
-git log --oneline --decorate -12
-git show --stat --oneline 58a6c2c0d1f62ce95edccc7ed3515b1df2f26957
-git show --stat --oneline d3c5d5a0947c837a35d04c95e73e02007833a67b
-git show --stat --oneline fe0c8fa7780825d388dce4709ad147bd80c99f69
-go test ./internal/pki ./cmd/euryphos-pki ./cmd/euryphos-server ./cmd/euryphos-setup
-go test ./...
-go vet ./...
-```
-
-**Do not close this START HERE item until the implementation is on PR #192, exact-head CI is green, and the adversarial tests prove a local process cannot mint or replay the pre-admin capability.**
- 
+**Do not close this START HERE item or advance dependent phases until the exact-head CI, fallback restart/reconciliation behavior, independent review and required host evidence are complete.**
 
 ## Current execution checkpoint — 2026-12-17
 
-PR #192 is still the active Server installer branch, stacked on PR #190. Current PR head is `62c7dacb79586a5c59fe130781dfb7afb9567c3f`; base is #190 head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`. The PR is draft/open and GitHub reports mergeable. The installer source/test baseline `6e7b3d5ee88267b94a0012233042f6fafd96b90a` passed both 11-job workflows and the current-Agent NATS integration, but later security-helper commits invalidate that evidence for the current tip.
+Server PR #192 remains the active P0-A installer branch, stacked on PR #190. Current PR head is `3dfaf432c60606372bc0a4f136adedd825b73e40`; base is #190 head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`. PR #192 remains draft/open and mergeable; neither PR is merged.
 
-Current-head PR workflow [#50027095698](https://github.com/gitarman94/Euryphos/actions/runs/50027095698) is **FAILED**. `go test ./...` and supply-chain `govulncheck` fail because `cmd/euryphos-pki/main.go:117` references missing `runAuthorizeInitialSetupCRL`. The Debian 13 first-install job also failed. Paired NATS integration [#50027095658](https://github.com/gitarman94/Euryphos/actions/runs/50027095658) passed, but does not validate the installer/PKI helper.
+The pre-admin initial-CRL authorization defect is addressed in the PR source: Master no longer treats local-interface source matching as authentication. Setup requests a root-generated, short-lived, operation/host/SSH-fingerprint-bound proof through the verified SSH connection, and Master consumes that proof before capability issuance. Expired proof replacement is same-binding-only and protected by file validation plus exclusive directory locking. The disposable Setup-over-SSH integration now attempts the actual missing-CRL recovery flow and verifies both central receipts and proof cleanup.
 
-The pre-admin security issue is active: the Master initial-CRL capability endpoint still uses `localHostRequest` as authentication. It is served on browser TLS without client-certificate authentication; local-interface source matching is not proof of SSH. A separate commit chain contains a protected one-time proof-store, tests and root helper, but these are not included in PR #192 and are not yet wired into either Setup or Master. Follow the [START HERE — NEXT DEVELOPMENT SESSION](#start-here--next-development-session-p0-a-security-blocker) instructions above.
+Exact-head evidence at this update:
+- PR Go validation [#50045104164](https://github.com/gitarman94/Euryphos/actions/runs/50045104164) and push validation [#50045095087](https://github.com/gitarman94/Euryphos/actions/runs/50045095087) are still running. Go tests, vet, shell/static installer checks and the Server/PKI/Setup builds have passed in the PR run; supply-chain has passed. Linux packaging, OpenSSH interoperability and the privileged Debian 13/systemd transaction remain in progress.
+- Paired pinned-NATS Agent/certificate lifecycle integration [#50045104154](https://github.com/gitarman94/Euryphos/actions/runs/50045104154) passed against Agent main. Agent source/runtime remains unchanged and SSH-free.
+- Earlier exact-head complete workflows on `6f43029772417b679976e5c1...` passed before the proof retry, directory-lock and fallback end-to-end increments. Those results are historical and are not substituted for validation of `3dfaf432...`.
 
-## P0-A — Functional Server installer prototype (SECURITY IMPLEMENTATION BLOCKED; PROOF FLOW INCOMPLETE)
+A remaining liveness/recovery gap is explicit: the exceptional initial-CRL audit token and operation state are in memory only. A Setup process restart after the central start receipt but before final result cannot yet reauthorize/reconcile the pending operation. Normal first install creates CRL #1 within the journaled intermediate-install transaction and does not use this fallback. Do not claim the exceptional fallback path has process-restart recovery.
+
+## P0-A — Functional Server installer prototype (IMPLEMENTED IN PR; QUALIFICATION AND RECOVERY GATES OPEN)
 
 **Fixed scope:** one supported Linux host running Master, local embedded SQLite and mandatory co-located NATS. Remote SQL, separated/multiple brokers, HA, multi-node orchestration, Windows and external Agent enrollment are outside this prototype.
 
@@ -109,24 +90,24 @@ The pre-admin security issue is active: the Master initial-CRL capability endpoi
 
 - Setup is a temporary loopback HTTPS workstation application. It manages remote Server installation/maintenance using verified SSH; Agents do not use SSH.
 - Clean-target inventory is checked at plan, approval and execution. Partial/unverifiable state fails closed. Recovery is inspection-only and bound to the exact SSH host, port, account and approved host-key fingerprint; consumed plans are not replayed.
-- Installer acquisition is pinned to the reviewed source commit; Setup verifies the installer SHA-256 on the target before execution. The qualification binary is built with the same full source commit.
-- The production install path provisions Master, local SQLite and staged NATS; Debian 13/systemd CI checks release identity, service accounts, protected ownership/modes, SQLite integrity, HTTPS health and the not-Ready-before-mTLS boundary.
-- Setup's live SSH acceptance path exercises the actual hybrid/composite OpenSSH policy, plan review, install, health and protected manifest verification.
-- Setup drives the offline root, target-held intermediate CSR, offline signing/installation, NATS/Master/NATS-auth service CSR/issuance and initial CRL #1 bootstrap. The initial CRL is created/read back only within the journaled first-install intermediate-publication action. Setup validates issuer, validity, number/count and exact protected-file digest using an independent read-only inventory check. Existing-deployment refresh/revocation remains on the central Maintenance-audited path.
-- The Setup flow exercises fingerprint-confirmed NATS and Master mTLS activation, activation journal recovery, readiness and first-administrator gating. Helper-kill tests verify durable NATS/Master journal handling and systemd pre-start restart recovery; they do not simulate a real VM reboot.
-- A scanner refuses recovery classification while the exact target-side Setup installer process is still active. Exact-head CI now proves actual TCP reset, disconnected Setup status, durable `needs_inspection`, active-installer refusal, exact approved-host-key reconnect and read-only inspection.
-- The installer serializes mutating actions with the host-wide non-blocking `/run/euryphos-installer.lock`; unsafe lock paths/special files/symlinks/hard links and weak ownership/modes fail closed. Invalid public action/argument validation precedes root checks, package bootstrap, lock acquisition and helper downloads.
-- CI includes Go tests/vet, Linux packaging, NATS mTLS/authorization, systemd/SELinux fixtures, Setup browser-trust checks, OpenSSH hybrid/composite interoperability, supply-chain scans and supported minimal Debian/RHEL-family prerequisite images.
+- Installer acquisition is pinned to the reviewed source commit; Setup verifies the installer SHA-256 on the target before execution.
+- The production install path provisions Master, local SQLite and staged mandatory NATS; readiness and first-administrator creation require verified NATS and Master mTLS.
+- The ordinary first-install intermediate-publication operation creates signed CRL #1 transactionally and verifies its issuer, freshness, number, revoked count and protected-file digest by independent inventory readback.
+- The additional exceptional missing-initial-CRL path now requires the root-helper proof over verified SSH before Master issues the one-operation audit capability. This is separate from ordinary first-install CRL creation.
+- The installer/Setup workflow exercises fingerprint-confirmed NATS and Master mTLS activation, durable journals, readiness, first-administrator gating, lost SSH response/connection, durable `needs_inspection`, active-installer refusal, exact approved-host-key reconnect and read-only recovery.
+- The installer serializes mutations with the host-wide non-blocking `/run/euryphos-installer.lock`; unsafe paths, special files, symlinks, hard links and weak permissions fail closed.
+- CI includes Go tests/vet, Linux packaging, NATS mTLS/authorization, systemd/SELinux fixtures, Setup browser-trust checks, OpenSSH hybrid/composite interoperability, supply-chain scans and seven Debian/RHEL/Rocky/Alma minimal-image prerequisite jobs.
 
 ### Next blocking implementation order
 
-1. Complete the pre-admin initial-CRL SSH-proof authorization flow exactly as specified in [START HERE](#start-here--next-development-session-p0-a-security-blocker). This is the active P0-A blocker. Current PR CI is red; do not call the installer implementation complete.
-2. Once exact-head proof-path and complete installer CI pass, obtain independent Server maintainer review of PR #190 and the stacked PR #192, including destructive-mode semantics, SSH/PKI boundaries, recovery behavior and exact source/runbook evidence. Do not self-approve or merge out of order.
-3. Obtain explicit independent approval of the DRAFT operator runbook before owner-workstation or disposable-host execution.
-4. After review/authorization, complete owner-workstation Setup browser trust import/removal, fingerprint verification, Setup restart and exact-host journal reconnect.
-5. Execute Server issue #22 on a disposable full-system Debian 13/systemd VM or bare-metal host with SELinux Enforcing. Run activation, fault, rollback, interruption and actual reboot/recovery; container CI is not a substitute.
-6. Complete native supported Debian/RHEL-family installer lifecycle tests and record each target/result separately.
-7. Only after #22 passes, proceed to Agent enrollment #53. Do not advance broader topology, multi-node or HA work from this P0-A result.
+1. Finish exact-head PR/push validation for `3dfaf432...`, including the new missing-CRL Setup-over-SSH proof flow. Do not transfer earlier CI status to this new head.
+2. Close the Setup-process-restart recovery gap for an already-started initial-CRL audit using same-operation re-authorization/reconciliation and a fresh root-helper proof. Maintain fail-closed behavior and do not store the raw token in logs or ordinary app state.
+3. Obtain independent maintainer review of PR #190 and stacked PR #192, including installer mode semantics, SSH/PKI boundaries, proof-store lifecycle, audit replay/reconciliation and recovery behavior.
+4. Obtain explicit independent approval of the DRAFT operator runbook.
+5. After review/authorization, complete owner-workstation Setup browser trust import/removal, fingerprint verification, Setup restart and exact-host journal reconnect.
+6. Execute Server issue #22 on a disposable full-system Debian 13/systemd VM or bare-metal host with SELinux Enforcing. Run activation, fault, rollback, interruption and actual reboot/recovery. Container CI is not a substitute.
+7. Complete native supported Debian/RHEL-family installer lifecycle tests and record each target/result separately.
+8. Only after #22 passes, proceed to Agent enrollment #53. Do not advance broader topology, multi-node or HA work from this P0-A result.
 
 ### Host and release gates that remain open
 
@@ -134,6 +115,7 @@ The pre-admin security issue is active: the Master initial-CRL capability endpoi
 - Owner-workstation browser trust import/removal, fingerprint verification, Setup restart and exact-host SSH reconnect.
 - Native supported Debian/RHEL installer lifecycle operations: install, upgrade, preserve-data reinstall, purge reinstall, backup/restore and uninstall.
 - Independent review and explicit approval of the DRAFT installer runbook.
+- Process-restart re-authorization/reconciliation for the exceptional initial-CRL proof fallback.
 - Server #22 NATS activation/recovery qualification precedes Agent #53 NATS-only enrollment. PQC Gate 0 remains open; Gate 1 remains blocked.
 
 ### Separate Agent supply-chain finding
@@ -142,8 +124,12 @@ Agent PR [#86](https://github.com/gitarman94/Euryphos-Agent/pull/86) remains dra
 
 ## Active work queue — 2026-12-17
 
-1. **START HERE — P0-A pre-admin CRL authorization security blocker, Server PR #192 head `62c7dacb`:** fix the currently red CLI build (undefined `runAuthorizeInitialSetupCRL`), bring the protected one-time proof-store/tests and privileged PKI helper into this PR branch, wire Setup to invoke the root helper over verified SSH, and require Master to consume the operation/host/fingerprint-bound proof before issuing an initial-CRL capability. The current Master route still treats local-interface source IP as SSH proof. See the ordered implementation steps, exact file list, acceptance tests and resume commands in the START HERE section at the top of this backlog. Current failed PR workflow: #50027095698 (Go and supply-chain failure; Debian 13 first-install failure). Do not proceed to independent review or host qualification until this is fixed and exact-head CI is green.
-2. **After proof-flow pass:** independent maintainer review of #190/#192 and explicit runbook approval; then owner-workstation trust/reconnect and full-system Debian 13/systemd/SELinux-Enforcing issue #22 qualification. Agent #53 remains blocked on #22. Keep #192 draft and do not authorize operator/production execution.
+1. **P0-A — exact-head proof/installer validation:** PR #192 head `3dfaf432c60606372bc0a4f136adedd825b73e40`. Paired live NATS integration #50045104154 passed. Current PR/push workflows #50045104164 / #50045095087 are in progress; inspect all 11 jobs and retained Setup-over-SSH artifacts before calling the source/CI gate complete.
+2. **P0-A — initial-CRL process-restart recovery:** the exceptional proof fallback keeps the bearer capability and operation context in Setup process memory only. A process restart after accepted audit start can leave a pending central receipt that cannot yet be reconciled. Implement same-operation re-authorization using a fresh verified-SSH proof, with negative tests for operation/target/fingerprint substitution, replay and scope.
+3. **P0-A — independent review and operator authorization:** review #190/#192; approve the DRAFT runbook; then complete owner-workstation trust import/removal/restart/reconnect.
+4. **#22 full-system host qualification:** only after the review/authorization gates, test the complete all-in-one deployment on a disposable Debian 13/systemd VM or bare-metal system with SELinux Enforcing, real reboot, interruption and rollback/recovery. Container CI is not a substitute.
+5. **#53 Agent enrollment:** remains blocked until #22 passes. Do not add Agent SSH or HTTPS fallback.
+6. Keep PQC Gate 0 open/Gate 1 blocked and do not advance #171 topology or other dependent phases ahead of these gates.
 
 ## P0 — Continuous source/spec audit and safe corrections (parallel workstream)
 
