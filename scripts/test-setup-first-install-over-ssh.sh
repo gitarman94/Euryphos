@@ -146,6 +146,7 @@ PORT="$(shuf -i 22000-59000 -n 1)"
 cat >"$WORK/sshd_config" <<EOF
 AddressFamily inet
 ListenAddress 127.0.0.1
+ListenAddress $BIND_IP
 Port $PORT
 HostKey $WORK/host_key
 HostKeyAlgorithms ssh-mldsa44-ed25519
@@ -196,7 +197,7 @@ for _ in $(seq 1 30); do
   kill -0 "$SSHD_PID" >/dev/null 2>&1 || fail "sshd exited before listening"
   sleep 1
 done
-timeout 2 bash -c ":</dev/tcp/127.0.0.1/$PORT" >/dev/null 2>&1 || fail "sshd did not listen"
+timeout 2 bash -c ":</dev/tcp/$BIND_IP/$PORT" >/dev/null 2>&1 || fail "sshd did not listen on the deployment management IPv4"
 echo "[setup-ci] OpenSSH host key=$HOST_FP"
 
 # Start the real local HTTPS Setup application and verify its temporary root CA.
@@ -255,7 +256,7 @@ get_status() { api GET /api/status; }
 
 # Establish SSH, display the host fingerprint, explicitly approve it, then keep
 # the authenticated session. This uses Setup's real host-key callback/storage.
-CONNECT="$(jq -cn --arg host 127.0.0.1 --argjson port "$PORT" --arg user "$SSH_USER" \
+CONNECT="$(jq -cn --arg host "$BIND_IP" --argjson port "$PORT" --arg user "$SSH_USER" \
   --arg key "$WORK/user_key" '{host:$host,port:$port,username:$user,auth_method:"private_key",private_key_path:$key}')"
 post_expect 202 /api/connect "$CONNECT"
 PRESENTED_FP="$(jq -er '.target.fingerprint' "$RESPONSE")"
@@ -305,10 +306,10 @@ if [[ "$FAULT_INJECTION" == "ssh-loss" ]]; then
   [[ "$INSTALLER_PID" =~ ^[0-9]+$ && "$SESSION_PID" =~ ^[0-9]+$ ]] || fail "could not identify the live installer process and its OpenSSH session worker"
   echo "[setup-ci] Resetting only the Setup-to-OpenSSH TCP connection (port=$PORT) while installer pid=$INSTALLER_PID is running."
   command -v ss >/dev/null 2>&1 || fail "iproute2 ss is required for precise SSH transport fault injection"
-  ss -K dst 127.0.0.1 dport = "$PORT" >"$WORK/ss-kill.log" 2>&1 || fail "could not reset the Setup-to-OpenSSH TCP connection"
+  ss -K dst "$BIND_IP" dport = "$PORT" >"$WORK/ss-kill.log" 2>&1 || fail "could not reset the Setup-to-OpenSSH TCP connection"
   RESET_CONFIRMED=0
   for _ in $(seq 1 50); do
-    if ! ss -Htn state established dst 127.0.0.1 dport = "$PORT" | grep -q .; then
+    if ! ss -Htn state established dst "$BIND_IP" dport = "$PORT" | grep -q .; then
       RESET_CONFIRMED=1
       break
     fi
