@@ -347,13 +347,13 @@ func TestInitialSetupPKICRLBootstrapReauthorizesAfterUnknownResultReconciliation
 		t.Fatalf("Master did not issue a replay-only capability for the reconciled lifecycle: %+v", capability)
 	}
 	for _, event := range []maintenancePKIAuditEvent{started, unknown, reconciled} {
-		if replay := submitInitialSetupPKICRLAudit(handler, "127.0.0.1:50223", replayToken, event); replay.Code != http.StatusOK ||
+		if replay := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", replayToken, event); replay.Code != http.StatusOK ||
 			!strings.Contains(replay.Body.String(), "\"duplicate\":true") {
 			t.Fatalf("exact %s receipt replay after reconciliation/admin setup failed: status=%d body=%s", event.Phase, replay.Code, replay.Body.String())
 		}
 	}
 	extra := initialSetupCRLAuditEvent(operationID, "result", "success")
-	if replay := submitInitialSetupPKICRLAudit(handler, "127.0.0.1:50223", replayToken, extra); replay.Code != http.StatusConflict {
+	if replay := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", replayToken, extra); replay.Code != http.StatusConflict {
 		t.Fatalf("replay-only reconciliation capability accepted a new receipt: status=%d body=%s", replay.Code, replay.Body.String())
 	}
 }
