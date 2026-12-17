@@ -213,7 +213,7 @@ case "$authorization_token" in
   ""|*[!a-f0-9]*) echo "Invalid HTTPS bearer credential" >&2; exit 46 ;;
 esac
 [ "${#authorization_token}" -eq 64 ] || { echo "Invalid HTTPS bearer credential length" >&2; exit 47; }
-printf 'header = "Authorization: Bearer %s"\\n' "$authorization_token" > "$authorization_file"
+printf 'header = "Authorization: Bearer %s"\n' "$authorization_token" > "$authorization_file"
 unset authorization_token
 ` + curlCommand
 	return remoteMasterHTTPSCommand(authorizationPrelude)
