@@ -508,3 +508,164 @@ func openSetupBootstrapProofDirectory(directory string, ownerUID, serviceGID uin
 	}
 	return os.NewFile(uintptr(fd), directory), nil
 }
+
+
+// ReissueSetupBootstrapProofAt replaces an existing short-lived proof only
+// when its stored operation, target and SSH host-key fingerprint exactly match.
+// This is reserved for recovery after the Setup process has lost its in-memory
+// bearer token. The directory lock and atomic exchange ensure readers never
+// observe a partially written proof, and the old digest is invalidated.
+func ReissueSetupBootstrapProofAt(directory string, ownerUID, serviceGID uint32, operationID, targetHost, hostKeyFingerprint string, now time.Time) (SetupBootstrapProof, error) {
+	var proof SetupBootstrapProof
+	if uint32(os.Geteuid()) != ownerUID {
+		return proof, errors.New("initial Setup CRL bootstrap proof must be reissued by its configured privileged owner")
+	}
+	if now.IsZero() || !setupBootstrapOperationPattern.MatchString(operationID) ||
+		!setupBootstrapHostPattern.MatchString(targetHost) ||
+		!setupBootstrapFingerprintPattern.MatchString(hostKeyFingerprint) {
+		return proof, errors.New("initial Setup CRL bootstrap proof binding is invalid")
+	}
+	var secret [32]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		return proof, fmt.Errorf("generate fresh initial Setup CRL bootstrap proof: %w", err)
+	}
+	token := hex.EncodeToString(secret[:])
+	digest := sha256.Sum256([]byte(token))
+	expires := now.UTC().Add(setupBootstrapProofLifetime)
+	record := setupBootstrapProofRecord{
+		Version: 1, OperationID: operationID, TargetHost: targetHost,
+		HostKeyFingerprint: hostKeyFingerprint, TokenSHA256: hex.EncodeToString(digest[:]),
+		ExpiresAt: expires,
+	}
+	payload, err := json.Marshal(record)
+	if err != nil {
+		return proof, err
+	}
+	dir, err := openSetupBootstrapProofDirectory(directory, ownerUID, serviceGID, true)
+	if err != nil {
+		return proof, fmt.Errorf("open protected initial Setup CRL proof directory: %w", err)
+	}
+	defer dir.Close()
+	unlock, err := lockSetupBootstrapProofDirectory(dir)
+	if err != nil {
+		return proof, fmt.Errorf("lock protected initial Setup CRL proof directory: %w", err)
+	}
+	defer unlock()
+
+	name := setupBootstrapProofName(operationID)
+	var prior unix.Stat_t
+	havePrior := true
+	if err := unix.Fstatat(int(dir.Fd()), name, &prior, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			havePrior = false
+		} else {
+			return proof, fmt.Errorf("inspect existing initial Setup CRL proof: %w", err)
+		}
+	}
+	if havePrior {
+		if prior.Mode&unix.S_IFMT != unix.S_IFREG || prior.Uid != ownerUID ||
+			prior.Gid != serviceGID || prior.Mode&07777 != 0640 || prior.Nlink != 1 ||
+			prior.Size < 1 || prior.Size > maxSetupBootstrapProofBytes {
+			return proof, errors.New("existing initial Setup CRL proof is not a bounded protected regular file")
+		}
+		fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+		if err != nil {
+			return proof, fmt.Errorf("open existing initial Setup CRL proof without following symlinks: %w", err)
+		}
+		file := os.NewFile(uintptr(fd), name)
+		defer file.Close()
+		var opened unix.Stat_t
+		if err := unix.Fstat(fd, &opened); err != nil {
+			return proof, err
+		}
+		if opened.Dev != prior.Dev || opened.Ino != prior.Ino || opened.Uid != ownerUID ||
+			opened.Gid != serviceGID || opened.Mode&unix.S_IFMT != unix.S_IFREG ||
+			opened.Mode&07777 != 0640 || opened.Nlink != 1 || opened.Size != prior.Size {
+			return proof, errors.New("existing initial Setup CRL proof changed during secure open")
+		}
+		data, err := io.ReadAll(io.LimitReader(file, maxSetupBootstrapProofBytes+1))
+		if err != nil {
+			return proof, fmt.Errorf("read existing initial Setup CRL proof: %w", err)
+		}
+		if len(data) == 0 || len(data) > maxSetupBootstrapProofBytes {
+			return proof, errors.New("existing initial Setup CRL proof is empty or oversized")
+		}
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.DisallowUnknownFields()
+		var priorRecord setupBootstrapProofRecord
+		if err := decoder.Decode(&priorRecord); err != nil || decoder.Decode(new(any)) != io.EOF {
+			return proof, errors.New("existing initial Setup CRL proof is malformed or contains trailing data")
+		}
+		priorDigest, digestErr := hex.DecodeString(priorRecord.TokenSHA256)
+		if priorRecord.Version != 1 || digestErr != nil || len(priorDigest) != sha256.Size ||
+			priorRecord.OperationID != operationID || priorRecord.TargetHost != targetHost ||
+			priorRecord.HostKeyFingerprint != hostKeyFingerprint || priorRecord.ExpiresAt.IsZero() ||
+			priorRecord.ExpiresAt.After(now.UTC().Add(setupBootstrapProofLifetime+time.Minute)) {
+			return proof, errors.New("existing initial Setup CRL proof has an invalid digest, expiry or operation binding")
+		}
+		var current unix.Stat_t
+		if err := unix.Fstatat(int(dir.Fd()), name, &current, unix.AT_SYMLINK_NOFOLLOW); err != nil ||
+			current.Dev != opened.Dev || current.Ino != opened.Ino {
+			return proof, errors.New("existing initial Setup CRL proof was replaced during inspection")
+		}
+	}
+
+	var random [12]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return proof, fmt.Errorf("generate initial Setup CRL proof temporary name: %w", err)
+	}
+	tempName := ".proof-" + hex.EncodeToString(random[:])
+	fd, err := unix.Openat(int(dir.Fd()), tempName,
+		unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return proof, fmt.Errorf("create fresh initial Setup CRL proof without following symlinks: %w", err)
+	}
+	temp := os.NewFile(uintptr(fd), tempName)
+	cleanup := func() { _ = temp.Close(); _ = unix.Unlinkat(int(dir.Fd()), tempName, 0) }
+	if _, err := temp.Write(payload); err != nil {
+		cleanup()
+		return proof, fmt.Errorf("write fresh initial Setup CRL proof: %w", err)
+	}
+	if err := temp.Chown(int(ownerUID), int(serviceGID)); err != nil {
+		cleanup()
+		return proof, fmt.Errorf("set fresh initial Setup CRL proof ownership: %w", err)
+	}
+	if err := temp.Chmod(0640); err != nil {
+		cleanup()
+		return proof, fmt.Errorf("set fresh initial Setup CRL proof permissions: %w", err)
+	}
+	if err := temp.Sync(); err != nil {
+		cleanup()
+		return proof, fmt.Errorf("sync fresh initial Setup CRL proof: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		_ = unix.Unlinkat(int(dir.Fd()), tempName, 0)
+		return proof, fmt.Errorf("close fresh initial Setup CRL proof: %w", err)
+	}
+	if havePrior {
+		if err := unix.Renameat2(int(dir.Fd()), tempName, int(dir.Fd()), name, unix.RENAME_EXCHANGE); err != nil {
+			_ = unix.Unlinkat(int(dir.Fd()), tempName, 0)
+			return proof, fmt.Errorf("atomically replace same-operation initial Setup CRL proof: %w", err)
+		}
+		var exchanged unix.Stat_t
+		if err := unix.Fstatat(int(dir.Fd()), tempName, &exchanged, unix.AT_SYMLINK_NOFOLLOW); err != nil ||
+			exchanged.Dev != prior.Dev || exchanged.Ino != prior.Ino {
+			_ = unix.Renameat2(int(dir.Fd()), tempName, int(dir.Fd()), name, unix.RENAME_EXCHANGE)
+			_ = unix.Unlinkat(int(dir.Fd()), tempName, 0)
+			return proof, errors.New("initial Setup CRL proof changed during atomic reauthorization")
+		}
+		if err := unix.Unlinkat(int(dir.Fd()), tempName, 0); err != nil {
+			return proof, fmt.Errorf("remove superseded initial Setup CRL proof: %w", err)
+		}
+	} else if err := unix.Renameat2(int(dir.Fd()), tempName, int(dir.Fd()), name, unix.RENAME_NOREPLACE); err != nil {
+		_ = unix.Unlinkat(int(dir.Fd()), tempName, 0)
+		return proof, fmt.Errorf("publish fresh initial Setup CRL proof without replacement: %w", err)
+	}
+	if err := dir.Sync(); err != nil {
+		return proof, fmt.Errorf("sync reauthorized initial Setup CRL proof directory: %w", err)
+	}
+	return SetupBootstrapProof{
+		Status: "authorized", OperationID: operationID, TargetHost: targetHost,
+		HostKeyFingerprint: hostKeyFingerprint, Token: token, ExpiresAt: expires,
+	}, nil
+}

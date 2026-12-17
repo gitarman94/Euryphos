@@ -20,6 +20,7 @@ type authorizeInitialSetupCRLRequest struct {
 	OperationID string `json:"operation_id"`
 	TargetHost string `json:"target_host"`
 	HostKeyFingerprint string `json:"host_key_fingerprint"`
+	Reauthorize bool `json:"reauthorize,omitempty"
 }
 
 // decodeAuthorizeInitialSetupCRLRequest accepts only the bounded, exact
@@ -69,10 +70,18 @@ func runAuthorizeInitialSetupCRL(args []string) error {
 	if err != nil {
 		return errors.New("the Euryphos service group has an invalid numeric ID")
 	}
-	proof, err := pki.CreateSetupBootstrapProofAt(
-		pki.SetupBootstrapProofDirectory, 0, uint32(gid),
-		request.OperationID, request.TargetHost, request.HostKeyFingerprint, time.Now().UTC(),
-	)
+	var proof pki.SetupBootstrapProof
+	if request.Reauthorize {
+		proof, err = pki.ReissueSetupBootstrapProofAt(
+			pki.SetupBootstrapProofDirectory, 0, uint32(gid),
+			request.OperationID, request.TargetHost, request.HostKeyFingerprint, time.Now().UTC(),
+		)
+	} else {
+		proof, err = pki.CreateSetupBootstrapProofAt(
+			pki.SetupBootstrapProofDirectory, 0, uint32(gid),
+			request.OperationID, request.TargetHost, request.HostKeyFingerprint, time.Now().UTC(),
+		)
+	}
 	if err != nil {
 		return fmt.Errorf("create privileged initial Setup CRL bootstrap proof: %w", err)
 	}
