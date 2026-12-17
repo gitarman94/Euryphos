@@ -288,6 +288,10 @@ func TestInitialSetupPKICRLBootstrapCapabilityReauthorizesOnlySameOperationAndBi
 		replayCapability["reauthorized"] != true || replayCapability["created_at"] != result["created_at"] {
 		t.Fatalf("Master returned an invalid replay-only capability: %+v", replayCapability)
 	}
+	if response := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", replayToken, started); response.Code != http.StatusOK ||
+		!strings.Contains(response.Body.String(), "\"duplicate\":true") {
+		t.Fatalf("exact started receipt replay after administrator creation failed: status=%d body=%s", response.Code, response.Body.String())
+	}
 	if response := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", replayToken, resultEvent); response.Code != http.StatusOK ||
 		!strings.Contains(response.Body.String(), "\"duplicate\":true") {
 		t.Fatalf("exact terminal receipt replay failed: status=%d body=%s", response.Code, response.Body.String())
