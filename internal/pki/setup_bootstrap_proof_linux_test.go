@@ -184,6 +184,45 @@ func TestSetupBootstrapProofDoesNotRemoveExpiredProofForDifferentBinding(t *test
 	}
 }
 
+func TestSetupBootstrapProofConcurrentExpiryReplacementCannotDeleteNewProof(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "proofs")
+	now := time.Now().UTC()
+	first, uid, gid := createTestSetupProof(t, directory, now)
+	retryAt := now.Add(setupBootstrapProofLifetime + time.Second)
+	start := make(chan struct{})
+	var workers sync.WaitGroup
+	var second SetupBootstrapProof
+	var createErr, consumeErr error
+	workers.Add(2)
+	go func() {
+		defer workers.Done()
+		<-start
+		second, createErr = CreateSetupBootstrapProofAt(directory, uid, gid,
+			first.OperationID, first.TargetHost, first.HostKeyFingerprint, retryAt)
+	}()
+	go func() {
+		defer workers.Done()
+		<-start
+		consumeErr = ConsumeSetupBootstrapProofAt(directory, uid, gid, first.Token,
+			first.OperationID, first.TargetHost, first.HostKeyFingerprint, retryAt)
+	}()
+	close(start)
+	workers.Wait()
+	if createErr != nil {
+		t.Fatalf("expired proof reissue failed during concurrent consume: %v", createErr)
+	}
+	if consumeErr == nil {
+		t.Fatal("expired proof was unexpectedly consumed during retry")
+	}
+	if second.Token == "" || second.Token == first.Token {
+		t.Fatal("expired proof retry did not return a fresh bearer token")
+	}
+	if err := ConsumeSetupBootstrapProofAt(directory, uid, gid, second.Token,
+		second.OperationID, second.TargetHost, second.HostKeyFingerprint, retryAt); err != nil {
+		t.Fatalf("concurrent stale consumer removed or invalidated the new proof: %v", err)
+	}
+}
+
 func TestSetupBootstrapProofHasExactlyOneConcurrentConsumer(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "proofs")
 	now := time.Now().UTC()
