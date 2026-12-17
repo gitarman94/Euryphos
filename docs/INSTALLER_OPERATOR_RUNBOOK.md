@@ -497,3 +497,14 @@ The one-time initial CRL bootstrap is part of Setup's existing verified SSH inst
 A current existing CRL is read and returned unchanged. An expired, malformed, wrong-issuer or otherwise invalid CRL is not replaced. If the CA chain and trust root were already installed but the CRL is absent, this first-install path refuses initialization; stop for inspection and the approved recovery process. Existing-deployment CRL refresh and revocation remain on the authenticated, centrally audited Maintenance workflow. Do not relax the Maintenance handoff, synthesize a capability, change CRL numbers, clear revoked entries or manually write the protected CRL file to obtain a pass.
 
 The first-install integration test calls Setup's POST /api/pki/install-intermediate, validates the returned initial_crl and SHA-256 fields, then calls Setup's read-only GET /api/pki/crl to verify that the target inventory reports a current CRL #1 with zero revoked entries. This exact Setup-driven sequence passed in the production Debian 13/systemd container job on PR head `6e7b3d5ee88267b94a0012233042f6fafd96b90a` (PR workflow #50023721352; artifact 17101870925). A direct invocation of euryphos-pki ensure-crl does not qualify as Setup workflow evidence.
+
+## 2026-12-17 Setup bearer-storage hardening — exact-head validation pending
+
+The current code/test change at `5c671a86f97c0fcb9865ba309924a0bbe5a5d483` hardens the scoped Master HTTPS bearer transport. Before writing the bearer received over verified SSH stdin, Setup now verifies that `/dev/shm` is a real directory (not a symlink), that its filesystem type is `tmpfs`, and that the directory is root-owned. Failure to verify any condition fails closed. The one-operation curl authorization file remains mode `0600`, is removed by the shared cleanup trap, and the bearer remains absent from the remote shell command and curl process arguments. Regression checks assert the tmpfs, path-type and owner guards.
+
+Exact-head validation for this change is pending; do not count earlier CI as validation of this revision:
+- Push Go validation [#50172516755](https://github.com/gitarman94/Euryphos/actions/runs/50172516755).
+- PR Go validation [#50172521273](https://github.com/gitarman94/Euryphos/actions/runs/50172521273).
+- Paired live Agent/NATS integration [#50172521501](https://github.com/gitarman94/Euryphos/actions/runs/50172521501).
+
+The change does not alter deployment topology, TLS policy, SSH scope, Agent behavior or acceptance criteria. PR #192 remains draft/open and unmerged. Independent review of #190/#192, explicit runbook approval, owner-workstation trust/reconnect qualification, and #22 full-system Debian 13/systemd/SELinux-Enforcing VM or bare-metal qualification with failure/rollback/interruption and actual reboot/recovery remain outstanding. Agent #53 remains blocked by #22.
