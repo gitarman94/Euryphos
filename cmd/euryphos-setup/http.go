@@ -46,6 +46,8 @@ type setupApp struct {
 	renewalJournalError string
 	revocationJournal *setupPKIRevocationJournalStore
 	revocationJournalError string
+	bootstrapCRLAuditJournal *setupPKIBootstrapCRLAuditJournalStore
+	bootstrapCRLAuditJournalError string
 	journalError   string
 	operationID    string
 	releaseVerifier *setupReleaseVerifier
@@ -235,9 +237,11 @@ func newSetupApp(token string) *setupApp {
 	journal, err := openSetupJournalStore()
 	renewalJournal, renewalErr := openSetupPKIRenewalJournalStore()
 	revocationJournal, revocationErr := openSetupPKIRevocationJournalStore()
-	app := &setupApp{token: token, logs: []string{}, journal: journal, renewalJournal: renewalJournal, renewalJournalError: "", revocationJournal: revocationJournal, releaseVerifier: newSetupReleaseVerifier()}
+	bootstrapCRLAuditJournal, bootstrapCRLAuditErr := openSetupPKIBootstrapCRLAuditJournalStore()
+	app := &setupApp{token: token, logs: []string{}, journal: journal, renewalJournal: renewalJournal, renewalJournalError: "", revocationJournal: revocationJournal, bootstrapCRLAuditJournal: bootstrapCRLAuditJournal, releaseVerifier: newSetupReleaseVerifier()}
 	if renewalErr != nil { app.renewalJournalError = renewalErr.Error() }
 	if revocationErr != nil { app.revocationJournalError = revocationErr.Error() }
+	if bootstrapCRLAuditErr != nil { app.bootstrapCRLAuditJournalError = bootstrapCRLAuditErr.Error() }
 	if err != nil {
 		app.journalError = err.Error()
 	}
