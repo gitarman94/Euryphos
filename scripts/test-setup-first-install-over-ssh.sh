@@ -96,6 +96,7 @@ trap cleanup EXIT
 trap 'rc=$?; echo "[setup-ci] failed line $LINENO (exit $rc): $BASH_COMMAND" >&2; exit "$rc"' ERR
 
 [[ "$EUID" -eq 0 ]] || fail "must run as root in the disposable systemd target"
+[[ "${EURYPHOS_SETUP_SSH_TEST_TARGET:-}" == "ci-disposable-debian13-systemd" ]] || fail "this integration test may only mutate its explicitly identified disposable Debian 13/systemd container"
 [[ "$SOURCE_SHA" =~ ^[[:xdigit:]]{40}$ ]] || fail "EURYPHOS_SOURCE_SHA is not a full commit SHA"
 [[ -x "$SETUP" ]] || fail "pinned Setup binary is missing"
 [[ "$(systemctl is-system-running 2>/dev/null || true)" =~ ^(running|degraded)$ ]] || fail "systemd is not running"
@@ -468,6 +469,39 @@ jq -e '.installed == true and .initial_crl.number == "1" and .initial_crl.revoke
 get_expect 200 /api/pki/crl
 jq -e --arg digest "$INITIAL_CRL_SHA256" '.status == "current" and .number == "1" and .revoked_count == 0 and .refresh_available == false and .sha256 == $digest' "$RESPONSE" >/dev/null || fail "Setup's remote PKI inventory did not confirm the exact initial CRL bytes"
 echo "[setup-ci] PASS: Setup installed the intermediate and bootstrapped/inspected the signed initial CRL through its verified SSH workflow."
+
+# Exercise the separate privileged CRL-bootstrap capability path against this
+# disposable test target. The ordinary first-install path above creates CRL #1
+# atomically with the intermediate; removing only that fixture file simulates
+# an interrupted/missing initial-CRL state. The Setup API must then obtain a
+# root-helper proof over its already verified SSH session, present it through
+# pinned HTTPS, and record the narrowly scoped central audit start/result.
+CRL_FILE=/etc/euryphos/pki/trust/intermediate.crl.pem
+[[ -f "$CRL_FILE" && ! -L "$CRL_FILE" ]] || fail "disposable target initial CRL path is missing or not a regular file"
+CRL_FILE_META="$(stat -c '%F:%u:%g:%a:%h' "$CRL_FILE")"
+[[ "$CRL_FILE_META" == "regular file:0:0:644:1" ]] || fail "disposable target initial CRL ownership/mode/link count is unexpected: $CRL_FILE_META"
+rm -- "$CRL_FILE"
+get_expect 200 /api/pki/crl
+jq -e '.status=="not_initialized" and .refresh_available==true' "$RESPONSE" >/dev/null || fail "Setup did not detect the intentionally missing CRL on the disposable target"
+post_expect 200 /api/pki/ensure-crl '{}' 120
+jq -e '.status=="initialized" and .changed==true and .number=="1" and .revoked_count==0 and .central_audit=="recorded"' "$RESPONSE" >/dev/null || fail "verified-SSH initial CRL recovery did not return a current audited CRL #1"
+get_expect 200 /api/pki/crl
+jq -e '.status=="current" and .number=="1" and .revoked_count==0 and .refresh_available==false' "$RESPONSE" >/dev/null || fail "initial CRL proof flow did not leave a verified current CRL"
+BOOTSTRAP_RECEIPTS="$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_audit_receipts WHERE action='crl.initialization' AND prior_crl_number='0';")"
+[[ "$BOOTSTRAP_RECEIPTS" == "2" ]] || fail "initial CRL proof flow did not record exactly one central start/result receipt pair"
+BOOTSTRAP_COMPLETED="$(sqlite3 -readonly "$DB" "SELECT count(*) FROM setup_pki_bootstrap_crl_capabilities WHERE completed_at IS NOT NULL AND completed_at<>'';")"
+[[ "$BOOTSTRAP_COMPLETED" == "1" ]] || fail "initial CRL proof flow did not complete its one-operation capability"
+PROOF_DIR=/run/euryphos-setup-bootstrap
+[[ -d "$PROOF_DIR" && ! -L "$PROOF_DIR" ]] || fail "privileged one-time proof directory was not retained as a real directory"
+PROOF_GROUP="$(getent group euryphos | cut -d: -f3)"
+PROOF_DIR_META="$(stat -c '%u:%g:%a' "$PROOF_DIR")"
+[[ "$PROOF_DIR_META" == "0:$PROOF_GROUP:710" ]] || fail "privileged proof directory ownership/mode is unsafe: $PROOF_DIR_META"
+shopt -s nullglob
+PROOF_FILES=( "$PROOF_DIR"/*.json )
+shopt -u nullglob
+(( "${#PROOF_FILES[@]}" == 0 )) || fail "consumed initial Setup proof file remained on disk"
+echo "[setup-ci] PASS: privileged SSH-scoped initial CRL proof, Master one-use consumption, central audit and proof cleanup."
+
 ID_REQUEST="$(jq -cn --argjson id "$IDENTITY" '{service:$id.service,purpose:$id.purpose,deployment_id:$id.deployment_id,node_id:$id.node_id,dns_names:$id.dns_names,ip_addresses:$id.ip_addresses}')"
 post_expect 200 /api/pki/configure-nats "$ID_REQUEST"
 jq -e '.ready==true and .config_path=="/etc/euryphos/nats/nats.conf" and .listen=="127.0.0.1:4222" and .service_started==false and .authentication=="mutual_tls_uri_san_mapping" and .websocket_authentication=="mutual_tls_uri_san_mapping"' "$RESPONSE" >/dev/null || fail "Setup NATS configuration receipt is invalid"
