@@ -228,7 +228,7 @@ func remoteMasterHTTPSBearerPayload(token string, payload []byte) ([]byte, error
 	}
 	request := make([]byte, 0, len(token)+1+len(payload))
 	request = append(request, token...)
-	request = append(request, '\\n')
+	request = append(request, '\n')
 	request = append(request, payload...)
 	return request, nil
 }
