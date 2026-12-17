@@ -97,7 +97,7 @@ func submitInitialSetupCRLAudit(handler http.Handler, remote, token string, even
 	return response
 }
 
-func TestInitialSetupPKICRLBootstrapCapabilityRequiresPrivilegedProofIsHashedAndSingleUse(t *testing.T) {
+func TestInitialSetupPKICRLBootstrapCapabilityRequiresPrivilegedProofIsHashedAndIdempotent(t *testing.T) {
 	server, handler, db := setupHandoffTestServer(t)
 	defer db.Close()
 
@@ -155,31 +155,9 @@ func TestInitialSetupPKICRLBootstrapCapabilityRequiresPrivilegedProofIsHashedAnd
 	if replayed["token"] != token {
 		t.Fatal("same-proof retry returned a different bearer capability")
 	}
-	// A newly authorized proof can rotate an unused capability after an
-	// indeterminate response; the old proof token then ceases to be valid.
-	secondInput := initialSetupRequestWithProof(t, server, input.OperationID)
-	second := callInitialSetupCapability(handler, "127.0.0.1:50222", secondInput)
-	if second.Code != http.StatusCreated {
-		t.Fatalf("fresh proof could not replace an unused capability: status=%d body=%s", second.Code, second.Body.String())
-	}
-	var secondResult map[string]any
-	if err := json.Unmarshal(second.Body.Bytes(), &secondResult); err != nil {
-		t.Fatal(err)
-	}
-	secondToken, _ := secondResult["token"].(string)
-	if secondToken != secondInput.ProofToken || secondToken == token {
-		t.Fatal("rotated capability did not use the new one-time proof")
-	}
-	if err := db.QueryRow("SELECT token_hash FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?", "deployment-test").Scan(&storedHash); err != nil {
-		t.Fatal(err)
-	}
-	if storedHash != hash(secondToken) {
-		t.Fatal("Master did not replace the unused capability digest")
-	}
-	oldStart := initialSetupCRLAuditEvent(input.OperationID, "started", "started")
-	if response := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", token, oldStart); response.Code != http.StatusUnauthorized {
-		t.Fatalf("rotated-out bootstrap bearer remained valid: status=%d", response.Code)
-	}
+	// The same verified proof is idempotent until its short lifetime expires.
+	// The Master redeems it by persisting only the token digest in SQLite; the
+	// unprivileged service never removes or rewrites the root-owned proof file.
 }
 
 func TestInitialSetupPKICRLBootstrapCapabilityRequiresNoAdministratorAndMasterTarget(t *testing.T) {
