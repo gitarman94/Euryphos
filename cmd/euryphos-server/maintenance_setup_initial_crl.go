@@ -406,12 +406,6 @@ func (s *Server) submitInitialSetupPKICRLAudit(w http.ResponseWriter, r *http.Re
 		write(w, http.StatusConflict, response{"error": "initial_setup_pki_audit_deployment_mismatch"})
 		return
 	}
-	var users int
-	if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM users").Scan(&users); err != nil || users != 0 {
-		write(w, http.StatusConflict, response{"error": "initial_setup_pki_audit_requires_no_administrator"})
-		return
-	}
-
 	var priorPayload, priorRecordedAt, priorActorID, priorDeploymentID, priorMasterNodeID string
 	err = tx.QueryRowContext(r.Context(), "SELECT payload_json,recorded_at,actor_id,deployment_id,master_node_id "+
 		"FROM setup_pki_audit_receipts WHERE event_id=?", event.EventID).
@@ -433,6 +427,14 @@ func (s *Server) submitInitialSetupPKICRLAudit(w http.ResponseWriter, r *http.Re
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_audit_lookup_failed"})
+		return
+	}
+	// Exact receipt replay is read-only and remains permitted after the first
+	// administrator is created. The administrator gate below still blocks all
+	// new receipt phases and any change to the central audit lifecycle.
+	var users int
+	if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM users").Scan(&users); err != nil || users != 0 {
+		write(w, http.StatusConflict, response{"error": "initial_setup_pki_audit_requires_no_administrator"})
 		return
 	}
 	if completedText.Valid && completedText.String != "" {
