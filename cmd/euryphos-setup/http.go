@@ -183,7 +183,13 @@ case "$https_port" in ""|*[!0-9]*) echo "Invalid configured HTTPS listener port"
   echo "HTTPS listener must use a valid non-80 TCP port" >&2; exit 43;
 }
 trust_bundle="$(mktemp)"
-trap 'rm -f "$trust_bundle"' EXIT HUP INT TERM
+cleanup() {
+  rm -f "$trust_bundle"
+  if [ -n "${authorization_file:-}" ]; then
+    rm -f "$authorization_file"
+  fi
+}
+trap cleanup EXIT HUP INT TERM
 /opt/euryphos/current/euryphos-pki export-master-certificate > "$trust_bundle"
 [ -s "$trust_bundle" ] || { echo "Master HTTPS trust material is unavailable" >&2; exit 44; }
 chmod 0600 "$trust_bundle"
@@ -193,6 +199,38 @@ export trust_bundle https_port url_host connect_to
 ` + curlCommand
 	quoted := strings.ReplaceAll(script, "'", "'\\''")
 	return "sudo -n sh -c '" + quoted + "'"
+}
+
+// remoteMasterHTTPSCommandWithBearer receives the one-operation bearer on stdin,
+// writes it to a private curl config file, and keeps it out of both the SSH
+// command string and curl's process arguments. The shared command cleanup trap
+// removes the config file on success, failure or signal.
+func remoteMasterHTTPSCommandWithBearer(curlCommand string) string {
+	authorizationPrelude := `authorization_file="$(mktemp)"
+chmod 0600 "$authorization_file"
+IFS= read -r authorization_token || { echo "Missing HTTPS bearer credential" >&2; exit 45; }
+case "$authorization_token" in
+  ""|*[!a-f0-9]*) echo "Invalid HTTPS bearer credential" >&2; exit 46 ;;
+esac
+[ "${#authorization_token}" -eq 64 ] || { echo "Invalid HTTPS bearer credential length" >&2; exit 47; }
+printf 'header = "Authorization: Bearer %s"\\n' "$authorization_token" > "$authorization_file"
+unset authorization_token
+` + curlCommand
+	return remoteMasterHTTPSCommand(authorizationPrelude)
+}
+
+// remoteMasterHTTPSBearerPayload frames a bearer credential as the first line
+// of the SSH stdin stream. The remaining bytes are the HTTPS request body.
+// Credentials are never interpolated into a remote shell or process argument.
+func remoteMasterHTTPSBearerPayload(token string, payload []byte) ([]byte, error) {
+	if !setupMaintenanceHandoffCodePattern.MatchString(token) {
+		return nil, errors.New("valid scoped HTTPS bearer credential is required")
+	}
+	request := make([]byte, 0, len(token)+1+len(payload))
+	request = append(request, token...)
+	request = append(request, '\\n')
+	request = append(request, payload...)
+	return request, nil
 }
 
 // calculateSetupPlanDigest calculates the digest of a validated Setup plan.
