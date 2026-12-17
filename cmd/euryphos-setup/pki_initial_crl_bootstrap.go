@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -161,6 +162,22 @@ func bindSetupPKIBootstrapStartToCapability(
 	return event, nil
 }
 
+// isSafeInitialSetupAPIErrorCode allows only bounded API error identifiers
+// to cross into the Setup diagnostic. Response bodies and bearer tokens are
+// never copied into the error string.
+func isSafeInitialSetupAPIErrorCode(value string) bool {
+	if value == "" || len(value) > 96 {
+		return false
+	}
+	for _, r := range value {
+		if !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') &&
+			!(r >= '0' && r <= '9') && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 // postInitialSetupPKICRLAuditOverSSH submits the initial-CRL audit receipt
 // using the dedicated capability endpoint; it cannot use Maintenance scopes.
 func postInitialSetupPKICRLAuditOverSSH(
@@ -177,13 +194,37 @@ func postInitialSetupPKICRLAuditOverSSH(
 	if err != nil {
 		return setupPKIAuditReceipt{}, err
 	}
-	curl := "curl --silent --show-error --fail --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
+	curl := "curl --silent --show-error --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
 		"--header \"Authorization: Bearer " + token + "\" --header \"Accept: application/json\" " +
 		"--header \"Content-Type: application/json\" --data-binary @- " +
+		"--write-out '\\nEURYPHOS_HTTP_STATUS:%{http_code}' " +
 		"\"https://$url_host:$https_port/api/v1/setup/pki-bootstrap-crl/receipt\""
-	body, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommand(curl), payload, 16<<10)
+	response, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommand(curl), payload, 16<<10)
 	if err != nil {
 		return setupPKIAuditReceipt{}, fmt.Errorf("submit initial-CRL audit receipt through verified SSH: %w", err)
+	}
+	const statusMarker = "\\nEURYPHOS_HTTP_STATUS:"
+	markerAt := bytes.LastIndex(response, []byte(statusMarker))
+	if markerAt < 0 {
+		return setupPKIAuditReceipt{}, errors.New("Master initial-CRL audit response omitted its HTTP status")
+	}
+	status, statusErr := strconv.Atoi(strings.TrimSpace(string(response[markerAt+len(statusMarker):])))
+	if statusErr != nil || status < 100 || status > 599 {
+		return setupPKIAuditReceipt{}, errors.New("Master initial-CRL audit response contained an invalid HTTP status")
+	}
+	body := response[:markerAt]
+	if status < 200 || status >= 300 {
+		var apiError struct {
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(body, &apiError); err != nil {
+			return setupPKIAuditReceipt{}, fmt.Errorf("Master rejected initial-CRL audit receipt (HTTP %d)", status)
+		}
+		code := strings.TrimSpace(apiError.Error)
+		if code == "" || len(code) > 96 || !isSafeInitialSetupAPIErrorCode(code) {
+			return setupPKIAuditReceipt{}, fmt.Errorf("Master rejected initial-CRL audit receipt (HTTP %d)", status)
+		}
+		return setupPKIAuditReceipt{}, fmt.Errorf("Master rejected initial-CRL audit receipt (HTTP %d, error %s)", status, code)
 	}
 	var receipt setupPKIAuditReceipt
 	decoder := json.NewDecoder(bytes.NewReader(body))
