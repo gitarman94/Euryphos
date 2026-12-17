@@ -517,13 +517,14 @@ EOF
 chmod 0755 "$PKI_PATH"
 PKI_WRAPPER_ACTIVE=1
 
-set +e
-INTERRUPTED_HTTP_CODE="$(printf '{}' | curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
+if INTERRUPTED_HTTP_CODE="$(printf '{}' | curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
   --connect-timeout 3 --max-time 120 -H "X-Euryphos-Setup-Token: $TOKEN" \
   -H 'Content-Type: application/json' --data-binary @- -o "$RESPONSE" -w '%{http_code}' \
-  "$BASE/api/pki/ensure-crl" 2>"$WORK/setup-restart-curl.log")"
-INTERRUPTED_CURL_RC=$?
-set -e
+  "$BASE/api/pki/ensure-crl" 2>"$WORK/setup-restart-curl.log")"; then
+  INTERRUPTED_CURL_RC=0
+else
+  INTERRUPTED_CURL_RC=$?
+fi
 [[ "$INTERRUPTED_CURL_RC" != 0 || "$INTERRUPTED_HTTP_CODE" == "000" ]] ||
   fail "Setup returned an HTTP response instead of being terminated at the pre-mutation boundary"
 SETUP_PROCESS_STATE=""
