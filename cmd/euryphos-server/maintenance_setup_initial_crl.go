@@ -132,10 +132,10 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 	}
 
 	now := time.Now().UTC()
-	var priorOperationID, priorTargetHost, priorHostKeyFingerprint, priorExpires, priorTokenHash string
+	var priorOperationID, priorTargetHost, priorHostKeyFingerprint, priorCreated, priorExpires, priorTokenHash string
 	var priorCompleted sql.NullString
-	err = tx.QueryRowContext(r.Context(), "SELECT operation_id,target_host,host_key_fingerprint,token_hash,expires_at,completed_at FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?",
-		manifest.DeploymentID).Scan(&priorOperationID, &priorTargetHost, &priorHostKeyFingerprint, &priorTokenHash, &priorExpires, &priorCompleted)
+	err = tx.QueryRowContext(r.Context(), "SELECT operation_id,target_host,host_key_fingerprint,created_at,token_hash,expires_at,completed_at FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?",
+		manifest.DeploymentID).Scan(&priorOperationID, &priorTargetHost, &priorHostKeyFingerprint, &priorCreated, &priorTokenHash, &priorExpires, &priorCompleted)
 	if err == nil {
 		if priorCompleted.Valid && priorCompleted.String != "" {
 			write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_already_completed"})
@@ -162,7 +162,7 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 			write(w, http.StatusOK, response{
 				"status": "issued", "token": input.ProofToken, "operation_id": input.OperationID,
 				"deployment_id": manifest.DeploymentID, "master_node_id": manifest.MasterNodeID,
-				"expires_at": priorExpires, "duplicate": true,
+				"created_at": priorCreated, "expires_at": priorExpires, "duplicate": true,
 			})
 			return
 		}
@@ -213,7 +213,7 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 	write(w, http.StatusCreated, response{
 		"status": "issued", "token": input.ProofToken, "operation_id": input.OperationID,
 		"deployment_id": manifest.DeploymentID, "master_node_id": manifest.MasterNodeID,
-		"expires_at": expiresText, "duplicate": false,
+		"created_at": createdAt, "expires_at": expiresText, "duplicate": false,
 	})
 }
 
