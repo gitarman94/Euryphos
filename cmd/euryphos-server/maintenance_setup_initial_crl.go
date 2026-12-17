@@ -132,27 +132,38 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 	}
 
 	now := time.Now().UTC()
-	var priorOperationID, priorExpires string
+	var priorOperationID, priorTargetHost, priorHostKeyFingerprint, priorExpires, priorTokenHash string
 	var priorCompleted sql.NullString
-	err = tx.QueryRowContext(r.Context(), "SELECT operation_id,expires_at,completed_at FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?",
-		manifest.DeploymentID).Scan(&priorOperationID, &priorExpires, &priorCompleted)
+	err = tx.QueryRowContext(r.Context(), "SELECT operation_id,target_host,host_key_fingerprint,token_hash,expires_at,completed_at FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?",
+		manifest.DeploymentID).Scan(&priorOperationID, &priorTargetHost, &priorHostKeyFingerprint, &priorTokenHash, &priorExpires, &priorCompleted)
 	if err == nil {
 		if priorCompleted.Valid && priorCompleted.String != "" {
 			write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_already_completed"})
 			return
 		}
-		priorExpiry, parseErr := time.Parse(time.RFC3339Nano, priorExpires)
-		if parseErr != nil || now.Before(priorExpiry) {
-			write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_already_active"})
+		var receipts int
+		if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id=?", priorOperationID).Scan(&receipts); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_audit_lookup_failed"})
 			return
 		}
-		var receipts int
-		if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id=?", priorOperationID).Scan(&receipts); err != nil || receipts != 0 {
+		if receipts != 0 {
 			write(w, http.StatusConflict, response{"error": "initial_setup_pki_audit_operation_requires_reconciliation"})
 			return
 		}
-		if _, err := tx.ExecContext(r.Context(), "DELETE FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?", manifest.DeploymentID); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_unavailable"})
+		priorExpiry, parseErr := time.Parse(time.RFC3339Nano, priorExpires)
+		if parseErr == nil && now.Before(priorExpiry) && priorOperationID == input.OperationID &&
+			priorTargetHost == input.TargetHost && priorHostKeyFingerprint == input.HostKeyFingerprint &&
+			priorTokenHash == hash(input.ProofToken) {
+			if err := tx.Commit(); err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_commit_failed"})
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			write(w, http.StatusOK, response{
+				"status": "issued", "token": input.ProofToken, "operation_id": input.OperationID,
+				"deployment_id": manifest.DeploymentID, "master_node_id": manifest.MasterNodeID,
+				"expires_at": priorExpires, "duplicate": true,
+			})
 			return
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -160,23 +171,28 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 		return
 	}
 	// Consume the privileged proof only after all non-destructive preconditions
-	// pass and before any bearer capability or audit row is minted.
+	// pass and before any bearer capability or audit row is minted. The proof
+	// token itself becomes the scoped bearer capability, so a lost successful
+	// response can be retried idempotently by the same caller.
 	if err := s.consumeInitialSetupPKICRLBootstrapProof(input, now); err != nil {
 		write(w, http.StatusUnauthorized, response{"error": "initial_setup_pki_proof_unavailable"})
 		return
 	}
-	code, err := newMaintenanceSetupHandoffCode()
-	if err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_generation_failed"})
-		return
+	if priorOperationID != "" {
+		if _, err := tx.ExecContext(r.Context(), "DELETE FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?", manifest.DeploymentID); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_unavailable"})
+			return
+		}
 	}
+	createdAt := now.Format(time.RFC3339Nano)
+	expiresText := now.Add(initialSetupPKICRLBootstrapTTL).Format(time.RFC3339Nano)
 	createdAt := now.Format(time.RFC3339Nano)
 	expiresText := now.Add(initialSetupPKICRLBootstrapTTL).Format(time.RFC3339Nano)
 
 	if _, err := tx.ExecContext(r.Context(), "INSERT INTO setup_pki_bootstrap_crl_capabilities "+
 		"(deployment_id,token_hash,operation_id,master_node_id,target_host,host_key_fingerprint,created_at,expires_at) "+
 		"VALUES(?,?,?,?,?,?,?,?)",
-		manifest.DeploymentID, hash(code), input.OperationID, manifest.MasterNodeID,
+		manifest.DeploymentID, hash(input.ProofToken), input.OperationID, manifest.MasterNodeID,
 		input.TargetHost, input.HostKeyFingerprint, createdAt, expiresText); err != nil {
 		write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_conflict"})
 		return
@@ -197,9 +213,9 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	write(w, http.StatusCreated, response{
-		"status": "issued", "token": code, "operation_id": input.OperationID,
+		"status": "issued", "token": input.ProofToken, "operation_id": input.OperationID,
 		"deployment_id": manifest.DeploymentID, "master_node_id": manifest.MasterNodeID,
-		"expires_at": expiresText,
+		"expires_at": expiresText, "duplicate": false,
 	})
 }
 
