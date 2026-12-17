@@ -312,6 +312,52 @@ func TestInitialSetupPKICRLBootstrapCapabilityReauthorizesOnlySameOperationAndBi
 	}
 }
 
+
+func TestInitialSetupPKICRLBootstrapReauthorizesAfterUnknownResultReconciliation(t *testing.T) {
+	server, handler, db := setupHandoffTestServer(t)
+	defer db.Close()
+	operationID := "abcdef0123456789abcdef0123456789"
+	token := issueInitialSetupCapability(t, server, handler, operationID)
+	started := initialSetupCRLAuditEvent(operationID, "started", "started")
+	if response := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", token, started); response.Code != http.StatusOK {
+		t.Fatalf("initial audit start status=%d: %s", response.Code, response.Body.String())
+	}
+	unknown := initialSetupCRLAuditEvent(operationID, "result", "unknown")
+	if response := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", token, unknown); response.Code != http.StatusOK {
+		t.Fatalf("unknown result receipt status=%d: %s", response.Code, response.Body.String())
+	}
+	reconciled := initialSetupCRLAuditEvent(operationID, "reconciled", "success")
+	if response := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", token, reconciled); response.Code != http.StatusOK {
+		t.Fatalf("successful reconciliation receipt status=%d: %s", response.Code, response.Body.String())
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := db.Exec("INSERT INTO users(id,username,display_name,password_hash,role,is_primary,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+		"admin-reconcile", "admin-reconcile", "Admin", "test-hash", "admin", 1, now, now); err != nil {
+		t.Fatal(err)
+	}
+
+	freshProof := reissueInitialSetupProof(t, server, operationID)
+	response := callInitialSetupCapability(handler, "127.0.0.1:50222", freshProof)
+	if response.Code != http.StatusOK {
+		t.Fatalf("completed reconciliation reauthorization status=%d: %s", response.Code, response.Body.String())
+	}
+	capability := decodeInitialSetupCapabilityResponse(t, response)
+	replayToken, _ := capability["token"].(string)
+	if replayToken == "" || capability["replay_only"] != true || capability["reauthorized"] != true {
+		t.Fatalf("Master did not issue a replay-only capability for the reconciled lifecycle: %+v", capability)
+	}
+	for _, event := range []maintenancePKIAuditEvent{started, unknown, reconciled} {
+		if replay := submitInitialSetupPKICRLAudit(handler, "127.0.0.1:50223", replayToken, event); replay.Code != http.StatusOK ||
+			!strings.Contains(replay.Body.String(), "\"duplicate\":true") {
+			t.Fatalf("exact %s receipt replay after reconciliation/admin setup failed: status=%d body=%s", event.Phase, replay.Code, replay.Body.String())
+		}
+	}
+	extra := initialSetupCRLAuditEvent(operationID, "result", "success")
+	if replay := submitInitialSetupPKICRLAudit(handler, "127.0.0.1:50223", replayToken, extra); replay.Code != http.StatusConflict {
+		t.Fatalf("replay-only reconciliation capability accepted a new receipt: status=%d body=%s", replay.Code, replay.Body.String())
+	}
+}
+
 func TestInitialSetupPKICRLAuditIsRestrictedReplaySafeAndCentral(t *testing.T) {
 	server, handler, db := setupHandoffTestServer(t)
 	defer db.Close()
