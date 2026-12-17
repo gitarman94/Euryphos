@@ -13,7 +13,7 @@
 | Product maturity | Early development; not production-ready. |
 | Supported deployment | Master + local SQLite + co-located NATS. NATS is mandatory. Remote SQL/broker placement and HA are not supported by Setup yet. |
 | Agent control plane | Authenticated per-device NATS/WSS/TLS on TCP 443; no Agent HTTPS fallback. Paired lifecycle/CRL control paths are NATS-based. |
-| First-install | P0-A implementation and the pre-admin initial-CRL proof chain are now on Server PR #192 (`3dfaf432`). Setup obtains a short-lived proof from the root PKI helper over the verified SSH session; Master consumes it before issuing the initial-CRL-only capability. Expired proof retry, concurrent create/consume serialization and an end-to-end disposable Setup-over-SSH recovery test are included. Exact-head Go/PR/push validation and container installer qualification are still running; the paired pinned-NATS integration passed. A Setup-process restart after the central audit start but before its result still lacks durable reauthorization/reconciliation and remains an explicit recovery gate. PR #192 stays draft/open. Full-system #22, owner-workstation, native lifecycle and independent review gates remain open. |
+| First-install | P0-A implementation and the pre-admin initial-CRL proof chain are now on Server PR #192 (`f096ac7`). Setup obtains a short-lived proof from the root PKI helper over the verified SSH session; Master consumes it before issuing the initial-CRL-only capability. Expired proof retry, concurrent create/consume serialization and an end-to-end disposable Setup-over-SSH recovery test are included. Exact-head Go/PR/push validation and container installer qualification are still running; the paired pinned-NATS integration passed. A Setup-process restart after the central audit start but before its result still lacks durable reauthorization/reconciliation and remains an explicit recovery gate. PR #192 stays draft/open. Full-system #22, owner-workstation, native lifecycle and independent review gates remain open. |
 | PQC | Owner-approved mandatory hybrid TLS policy. Gate 0 remains open; Gate 1 is blocked. See [CRYPTO_TRANSPORT_PROFILE.md](CRYPTO_TRANSPORT_PROFILE.md). |
 | Product foundations | Inventory, groups, typed objects, Job-backed execution, audit, SQLite and PKI foundations are implemented to varying maturity. See P0/P1–P9. |
 | Outstanding release gates | Debian 13/systemd/SELinux host qualification, #22 → #53, #173 transport cleanup, #107 CRL policy/host tests, Windows-native lifecycle, other Linux distributions and measured fleet capacity. |
@@ -36,9 +36,9 @@ This backlog is the canonical active to-do list across the Server and Agent repo
 **Immediate action:** finish exact-head validation for the current PR #192 head, then address the remaining recovery-state gap below. Do not start host qualification, merge the stack or advance dependent work based on earlier CI.
 
 **Repository / branch:** `gitarman94/Euryphos`, branch `p0a-installer-serialization`, PR [#192](https://github.com/gitarman94/Euryphos/pull/192).  
-**Current PR head:** `3dfaf432c60606372bc0a4f136adedd825b73e40`.  
+**Current PR head:** `f096ac797161c6616beb95a5e03afa47a74cfd89`.  
 **Stack base:** PR #190 head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`; PR #192 is mergeable, draft/open and not merged.  
-**Current exact-head workflows:** PR Go validation [#50045104164](https://github.com/gitarman94/Euryphos/actions/runs/50045104164), push Go validation [#50045095087](https://github.com/gitarman94/Euryphos/actions/runs/50045095087), and paired live NATS integration [#50045104154](https://github.com/gitarman94/Euryphos/actions/runs/50045104154). At this update, the paired live NATS integration has passed; Go/vet and supply-chain checks have passed within PR validation, while packaging, OpenSSH interoperability and privileged Debian 13 Setup-over-SSH qualification are still running. Do not treat the exact head as fully validated until all jobs complete.
+**Current exact-head workflows:** PR Go validation [#50048800729](https://github.com/gitarman94/Euryphos/actions/runs/50048800729), push Go validation [#50048791196](https://github.com/gitarman94/Euryphos/actions/runs/50048791196), and paired live NATS integration [#50048800590](https://github.com/gitarman94/Euryphos/actions/runs/50048800590). At this update, the paired live NATS integration has passed. PR/push Go validation, OpenSSH interoperability, supply-chain and the Debian 13 Setup-over-SSH transaction are still running. The Setup client now reports only a bounded Master HTTP error code when the initial-CRL audit receipt is rejected; the diagnostic change is not validated until the current end-to-end jobs complete.
 
 ### Why this remains a P0-A security/recovery gate
 
@@ -52,6 +52,8 @@ The initial-CRL capability endpoint runs on the local Master HTTPS listener and 
 - Master consumes the one-use proof before issuing a narrowly scoped initial-CRL audit capability. The scope does not authorize CRL refresh or certificate revocation; administrator-present and manifest/target mismatch cases remain denied.
 - A prior proof cannot be overwritten while active. After expiry, replacement is allowed only for the exact same operation/target/fingerprint after validating the existing protected record. Creation, expiry replacement and consumption are serialized with an exclusive lock on the protected directory; the consumer also rechecks the inode before unlink. Tests cover expiry reissue, mismatched binding, symlink/hard-link/mode/owner protections and concurrent consumers.
 - The privileged Debian 13 Setup-over-SSH test now exercises the separate proof path: it removes only the initial CRL fixture inside an explicitly identified disposable container, invokes Setup recovery over the already verified SSH session, and checks CRL #1, the central start/result receipt pair, completion of the one-operation capability, proof directory permissions and proof-file cleanup. The test script refuses to run without the exact CI disposable-target marker.
+
+The prior timestamp-only implementation still returned HTTP 503 on the initial-CRL start receipt. The current head adds bounded propagation of the Master response status and whitelisted `error` identifier; it does not include arbitrary response bodies or bearer material in Setup diagnostics. Current exact-head CI must determine the rejection code before the server-side validation defect is changed.
 
 ### Remaining implementation/recovery issue — keep this visible
 
@@ -71,14 +73,14 @@ The initial-CRL capability endpoint runs on the local Master HTTPS listener and 
 
 ## Current execution checkpoint — 2026-12-17
 
-Server PR #192 remains the active P0-A installer branch, stacked on PR #190. Current PR head is `3dfaf432c60606372bc0a4f136adedd825b73e40`; base is #190 head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`. PR #192 remains draft/open and mergeable; neither PR is merged.
+Server PR #192 remains the active P0-A installer branch, stacked on PR #190. Current PR head is `f096ac797161c6616beb95a5e03afa47a74cfd89`; base is #190 head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`. PR #192 remains draft/open and mergeable; neither PR is merged.
 
 The pre-admin initial-CRL authorization defect is addressed in the PR source: Master no longer treats local-interface source matching as authentication. Setup requests a root-generated, short-lived, operation/host/SSH-fingerprint-bound proof through the verified SSH connection, and Master consumes that proof before capability issuance. Expired proof replacement is same-binding-only and protected by file validation plus exclusive directory locking. The disposable Setup-over-SSH integration now attempts the actual missing-CRL recovery flow and verifies both central receipts and proof cleanup.
 
 Exact-head evidence at this update:
-- PR Go validation [#50045104164](https://github.com/gitarman94/Euryphos/actions/runs/50045104164) and push validation [#50045095087](https://github.com/gitarman94/Euryphos/actions/runs/50045095087) are still running. Go tests, vet, shell/static installer checks and the Server/PKI/Setup builds have passed in the PR run; supply-chain has passed. Linux packaging, OpenSSH interoperability and the privileged Debian 13/systemd transaction remain in progress.
-- Paired pinned-NATS Agent/certificate lifecycle integration [#50045104154](https://github.com/gitarman94/Euryphos/actions/runs/50045104154) passed against Agent main. Agent source/runtime remains unchanged and SSH-free.
-- Earlier exact-head complete workflows on `6f43029772417b679976e5c1...` passed before the proof retry, directory-lock and fallback end-to-end increments. Those results are historical and are not substituted for validation of `3dfaf432...`.
+- PR Go validation [#50048800729](https://github.com/gitarman94/Euryphos/actions/runs/50048800729) and push validation [#50048791196](https://github.com/gitarman94/Euryphos/actions/runs/50048791196) are still running. Go tests, vet, shell/static installer checks and the Server/PKI/Setup builds have passed in the PR run; supply-chain has passed. Linux packaging, OpenSSH interoperability and the privileged Debian 13/systemd transaction remain in progress.
+- Paired pinned-NATS Agent/certificate lifecycle integration [#50048800590](https://github.com/gitarman94/Euryphos/actions/runs/50048800590) passed against Agent main. Agent source/runtime remains unchanged and SSH-free.
+- Earlier exact-head complete workflows on `6f43029772417b679976e5c1...` passed before the proof retry, directory-lock and fallback end-to-end increments. Those results are historical and are not substituted for validation of `f096ac7...`.
 
 A remaining liveness/recovery gap is explicit: the exceptional initial-CRL audit token and operation state are in memory only. A Setup process restart after the central start receipt but before final result cannot yet reauthorize/reconcile the pending operation. Normal first install creates CRL #1 within the journaled intermediate-install transaction and does not use this fallback. Do not claim the exceptional fallback path has process-restart recovery.
 
@@ -100,7 +102,7 @@ A remaining liveness/recovery gap is explicit: the exceptional initial-CRL audit
 
 ### Next blocking implementation order
 
-1. Finish exact-head PR/push validation for `3dfaf432...`, including the new missing-CRL Setup-over-SSH proof flow. Do not transfer earlier CI status to this new head.
+1. Finish exact-head PR/push validation for `f096ac7...`, including the new missing-CRL Setup-over-SSH proof flow. Do not transfer earlier CI status to this new head.
 2. Close the Setup-process-restart recovery gap for an already-started initial-CRL audit using same-operation re-authorization/reconciliation and a fresh root-helper proof. Maintain fail-closed behavior and do not store the raw token in logs or ordinary app state.
 3. Obtain independent maintainer review of PR #190 and stacked PR #192, including installer mode semantics, SSH/PKI boundaries, proof-store lifecycle, audit replay/reconciliation and recovery behavior.
 4. Obtain explicit independent approval of the DRAFT operator runbook.
@@ -124,7 +126,7 @@ Agent PR [#86](https://github.com/gitarman94/Euryphos-Agent/pull/86) remains dra
 
 ## Active work queue — 2026-12-17
 
-1. **P0-A — exact-head proof/installer validation:** PR #192 head `3dfaf432c60606372bc0a4f136adedd825b73e40`. Paired live NATS integration #50045104154 passed. Current PR/push workflows #50045104164 / #50045095087 are in progress; inspect all 11 jobs and retained Setup-over-SSH artifacts before calling the source/CI gate complete.
+1. **P0-A — exact-head proof/installer validation:** PR #192 head `f096ac797161c6616beb95a5e03afa47a74cfd89`. Paired live NATS integration #50048800590 passed. Current PR/push workflows #50048800729 / #50048791196 are in progress; inspect all 11 jobs and retained Setup-over-SSH artifacts before calling the source/CI gate complete.
 2. **P0-A — initial-CRL process-restart recovery:** the exceptional proof fallback keeps the bearer capability and operation context in Setup process memory only. A process restart after accepted audit start can leave a pending central receipt that cannot yet be reconciled. Implement same-operation re-authorization using a fresh verified-SSH proof, with negative tests for operation/target/fingerprint substitution, replay and scope.
 3. **P0-A — independent review and operator authorization:** review #190/#192; approve the DRAFT runbook; then complete owner-workstation trust import/removal/restart/reconnect.
 4. **#22 full-system host qualification:** only after the review/authorization gates, test the complete all-in-one deployment on a disposable Debian 13/systemd VM or bare-metal system with SELinux Enforcing, real reboot, interruption and rollback/recovery. Container CI is not a substitute.
