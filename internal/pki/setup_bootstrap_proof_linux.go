@@ -95,6 +95,11 @@ func CreateSetupBootstrapProofAt(directory string, ownerUID, serviceGID uint32, 
 		return proof, fmt.Errorf("open protected initial Setup CRL proof directory: %w", err)
 	}
 	defer dir.Close()
+	unlock, err := lockSetupBootstrapProofDirectory(dir)
+	if err != nil {
+		return proof, fmt.Errorf("lock protected initial Setup CRL proof directory: %w", err)
+	}
+	defer unlock()
 
 	name := setupBootstrapProofName(operationID)
 	if err := removeExpiredSetupBootstrapProofAt(dir, ownerUID, serviceGID,
@@ -146,6 +151,24 @@ func CreateSetupBootstrapProofAt(directory string, ownerUID, serviceGID uint32, 
 	}, nil
 }
 
+
+
+// lockSetupBootstrapProofDirectory serializes every create, expiry-replacement
+// and consume operation against the same protected directory. Rechecking an
+// inode before unlink is not sufficient by itself if a second helper can
+// replace the pathname between that check and unlinkat.
+func lockSetupBootstrapProofDirectory(dir *os.File) (func(), error) {
+	if dir == nil {
+		return nil, errors.New("initial Setup CRL proof directory is unavailable")
+	}
+	fd := int(dir.Fd())
+	if err := unix.Flock(fd, unix.LOCK_EX); err != nil {
+		return nil, fmt.Errorf("acquire exclusive initial Setup CRL proof directory lock: %w", err)
+	}
+	return func() {
+		_ = unix.Flock(fd, unix.LOCK_UN)
+	}, nil
+}
 
 // removeExpiredSetupBootstrapProofAt removes only an expired, intact proof
 // with the exact same operation, target and SSH host-key binding. A current
@@ -239,6 +262,11 @@ func ConsumeSetupBootstrapProofAt(directory string, ownerUID, serviceGID uint32,
 		return fmt.Errorf("open protected initial Setup CRL proof directory: %w", err)
 	}
 	defer dir.Close()
+	unlock, err := lockSetupBootstrapProofDirectory(dir)
+	if err != nil {
+		return fmt.Errorf("lock protected initial Setup CRL proof directory: %w", err)
+	}
+	defer unlock()
 	name := setupBootstrapProofName(operationID)
 	var before unix.Stat_t
 	if err := unix.Fstatat(int(dir.Fd()), name, &before, unix.AT_SYMLINK_NOFOLLOW); err != nil {
