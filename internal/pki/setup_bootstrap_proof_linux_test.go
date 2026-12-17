@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -144,4 +145,69 @@ func TestSetupBootstrapProofRejectsExpiredMalformedAndReplacedFiles(t *testing.T
 			t.Fatal("existing one-time proof was overwritten")
 		}
 	})
+}
+
+func TestSetupBootstrapProofHasExactlyOneConcurrentConsumer(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "proofs")
+	now := time.Now().UTC()
+	proof, uid, gid := createTestSetupProof(t, directory, now)
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	var workers sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			<-start
+			errs <- ConsumeSetupBootstrapProofAt(directory, uid, gid, proof.Token,
+				proof.OperationID, proof.TargetHost, proof.HostKeyFingerprint, now.Add(time.Second))
+		}()
+	}
+	close(start)
+	workers.Wait()
+	close(errs)
+	successes, failures := 0, 0
+	for err := range errs {
+		if err == nil {
+			successes++
+		} else {
+			failures++
+		}
+	}
+	if successes != 1 || failures != 1 {
+		t.Fatalf("concurrent proof consumers: successes=%d failures=%d; want exactly one each", successes, failures)
+	}
+}
+
+func TestSetupBootstrapProofRejectsHardLinkedFiles(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "proofs")
+	now := time.Now().UTC()
+	proof, uid, gid := createTestSetupProof(t, directory, now)
+	name := setupBootstrapProofName(proof.OperationID)
+	original := filepath.Join(directory, name)
+	linked := filepath.Join(directory, "linked-proof.json")
+	if err := os.Link(original, linked); err != nil {
+		t.Fatal(err)
+	}
+	if err := ConsumeSetupBootstrapProofAt(directory, uid, gid, proof.Token,
+		proof.OperationID, proof.TargetHost, proof.HostKeyFingerprint, now); err == nil {
+		t.Fatal("hard-linked proof file was accepted")
+	}
+	if _, err := os.Stat(original); err != nil {
+		t.Fatalf("invalid proof attempt removed the original file: %v", err)
+	}
+}
+
+func TestSetupBootstrapProofRejectsPermissionDrift(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "proofs")
+	now := time.Now().UTC()
+	proof, uid, gid := createTestSetupProof(t, directory, now)
+	name := setupBootstrapProofName(proof.OperationID)
+	if err := os.Chmod(filepath.Join(directory, name), 0660); err != nil {
+		t.Fatal(err)
+	}
+	if err := ConsumeSetupBootstrapProofAt(directory, uid, gid, proof.Token,
+		proof.OperationID, proof.TargetHost, proof.HostKeyFingerprint, now); err == nil {
+		t.Fatal("proof file with unsafe permissions was accepted")
+	}
 }
