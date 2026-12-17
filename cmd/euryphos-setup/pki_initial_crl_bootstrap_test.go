@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
 )
 
 func validSetupPKIBootstrapCRLCapability(now time.Time) (setupPKIBootstrapCRLCapability, setupDeploymentManifest) {
@@ -129,6 +128,31 @@ func TestBindSetupPKIBootstrapStartRejectsMismatchedCapability(t *testing.T) {
 	}
 	if _, err := bindSetupPKIBootstrapStartToCapability(event, capability, target); err == nil {
 		t.Fatal("start event bound to a different operation was accepted")
+	}
+}
+
+func TestIsSafeInitialSetupAPIErrorCode(t *testing.T) {
+	for _, value := range []string{
+		"initial_setup_pki_audit_unavailable",
+		"initial_setup_pki_target_does_not_match_master_manifest",
+		"HTTP404",
+		"bad-host",
+	} {
+		if !isSafeInitialSetupAPIErrorCode(value) {
+			t.Errorf("safe API error code %q was rejected", value)
+		}
+	}
+	for _, value := range []string{
+		"",
+		"not safe",
+		"line\\nbreak",
+		"<script>",
+		"../path",
+		strings.Repeat("a", 97),
+	} {
+		if isSafeInitialSetupAPIErrorCode(value) {
+			t.Errorf("unsafe API error code %q was accepted", value)
+		}
 	}
 }
 
