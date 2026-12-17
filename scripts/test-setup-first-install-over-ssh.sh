@@ -596,6 +596,28 @@ else
   jq -e --arg fingerprint "$HOST_FP" '.status == "connected" and .target.connected == true and .target.fingerprint == $fingerprint' "$RESPONSE" >/dev/null ||
     fail "restarted Setup did not reconnect to the previously approved exact SSH host key"
 fi
+
+# Setup deliberately marks every previously installed operation interrupted
+# when the workstation process exits. Before continuing PKI or administrator
+# bootstrap, exercise the same explicit read-only inspection action exposed in
+# the Recent Setup operations UI. It must verify the exact original SSH target,
+# protected manifest, installed release/service, HTTPS health and SQLite
+# integrity before restoring a.installed and its operation ID in memory.
+get_status
+[[ "$CODE" == "200" ]] || fail "Setup status failed before installed-state recovery"
+mapfile -t INTERRUPTED_INSTALL_IDS < <(jq -r '.operations[] | select(.kind=="initial_install" and .status=="interrupted" and .requires_inspection==true) | .id' "$RESPONSE")
+(( "${#INTERRUPTED_INSTALL_IDS[@]}" == 1 )) ||
+  fail "restarted Setup did not expose exactly one interrupted initial-install operation for read-only recovery"
+INSTALL_OPERATION_ID="${INTERRUPTED_INSTALL_IDS[0]}"
+post_expect 200 /api/inspect-initial-install "$(jq -cn --arg id "$INSTALL_OPERATION_ID" '{operation_id:$id}')" 120
+jq -e '.status=="inspection_complete" and .disposition=="installed" and .deployment_identity.profile=="single-node-sqlite"' "$RESPONSE" >/dev/null ||
+  fail "read-only initial-install inspection did not restore the verified single-node installation"
+get_status
+[[ "$CODE" == "200" ]] || fail "Setup status failed after installed-state recovery"
+jq -e --arg id "$INSTALL_OPERATION_ID" '.installed==true and any(.operations[]; .id==$id and .status=="installed" and .requires_inspection==false)' "$RESPONSE" >/dev/null ||
+  fail "Setup did not restore the existing installed operation after successful read-only inspection"
+echo "[setup-ci] PASS: restarted Setup restored the existing installation only after exact-target, manifest, active-service, HTTPS and SQLite read-only verification."
+
 get_expect 200 /api/pki/crl
 jq -e '.status=="not_initialized" and .audit_recovery_required==true and (.audit_recovery_operation_id | test("^[[:xdigit:]]{32}$"))' "$RESPONSE" >/dev/null ||
   fail "restarted Setup did not recover the original pending initial-CRL journal entry"
