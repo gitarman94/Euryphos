@@ -60,8 +60,10 @@ func setupBootstrapProofName(operationID string) string {
 }
 
 // CreateSetupBootstrapProofAt writes a short-lived, one-operation proof into
-// a root-owned directory. The owner and service group parameters are explicit
-// so tests can exercise the same no-follow filesystem contract in a temp dir.
+// a root-owned directory. An unexpired proof cannot be overwritten. A strictly
+// validated expired proof for the same operation/target may be removed so a
+// lost SSH command response cannot permanently block a later retry. The owner
+// and service group parameters let tests exercise the same filesystem contract.
 func CreateSetupBootstrapProofAt(directory string, ownerUID, serviceGID uint32, operationID, targetHost, hostKeyFingerprint string, now time.Time) (SetupBootstrapProof, error) {
 	var proof SetupBootstrapProof
 	if uint32(os.Geteuid()) != ownerUID {
@@ -95,6 +97,10 @@ func CreateSetupBootstrapProofAt(directory string, ownerUID, serviceGID uint32, 
 	defer dir.Close()
 
 	name := setupBootstrapProofName(operationID)
+	if err := removeExpiredSetupBootstrapProofAt(dir, ownerUID, serviceGID,
+		operationID, targetHost, hostKeyFingerprint, now.UTC()); err != nil {
+		return proof, fmt.Errorf("inspect prior initial Setup CRL proof before retry: %w", err)
+	}
 	var random [12]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return proof, fmt.Errorf("generate initial Setup CRL proof temporary name: %w", err)
@@ -138,6 +144,85 @@ func CreateSetupBootstrapProofAt(directory string, ownerUID, serviceGID uint32, 
 		Status: "authorized", OperationID: operationID, TargetHost: targetHost,
 		HostKeyFingerprint: hostKeyFingerprint, Token: token, ExpiresAt: expires,
 	}, nil
+}
+
+
+// removeExpiredSetupBootstrapProofAt removes only an expired, intact proof
+// with the exact same operation, target and SSH host-key binding. A current
+// proof is deliberately not overwritten: Setup must not invalidate a token
+// that may already have reached the caller. The inode is rechecked immediately
+// before unlink so a concurrent replacement cannot be deleted by name.
+func removeExpiredSetupBootstrapProofAt(
+	dir *os.File,
+	ownerUID, serviceGID uint32,
+	operationID, targetHost, hostKeyFingerprint string,
+	now time.Time,
+) error {
+	name := setupBootstrapProofName(operationID)
+	var before unix.Stat_t
+	if err := unix.Fstatat(int(dir.Fd()), name, &before, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return nil
+		}
+		return fmt.Errorf("inspect existing proof without following symlinks: %w", err)
+	}
+	if before.Mode&unix.S_IFMT != unix.S_IFREG || before.Uid != ownerUID ||
+		before.Gid != serviceGID || before.Mode&07777 != 0640 || before.Nlink != 1 ||
+		before.Size < 1 || before.Size > maxSetupBootstrapProofBytes {
+		return errors.New("existing initial Setup CRL proof is not a bounded protected regular file")
+	}
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return fmt.Errorf("open existing proof without following symlinks: %w", err)
+	}
+	file := os.NewFile(uintptr(fd), name)
+	defer file.Close()
+	var after unix.Stat_t
+	if err := unix.Fstat(fd, &after); err != nil {
+		return err
+	}
+	if after.Dev != before.Dev || after.Ino != before.Ino || after.Uid != ownerUID ||
+		after.Gid != serviceGID || after.Mode&unix.S_IFMT != unix.S_IFREG ||
+		after.Mode&07777 != 0640 || after.Nlink != 1 || after.Size != before.Size {
+		return errors.New("existing initial Setup CRL proof changed during secure open")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxSetupBootstrapProofBytes+1))
+	if err != nil {
+		return fmt.Errorf("read existing initial Setup CRL proof: %w", err)
+	}
+	if len(data) == 0 || len(data) > maxSetupBootstrapProofBytes {
+		return errors.New("existing initial Setup CRL proof is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var record setupBootstrapProofRecord
+	if err := decoder.Decode(&record); err != nil || decoder.Decode(new(any)) != io.EOF {
+		return errors.New("existing initial Setup CRL proof record is malformed or contains trailing data")
+	}
+	digest, digestErr := hex.DecodeString(record.TokenSHA256)
+	if record.Version != 1 || len(digest) != sha256.Size || digestErr != nil ||
+		record.OperationID != operationID || record.TargetHost != targetHost ||
+		record.HostKeyFingerprint != hostKeyFingerprint || record.ExpiresAt.IsZero() ||
+		record.ExpiresAt.After(now.Add(setupBootstrapProofLifetime+time.Minute)) {
+		return errors.New("existing initial Setup CRL proof has an invalid digest, expiry or operation binding")
+	}
+	if record.ExpiresAt.After(now) {
+		return errors.New("an unexpired initial Setup CRL proof already exists; it cannot be overwritten")
+	}
+	var current unix.Stat_t
+	if err := unix.Fstatat(int(dir.Fd()), name, &current, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return fmt.Errorf("recheck expired proof before removal: %w", err)
+	}
+	if current.Dev != after.Dev || current.Ino != after.Ino {
+		return errors.New("expired initial Setup CRL proof was replaced during inspection")
+	}
+	if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil {
+		return fmt.Errorf("remove expired initial Setup CRL proof: %w", err)
+	}
+	if err := dir.Sync(); err != nil {
+		return fmt.Errorf("sync expired initial Setup CRL proof removal: %w", err)
+	}
+	return nil
 }
 
 // ConsumeSetupBootstrapProofAt validates and atomically removes the privileged
@@ -204,6 +289,15 @@ func ConsumeSetupBootstrapProofAt(directory string, ownerUID, serviceGID uint32,
 		!record.ExpiresAt.After(now.UTC()) ||
 		record.ExpiresAt.After(now.UTC().Add(setupBootstrapProofLifetime+time.Minute)) {
 		return errors.New("initial Setup CRL proof is expired or does not match the verified SSH operation")
+	}
+	// Recheck the pathname identity before unlink: an expired-proof retry may
+	// have replaced this inode after it was opened. Never remove a newer proof.
+	var current unix.Stat_t
+	if err := unix.Fstatat(int(dir.Fd()), name, &current, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return fmt.Errorf("recheck initial Setup CRL proof before consumption: %w", err)
+	}
+	if current.Dev != after.Dev || current.Ino != after.Ino {
+		return errors.New("initial Setup CRL proof was replaced before consumption")
 	}
 	// Only the caller holding the random token can reach this unlink. Concurrent
 	// replay is serialized by unlinkat: exactly one consumer succeeds.
