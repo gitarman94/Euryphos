@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gitarman94/euryphos/internal/pki"
 )
 
 func validSetupPKIBootstrapCRLCapability(now time.Time) (setupPKIBootstrapCRLCapability, setupDeploymentManifest) {
@@ -97,7 +96,7 @@ func TestValidateSetupPKIBootstrapProofBindsVerifiedSSHOperationAndExpiry(t *tes
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 	operationID := "0123456789abcdef0123456789abcdef"
 	target := targetState{Host: "master.example.test", Fingerprint: "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
-	valid := pki.SetupBootstrapProof{
+	valid := setupPKIBootstrapProof{
 		Status: "authorized",
 		OperationID: operationID,
 		TargetHost: target.Host,
