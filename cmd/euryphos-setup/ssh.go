@@ -502,6 +502,18 @@ func classifySetupTarget(id, version string, hasSystemd, hasAPT, hasDNF bool, se
 	}
 }
 
+const (
+	targetUIDMarker          = "__EURYPHOS_UID__="
+	targetSudoUIDMarker      = "__EURYPHOS_SUDO_UID__="
+	targetPlatformIDMarker   = "__EURYPHOS_PLATFORM_ID__="
+	targetPlatformVersionMarker = "__EURYPHOS_PLATFORM_VERSION__="
+	targetSystemdMarker      = "__EURYPHOS_SYSTEMD__="
+	targetAPTMarker          = "__EURYPHOS_APT__="
+	targetDNFMarker          = "__EURYPHOS_DNF__="
+	targetSELinuxModeMarker  = "__EURYPHOS_SELINUX_MODE__="
+	targetExistingMarker     = "__EURYPHOS_EXISTING__="
+)
+
 // targetInspectionFacts contains the exact values emitted by inspectTarget's
 // marker-prefixed remote shell command. Markers include the trailing "=" so
 // captureValue returns the value, not a leading delimiter.
@@ -519,15 +531,15 @@ type targetInspectionFacts struct {
 
 func parseTargetInspectionFacts(output string) targetInspectionFacts {
 	return targetInspectionFacts{
-		UID:                  captureValue(output, "__EURYPHOS_UID__="),
-		SudoUID:              captureValue(output, "__EURYPHOS_SUDO_UID__="),
-		Distribution:         captureValue(output, "__EURYPHOS_PLATFORM_ID__="),
-		Version:              captureValue(output, "__EURYPHOS_PLATFORM_VERSION__="),
-		SystemdPath:          captureValue(output, "__EURYPHOS_SYSTEMD__="),
-		APTPath:              captureValue(output, "__EURYPHOS_APT__="),
-		DNFPath:              captureValue(output, "__EURYPHOS_DNF__="),
-		SELinuxMode:          captureValue(output, "__EURYPHOS_SELINUX_MODE__="),
-		ExistingInstallation: captureValue(output, "__EURYPHOS_EXISTING__="),
+		UID:                  captureValue(output, targetUIDMarker),
+		SudoUID:              captureValue(output, targetSudoUIDMarker),
+		Distribution:         captureValue(output, targetPlatformIDMarker),
+		Version:              captureValue(output, targetPlatformVersionMarker),
+		SystemdPath:          captureValue(output, targetSystemdMarker),
+		APTPath:              captureValue(output, targetAPTMarker),
+		DNFPath:              captureValue(output, targetDNFMarker),
+		SELinuxMode:          captureValue(output, targetSELinuxModeMarker),
+		ExistingInstallation: captureValue(output, targetExistingMarker),
 	}
 }
 
