@@ -565,7 +565,7 @@ PRE_RESTART_PROOF_DIGEST="$(jq -er '.token_sha256' "${PRE_RESTART_PROOF_FILES[0]
 # original operation with a fresh root-helper proof, and then finish CRL #1.
 install -o root -g root -m 0755 "$PKI_REAL_HELPER" "$PKI_PATH"
 PKI_WRAPPER_ACTIVE=0
-rm -f "$PKI_RESTART_SENTINEL" "$PKI_SETUP_PID_FILE"
+rm -f "$PKI_RESTART_SENTINEL"
 echo "[setup-ci] Restarting Setup after a persisted initial-CRL audit start."
 rm -f /var/tmp/euryphos-setup-recovery.log
 "$SETUP" -listen 127.0.0.1:17443 -no-browser >/var/tmp/euryphos-setup-recovery.log 2>&1 &
