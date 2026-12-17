@@ -1141,17 +1141,16 @@ stage_deployment_manifest() {
     die "The configured Master management listener is missing a valid IPv4 address for the deployment manifest."
   ip -o -4 address show | awk -v wanted="$management_host" '{split($4, pair, "/"); if (pair[1] == wanted) found=1} END {exit !found}' ||
     die "The configured Master management IPv4 address is no longer assigned to a local interface."
-  # hostname -I is not guaranteed to report every assigned alias/interface.
-  # Always include the explicit, validated management bind address so Setup's
-  # verified SSH target can be matched to this Master node without weakening
-  # the manifest/fingerprint authorization checks.
+  # Build addresses from the kernel's assigned IPv4 interface inventory,
+  # then explicitly include the validated management bind address. This avoids
+  # hostname -I omissions for aliases while keeping the manifest tied to local
+  # interfaces and the Master listener selected by Setup.
   addresses_json="$(
     {
-      hostname -I 2>/dev/null || true
+      ip -o -4 address show |
+        awk '{split($4, pair, "/"); address=pair[1]; if (address ~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/ && address !~ /^127[.]/ && address !~ /^169[.]254[.]/) print address}'
       printf '%s\n' "$management_host"
-    } | tr ' ' '\n' |
-      awk '$0 ~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/ && $0 !~ /^127[.]/ && $0 !~ /^169[.]254[.]/' |
-      sort -u | jq -Rsc 'split("\n") | map(select(length > 0))'
+    } | sort -u | jq -Rsc 'split("\n") | map(select(length > 0))'
   )"
   architecture="$(uname -m)"
   case "$architecture" in
