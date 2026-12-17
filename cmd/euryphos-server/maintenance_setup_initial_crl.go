@@ -131,8 +131,6 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 		return
 	}
 
-	var priorOperationID, priorExpires string
-	var priorCompleted sql.NullString
 	now := time.Now().UTC()
 	var priorOperationID, priorExpires string
 	var priorCompleted sql.NullString
