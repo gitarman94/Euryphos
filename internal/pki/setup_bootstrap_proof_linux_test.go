@@ -321,3 +321,52 @@ func TestSetupBootstrapProofVerificationIsReadOnlyAndRetryable(t *testing.T) {
 		t.Fatalf("invalid verification attempt removed the root-owned proof: %v", err)
 	}
 }
+
+
+// TestSetupBootstrapProofReissueRequiresTheExactBindingAndInvalidatesTheOldToken
+// exercises the root-helper-only process-recovery path.
+func TestSetupBootstrapProofReissueRequiresTheExactBindingAndInvalidatesTheOldToken(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "proofs")
+	now := time.Now().UTC()
+	first, uid, gid := createTestSetupProof(t, directory, now)
+
+	if _, err := ReissueSetupBootstrapProofAt(directory, uid, gid,
+		first.OperationID, "other.example.test", first.HostKeyFingerprint, now.Add(time.Second)); err == nil {
+		t.Fatal("proof reauthorization for another target was accepted")
+	}
+	if _, err := ReissueSetupBootstrapProofAt(directory, uid, gid,
+		first.OperationID, first.TargetHost, "SHA256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", now.Add(time.Second)); err == nil {
+		t.Fatal("proof reauthorization for another SSH fingerprint was accepted")
+	}
+	if err := VerifySetupBootstrapProofAt(directory, uid, gid, first.Token,
+		first.OperationID, first.TargetHost, first.HostKeyFingerprint, now.Add(time.Second)); err != nil {
+		t.Fatalf("mismatched reauthorization invalidated the original proof: %v", err)
+	}
+
+	second, err := ReissueSetupBootstrapProofAt(directory, uid, gid,
+		first.OperationID, first.TargetHost, first.HostKeyFingerprint, now.Add(2*time.Second))
+	if err != nil {
+		t.Fatalf("same-binding proof reauthorization failed: %v", err)
+	}
+	if second.Token == first.Token || second.OperationID != first.OperationID ||
+		second.TargetHost != first.TargetHost || second.HostKeyFingerprint != first.HostKeyFingerprint ||
+		!second.ExpiresAt.Equal(now.Add(2*time.Second+setupBootstrapProofLifetime)) {
+		t.Fatalf("reauthorized proof does not contain a fresh token and exact original binding: first=%+v second=%+v", first, second)
+	}
+	if err := VerifySetupBootstrapProofAt(directory, uid, gid, first.Token,
+		first.OperationID, first.TargetHost, first.HostKeyFingerprint, now.Add(3*time.Second)); err == nil {
+		t.Fatal("superseded bearer token remained valid after proof reauthorization")
+	}
+	if err := VerifySetupBootstrapProofAt(directory, uid, gid, second.Token,
+		second.OperationID, second.TargetHost, second.HostKeyFingerprint, now.Add(3*time.Second)); err != nil {
+		t.Fatalf("fresh reauthorized proof was not verifiable: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(directory, setupBootstrapProofName(second.OperationID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), first.Token) || strings.Contains(string(data), second.Token) ||
+		!strings.Contains(string(data), "token_sha256") {
+		t.Fatal("root-helper proof file must contain only the fresh token digest, never bearer material")
+	}
+}
