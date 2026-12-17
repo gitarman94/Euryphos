@@ -187,7 +187,7 @@ func TestRequestInitialSetupPKICRLBootstrapCapabilityRequiresVerifiedSSH(t *test
 	_, err := requestInitialSetupPKICRLBootstrapCapability(nil, false,
 		"0123456789abcdef0123456789abcdef",
 		targetState{Host: "master.example.test", Fingerprint: "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-		manifest)
+		manifest, false)
 	if err == nil {
 		t.Fatal("bootstrap capability request accepted without a verified SSH client")
 	}
