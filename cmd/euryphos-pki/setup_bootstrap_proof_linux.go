@@ -22,6 +22,24 @@ type authorizeInitialSetupCRLRequest struct {
 	HostKeyFingerprint string `json:"host_key_fingerprint"`
 }
 
+// decodeAuthorizeInitialSetupCRLRequest accepts only the bounded, exact
+// operation/target/fingerprint tuple sent by Setup over its verified SSH session.
+func decodeAuthorizeInitialSetupCRLRequest(payload []byte) (authorizeInitialSetupCRLRequest, error) {
+	var request authorizeInitialSetupCRLRequest
+	if len(payload) == 0 || len(payload) > maxRequestBytes {
+		return request, errors.New("initial Setup CRL authorization request is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		return request, fmt.Errorf("decode initial Setup CRL authorization request: %w", err)
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return request, errors.New("initial Setup CRL authorization request contains trailing JSON")
+	}
+	return request, nil
+}
+
 // runAuthorizeInitialSetupCRL creates a short-lived root-owned proof that a
 // privileged Setup command was executed over the already-verified SSH session.
 func runAuthorizeInitialSetupCRL(args []string) error {
@@ -38,15 +56,11 @@ func runAuthorizeInitialSetupCRL(args []string) error {
 	if len(payload) == 0 || len(payload) > maxRequestBytes {
 		return errors.New("initial Setup CRL authorization request is empty or oversized")
 	}
-	decoder := json.NewDecoder(bytes.NewReader(payload))
-	decoder.DisallowUnknownFields()
-	var request authorizeInitialSetupCRLRequest
-	if err := decoder.Decode(&request); err != nil {
-		return fmt.Errorf("decode initial Setup CRL authorization request: %w", err)
+	request, err := decodeAuthorizeInitialSetupCRLRequest(payload)
+	if err != nil {
+		return err
 	}
-	if decoder.Decode(new(any)) != io.EOF {
-		return errors.New("initial Setup CRL authorization request contains trailing JSON")
-	}
+
 	group, err := user.LookupGroup("euryphos")
 	if err != nil {
 		return fmt.Errorf("look up the Euryphos service group for bootstrap proof access: %w", err)
