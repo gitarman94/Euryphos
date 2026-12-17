@@ -1131,10 +1131,28 @@ validate_deployment_manifest() {
 
 stage_deployment_manifest() {
   local now hostname_value fqdn_value addresses_json architecture node_id deployment_id master_node_id
+  local management_listen management_host
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   hostname_value="$(hostname 2>/dev/null || printf 'unknown')"
   fqdn_value="$(hostname -f 2>/dev/null || printf '%s' "$hostname_value")"
-  addresses_json="$(hostname -I 2>/dev/null | awk '{$1=$1; print}' | jq -Rsc 'split(" ") | map(select(length > 0))')"
+  management_listen="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
+  management_host="${management_listen%:*}"
+  [[ "$management_host" =~ ^([0-9]{1,3}\\.){3}[0-9]{1,3}$ ]] ||
+    die "The configured Master management listener is missing a valid IPv4 address for the deployment manifest."
+  ip -o -4 address show | awk -v wanted="$management_host" '{split($4, pair, "/"); if (pair[1] == wanted) found=1} END {exit !found}' ||
+    die "The configured Master management IPv4 address is no longer assigned to a local interface."
+  # hostname -I is not guaranteed to report every assigned alias/interface.
+  # Always include the explicit, validated management bind address so Setup's
+  # verified SSH target can be matched to this Master node without weakening
+  # the manifest/fingerprint authorization checks.
+  addresses_json="$(
+    {
+      hostname -I 2>/dev/null || true
+      printf '%s\\n' "$management_host"
+    } | tr ' ' '\\n' |
+      awk '$0 ~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/ && $0 !~ /^127[.]/ && $0 !~ /^169[.]254[.]/' |
+      sort -u | jq -Rsc 'split("\\n") | map(select(length > 0))'
+  )"
   architecture="$(uname -m)"
   case "$architecture" in
     x86_64|amd64) architecture="amd64" ;;
