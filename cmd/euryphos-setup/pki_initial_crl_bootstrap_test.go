@@ -21,6 +21,7 @@ func validSetupPKIBootstrapCRLCapability(now time.Time) (setupPKIBootstrapCRLCap
 		OperationID: "0123456789abcdef0123456789abcdef",
 		DeploymentID: manifest.DeploymentID,
 		MasterNodeID: manifest.MasterNodeID,
+		CreatedAt: now.Add(-time.Minute),
 		ExpiresAt: now.Add(time.Hour),
 	}
 	return capability, manifest
@@ -45,6 +46,8 @@ func TestValidateSetupPKIBootstrapCRLCapabilityBindsOperationDeploymentAndExpiry
 		{"wrong deployment", func(c *setupPKIBootstrapCRLCapability) { c.DeploymentID = "other-deployment" }, valid.OperationID, manifest},
 		{"wrong Master node", func(c *setupPKIBootstrapCRLCapability) { c.MasterNodeID = "other-master" }, valid.OperationID, manifest},
 		{"expired", func(c *setupPKIBootstrapCRLCapability) { c.ExpiresAt = now }, valid.OperationID, manifest},
+		{"missing creation time", func(c *setupPKIBootstrapCRLCapability) { c.CreatedAt = time.Time{} }, valid.OperationID, manifest},
+		{"expiry before creation", func(c *setupPKIBootstrapCRLCapability) { c.ExpiresAt = c.CreatedAt }, valid.OperationID, manifest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,6 +57,78 @@ func TestValidateSetupPKIBootstrapCRLCapabilityBindsOperationDeploymentAndExpiry
 				t.Fatal("mismatched capability was accepted")
 			}
 		})
+	}
+}
+
+func TestBindSetupPKIBootstrapStartToCapabilityUsesMasterTime(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	target := targetState{
+		Host: "master.example.test",
+		Fingerprint: "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}
+	operationID := "0123456789abcdef0123456789abcdef"
+	event := setupPKIAuditEvent{
+		EventID: setupPKIAuditEventID(operationID, "started"),
+		OperationID: operationID,
+		Phase: "started",
+		Action: "crl.initialization",
+		TargetHost: target.Host,
+		HostKeyFingerprint: target.Fingerprint,
+		PriorCRLNumber: "0",
+		OccurredAt: now.Add(-10 * time.Minute).Format(time.RFC3339Nano),
+		Outcome: "started",
+	}
+	capability := setupPKIBootstrapCRLCapability{
+		Status: "issued",
+		Token: strings.Repeat("a", 64),
+		OperationID: operationID,
+		DeploymentID: "deployment-test",
+		MasterNodeID: "master-test",
+		CreatedAt: now,
+		ExpiresAt: now.Add(8 * time.Hour),
+	}
+	bound, err := bindSetupPKIBootstrapStartToCapability(event, capability, target)
+	if err != nil {
+		t.Fatalf("valid capability start event rejected: %v", err)
+	}
+	if bound.OccurredAt != capability.CreatedAt.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("start timestamp=%q want Master time %q", bound.OccurredAt, capability.CreatedAt.UTC().Format(time.RFC3339Nano))
+	}
+	if bound.EventID != event.EventID || bound.OperationID != event.OperationID ||
+		bound.TargetHost != event.TargetHost || bound.HostKeyFingerprint != event.HostKeyFingerprint {
+		t.Fatal("binding Master time changed the event identity or verified SSH binding")
+	}
+}
+
+func TestBindSetupPKIBootstrapStartRejectsMismatchedCapability(t *testing.T) {
+	now := time.Now().UTC()
+	target := targetState{
+		Host: "master.example.test",
+		Fingerprint: "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}
+	operationID := "0123456789abcdef0123456789abcdef"
+	event := setupPKIAuditEvent{
+		EventID: setupPKIAuditEventID(operationID, "started"),
+		OperationID: operationID,
+		Phase: "started",
+		Action: "crl.initialization",
+		TargetHost: target.Host,
+		HostKeyFingerprint: target.Fingerprint,
+		PriorCRLNumber: "0",
+		OccurredAt: now.Format(time.RFC3339Nano),
+		Outcome: "started",
+	}
+	capability := setupPKIBootstrapCRLCapability{
+		Status: "issued",
+		Token: strings.Repeat("a", 64),
+		OperationID: strings.Repeat("b", 32),
+		DeploymentID: "deployment-test",
+		MasterNodeID: "master-test",
+		CreatedAt: now,
+		ExpiresAt: now.Add(time.Hour),
+	}
+	if _, err := bindSetupPKIBootstrapStartToCapability(event, capability, target); err == nil {
+		t.Fatal("start event bound to a different operation was accepted")
 	}
 }
 
