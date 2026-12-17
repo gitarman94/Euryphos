@@ -413,12 +413,13 @@ func TestInitialSetupPKICRLAuditIsRestrictedReplaySafeAndCentral(t *testing.T) {
 	if response := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", token, reconciled); response.Code != http.StatusConflict {
 		t.Fatalf("completed capability accepted an extra phase status=%d want=409", response.Code)
 	}
-	// A successful initial-CRL bootstrap is terminal: even a fresh privileged
-	// proof cannot mint another initial capability for this deployment.
+	// A completed operation cannot be authorized by recycling its old
+	// bearer capability as a root-helper proof. Exact duplicate receipt replay
+	// after a crash is covered separately using a fresh root-generated proof.
 	completedRetry := initialSetupTestCapabilityRequest(operationID)
 	completedRetry.ProofToken = token
-	if response := callInitialSetupCapability(handler, "127.0.0.1:50222", completedRetry); response.Code != http.StatusConflict {
-		t.Fatalf("completed deployment accepted a replacement initial-CRL capability: status=%d", response.Code)
+	if response := callInitialSetupCapability(handler, "127.0.0.1:50222", completedRetry); response.Code != http.StatusUnauthorized {
+		t.Fatalf("completed deployment accepted its old bearer capability as a fresh root-helper proof: status=%d", response.Code)
 	}
 	var receiptCount, auditCount int
 	if err := db.QueryRow("SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id=?", operationID).Scan(&receiptCount); err != nil {
