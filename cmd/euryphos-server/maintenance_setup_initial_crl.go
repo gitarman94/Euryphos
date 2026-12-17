@@ -197,8 +197,8 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 	}
 	defer tx.Rollback()
 	var users int
-	if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM users").Scan(&users); err != nil || users != 0 {
-		write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_requires_no_administrator"})
+	if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM users").Scan(&users); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_unavailable"})
 		return
 	}
 
@@ -261,8 +261,15 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 			return
 		}
 		reauthorized = true
+		if users != 0 && !replayOnly {
+			write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_requires_no_administrator"})
+			return
+		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_unavailable"})
+		return
+	} else if users != 0 {
+		write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_requires_no_administrator"})
 		return
 	}
 
