@@ -228,3 +228,54 @@ func TestValidateSetupPKIBootstrapProofBindsVerifiedSSHOperationAndExpiry(t *tes
 		})
 	}
 }
+
+func TestParseInitialSetupCapabilityResponse(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		body := []byte(`{"status":"issued"}`)
+		response := append(append([]byte(nil), body...), []byte("EURYPHOS_HTTP_STATUS:201")...)
+		got, err := parseInitialSetupCapabilityResponse(response)
+		if err != nil {
+			t.Fatalf("successful response rejected: %v", err)
+		}
+		if string(got) != string(body) {
+			t.Fatalf("response body=%q want=%q", got, body)
+		}
+	})
+
+	t.Run("safe Master error identifier", func(t *testing.T) {
+		body := []byte(`{"error":"initial_setup_pki_audit_operation_requires_reconciliation"}`)
+		response := append(append([]byte(nil), body...), []byte("EURYPHOS_HTTP_STATUS:409")...)
+		_, err := parseInitialSetupCapabilityResponse(response)
+		if err == nil || !strings.Contains(err.Error(), "HTTP 409") ||
+			!strings.Contains(err.Error(), "initial_setup_pki_audit_operation_requires_reconciliation") {
+			t.Fatalf("expected bounded Master error identifier, got %v", err)
+		}
+		if strings.Contains(err.Error(), string(body)) || strings.Contains(err.Error(), "proof_token") {
+			t.Fatalf("Master response body leaked into diagnostic: %v", err)
+		}
+	})
+
+	t.Run("untrusted body is not surfaced", func(t *testing.T) {
+		body := []byte(`{"error":"invalid code","proof_token":"do-not-log-this"}`)
+		response := append(append([]byte(nil), body...), []byte("EURYPHOS_HTTP_STATUS:409")...)
+		_, err := parseInitialSetupCapabilityResponse(response)
+		if err == nil || !strings.Contains(err.Error(), "HTTP 409") {
+			t.Fatalf("expected generic HTTP rejection, got %v", err)
+		}
+		if strings.Contains(err.Error(), "do-not-log-this") || strings.Contains(err.Error(), string(body)) {
+			t.Fatalf("untrusted Master response body leaked into diagnostic: %v", err)
+		}
+	})
+
+	t.Run("missing or malformed status", func(t *testing.T) {
+		for _, response := range [][]byte{
+			[]byte(`{"status":"issued"}`),
+			[]byte("bodyEURYPHOS_HTTP_STATUS:not-a-status"),
+			[]byte("bodyEURYPHOS_HTTP_STATUS:99"),
+		} {
+			if _, err := parseInitialSetupCapabilityResponse(response); err == nil {
+				t.Fatalf("malformed response %q was accepted", response)
+			}
+		}
+	})
+}
