@@ -56,6 +56,8 @@ func TestRemoteMasterHTTPSBearerCommandKeepsCredentialOutOfArguments(t *testing.
 		"authorization_mode_value=$((0$authorization_mode))",
 		"authorization_mode_value & 0022",
 		"authorization_mode_value & 01000",
+		"if [ $((authorization_mode_value & 0022)) -ne 0 ] && [ $((authorization_mode_value & 01000)) -eq 0 ]; then",
+		"*[!0-7]*) echo \"Invalid HTTPS authorization directory permissions\" >&2; exit 54 ;;",
 		"HTTPS authorization directory is writable without sticky protection",
 		"authorization_file=\"$(mktemp /dev/shm/euryphos-authorization.XXXXXX)\"",
 		"chmod 0600 \"$authorization_file\"",
