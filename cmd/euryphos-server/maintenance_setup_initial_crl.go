@@ -7,9 +7,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os/user"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gitarman94/euryphos/internal/pki"
 )
 
 const initialSetupPKICRLBootstrapTTL = 8 * time.Hour
@@ -21,6 +25,7 @@ type initialSetupPKICRLBootstrapRequest struct {
 	OperationID        string `json:"operation_id"`
 	TargetHost         string `json:"target_host"`
 	HostKeyFingerprint string `json:"host_key_fingerprint"`
+	ProofToken          string `json:"proof_token"`
 }
 
 // initialSetupPKICRLTargetMatchesManifest binds the asserted SSH target to
@@ -45,13 +50,47 @@ func initialSetupPKICRLTargetMatchesManifest(manifest deploymentManifest, target
 	return false
 }
 
+// consumeInitialSetupPKICRLBootstrapProof verifies and atomically consumes the
+// short-lived proof created by the root PKI helper over Setup's verified SSH
+// session. The fixed production path is root-owned; tests inject a private
+// temporary directory with the current test UID/GID.
+func (s *Server) consumeInitialSetupPKICRLBootstrapProof(input initialSetupPKICRLBootstrapRequest, now time.Time) error {
+	directory := pki.SetupBootstrapProofDirectory
+	ownerUID := uint32(0)
+	serviceGID := uint32(0)
+	if s != nil && s.initialSetupBootstrapProofDirectory != "" {
+		directory = s.initialSetupBootstrapProofDirectory
+		ownerUID = s.initialSetupBootstrapProofOwnerUID
+		serviceGID = s.initialSetupBootstrapProofServiceGID
+	} else {
+		group, err := user.LookupGroup("euryphos")
+		if err != nil {
+			return errors.New("the Euryphos service group is unavailable for initial Setup proof verification")
+		}
+		gid, err := strconv.ParseUint(group.Gid, 10, 32)
+		if err != nil {
+			return errors.New("the Euryphos service group has an invalid numeric ID")
+		}
+		serviceGID = uint32(gid)
+	}
+	if err := pki.ConsumeSetupBootstrapProofAt(
+		directory, ownerUID, serviceGID, input.ProofToken,
+		input.OperationID, input.TargetHost, input.HostKeyFingerprint, now,
+	); err != nil {
+		return errors.New("initial Setup CRL bootstrap proof is missing, expired, mismatched or already consumed")
+	}
+	return nil
+}
+
 // createInitialSetupPKICRLBootstrapCapability issues a one-operation audit
 // capability only while the deployment has no administrator. The capability
 // is bound to the manifest, Setup SSH target, host-key fingerprint and exact
 // initial-CRL operation; it cannot authorize general Maintenance actions.
 func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWriter, r *http.Request) {
+	// This source check is defense in depth only. It is not SSH authentication;
+	// the one-time root-helper proof below is the authorization boundary.
 	if !localHostRequest(r) {
-		write(w, http.StatusForbidden, response{"error": "initial_setup_pki_capability_requires_verified_ssh_loopback"})
+		write(w, http.StatusForbidden, response{"error": "initial_setup_pki_capability_requires_local_request"})
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 4097))
@@ -80,15 +119,6 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 		write(w, http.StatusConflict, response{"error": "initial_setup_pki_target_does_not_match_master_manifest"})
 		return
 	}
-	code, err := newMaintenanceSetupHandoffCode()
-	if err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_generation_failed"})
-		return
-	}
-	now := time.Now().UTC()
-	createdAt := now.Format(time.RFC3339Nano)
-	expiresText := now.Add(initialSetupPKICRLBootstrapTTL).Format(time.RFC3339Nano)
-
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_unavailable"})
@@ -103,20 +133,25 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 
 	var priorOperationID, priorExpires string
 	var priorCompleted sql.NullString
+	now := time.Now().UTC()
+	var priorOperationID, priorExpires string
+	var priorCompleted sql.NullString
 	err = tx.QueryRowContext(r.Context(), "SELECT operation_id,expires_at,completed_at FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?",
 		manifest.DeploymentID).Scan(&priorOperationID, &priorExpires, &priorCompleted)
 	if err == nil {
-		if !priorCompleted.Valid || priorCompleted.String == "" {
-			priorExpiry, parseErr := time.Parse(time.RFC3339Nano, priorExpires)
-			if parseErr != nil || now.Before(priorExpiry) {
-				write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_already_active"})
-				return
-			}
-			var receipts int
-			if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id=?", priorOperationID).Scan(&receipts); err != nil || receipts != 0 {
-				write(w, http.StatusConflict, response{"error": "initial_setup_pki_audit_operation_requires_reconciliation"})
-				return
-			}
+		if priorCompleted.Valid && priorCompleted.String != "" {
+			write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_already_completed"})
+			return
+		}
+		priorExpiry, parseErr := time.Parse(time.RFC3339Nano, priorExpires)
+		if parseErr != nil || now.Before(priorExpiry) {
+			write(w, http.StatusConflict, response{"error": "initial_setup_pki_capability_already_active"})
+			return
+		}
+		var receipts int
+		if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id=?", priorOperationID).Scan(&receipts); err != nil || receipts != 0 {
+			write(w, http.StatusConflict, response{"error": "initial_setup_pki_audit_operation_requires_reconciliation"})
+			return
 		}
 		if _, err := tx.ExecContext(r.Context(), "DELETE FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?", manifest.DeploymentID); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_unavailable"})
@@ -126,6 +161,19 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 		write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_unavailable"})
 		return
 	}
+	// Consume the privileged proof only after all non-destructive preconditions
+	// pass and before any bearer capability or audit row is minted.
+	if err := s.consumeInitialSetupPKICRLBootstrapProof(input, now); err != nil {
+		write(w, http.StatusUnauthorized, response{"error": "initial_setup_pki_proof_unavailable"})
+		return
+	}
+	code, err := newMaintenanceSetupHandoffCode()
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "initial_setup_pki_capability_generation_failed"})
+		return
+	}
+	createdAt := now.Format(time.RFC3339Nano)
+	expiresText := now.Add(initialSetupPKICRLBootstrapTTL).Format(time.RFC3339Nano)
 
 	if _, err := tx.ExecContext(r.Context(), "INSERT INTO setup_pki_bootstrap_crl_capabilities "+
 		"(deployment_id,token_hash,operation_id,master_node_id,target_host,host_key_fingerprint,created_at,expires_at) "+
