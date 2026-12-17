@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gitarman94/euryphos/internal/pki"
 )
 
 const initialSetupTestHostFingerprint = "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -29,9 +31,26 @@ func callInitialSetupCapability(handler http.Handler, remote string, input initi
 	return response
 }
 
-func issueInitialSetupCapability(t *testing.T, handler http.Handler, operationID string) string {
+func initialSetupRequestWithProof(t *testing.T, server *Server, operationID string) initialSetupPKICRLBootstrapRequest {
 	t.Helper()
-	response := callInitialSetupCapability(handler, "127.0.0.1:50222", initialSetupTestCapabilityRequest(operationID))
+	input := initialSetupTestCapabilityRequest(operationID)
+	proof, err := pki.CreateSetupBootstrapProofAt(
+		server.initialSetupBootstrapProofDirectory,
+		server.initialSetupBootstrapProofOwnerUID,
+		server.initialSetupBootstrapProofServiceGID,
+		input.OperationID, input.TargetHost, input.HostKeyFingerprint, time.Now().UTC(),
+	)
+	if err != nil {
+		t.Fatalf("create test initial-CRL proof: %v", err)
+	}
+	input.ProofToken = proof.Token
+	return input
+}
+
+func issueInitialSetupCapability(t *testing.T, server *Server, handler http.Handler, operationID string) string {
+	t.Helper()
+	input := initialSetupRequestWithProof(t, server, operationID)
+	response := callInitialSetupCapability(handler, "127.0.0.1:50222", input)
 	if response.Code != http.StatusCreated {
 		t.Fatalf("initial CRL capability status=%d: %s", response.Code, response.Body.String())
 	}
@@ -78,8 +97,8 @@ func submitInitialSetupCRLAudit(handler http.Handler, remote, token string, even
 	return response
 }
 
-func TestInitialSetupPKICRLBootstrapCapabilityIsLoopbackOnlyHashedAndSingleUse(t *testing.T) {
-	_, handler, db := setupHandoffTestServer(t)
+func TestInitialSetupPKICRLBootstrapCapabilityRequiresPrivilegedProofIsHashedAndSingleUse(t *testing.T) {
+	server, handler, db := setupHandoffTestServer(t)
 	defer db.Close()
 
 	input := initialSetupTestCapabilityRequest("0123456789abcdef0123456789abcdef")
@@ -87,7 +106,26 @@ func TestInitialSetupPKICRLBootstrapCapabilityIsLoopbackOnlyHashedAndSingleUse(t
 	if public.Code != http.StatusForbidden {
 		t.Fatalf("public capability issuance status=%d want=403", public.Code)
 	}
-	token := issueInitialSetupCapability(t, handler, input.OperationID)
+	localWithoutProof := callInitialSetupCapability(handler, "127.0.0.1:50222", input)
+	if localWithoutProof.Code != http.StatusUnauthorized {
+		t.Fatalf("loopback capability issuance without root-helper proof status=%d want=401", localWithoutProof.Code)
+	}
+
+	validInput := initialSetupRequestWithProof(t, server, input.OperationID)
+	response := callInitialSetupCapability(handler, "127.0.0.1:50222", validInput)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("initial CRL capability status=%d: %s", response.Code, response.Body.String())
+	}
+	var result map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	token, _ := result["token"].(string)
+	if !maintenanceSetupHandoffCodePattern.MatchString(token) ||
+		result["operation_id"] != input.OperationID || result["deployment_id"] != "deployment-test" ||
+		result["master_node_id"] != "master-test" {
+		t.Fatalf("Master returned an invalid or unbound capability: %+v", result)
+	}
 
 	var storedHash string
 	if err := db.QueryRow("SELECT token_hash FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?", "deployment-test").Scan(&storedHash); err != nil {
@@ -103,14 +141,22 @@ func TestInitialSetupPKICRLBootstrapCapabilityIsLoopbackOnlyHashedAndSingleUse(t
 	if issuanceAudit != 1 {
 		t.Fatalf("central capability issuance audit rows=%d want=1", issuanceAudit)
 	}
-	second := callInitialSetupCapability(handler, "127.0.0.1:50222", input)
+
+	// The same one-time proof cannot be replayed, even from loopback.
+	replay := callInitialSetupCapability(handler, "127.0.0.1:50222", validInput)
+	if replay.Code != http.StatusUnauthorized {
+		t.Fatalf("replayed initial-CRL proof status=%d want=401", replay.Code)
+	}
+	// A fresh proof still cannot create a second active capability.
+	secondInput := initialSetupRequestWithProof(t, server, input.OperationID)
+	second := callInitialSetupCapability(handler, "127.0.0.1:50222", secondInput)
 	if second.Code != http.StatusConflict {
 		t.Fatalf("second active capability issuance status=%d want=409", second.Code)
 	}
 }
 
 func TestInitialSetupPKICRLBootstrapCapabilityRequiresNoAdministratorAndMasterTarget(t *testing.T) {
-	_, handler, db := setupHandoffTestServer(t)
+	server, handler, db := setupHandoffTestServer(t)
 	defer db.Close()
 
 	wrongTarget := initialSetupTestCapabilityRequest("0123456789abcdef0123456789abcdef")
@@ -136,10 +182,10 @@ func TestInitialSetupPKICRLBootstrapCapabilityRequiresNoAdministratorAndMasterTa
 }
 
 func TestInitialSetupPKICRLAuditIsRestrictedReplaySafeAndCentral(t *testing.T) {
-	_, handler, db := setupHandoffTestServer(t)
+	server, handler, db := setupHandoffTestServer(t)
 	defer db.Close()
 	operationID := "0123456789abcdef0123456789abcdef"
-	token := issueInitialSetupCapability(t, handler, operationID)
+	token := issueInitialSetupCapability(t, server, handler, operationID)
 
 	start := initialSetupCRLAuditEvent(operationID, "started", "started")
 	first := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", token, start)
@@ -208,10 +254,10 @@ func TestInitialSetupPKICRLAuditIsRestrictedReplaySafeAndCentral(t *testing.T) {
 func TestInitialSetupPKICRLAuditAllowsReconciliationAfterUnknownResultOrLostResult(t *testing.T) {
 	for _, resultOutcome := range []string{"unknown", "missing"} {
 		t.Run(resultOutcome, func(t *testing.T) {
-			_, handler, db := setupHandoffTestServer(t)
+			server, handler, db := setupHandoffTestServer(t)
 			defer db.Close()
 			operationID := "0123456789abcdef0123456789abcdef"
-			token := issueInitialSetupCapability(t, handler, operationID)
+			token := issueInitialSetupCapability(t, server, handler, operationID)
 			start := initialSetupCRLAuditEvent(operationID, "started", "started")
 			if response := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", token, start); response.Code != http.StatusOK {
 				t.Fatalf("start receipt status=%d: %s", response.Code, response.Body.String())
@@ -239,9 +285,9 @@ func TestInitialSetupPKICRLAuditAllowsReconciliationAfterUnknownResultOrLostResu
 }
 
 func TestInitialSetupPKICRLAuditWriteFailureRollsBackReceipt(t *testing.T) {
-	_, handler, db := setupHandoffTestServer(t)
+	server, handler, db := setupHandoffTestServer(t)
 	defer db.Close()
-	token := issueInitialSetupCapability(t, handler, "0123456789abcdef0123456789abcdef")
+	token := issueInitialSetupCapability(t, server, handler, "0123456789abcdef0123456789abcdef")
 	if _, err := db.Exec("CREATE TRIGGER fail_initial_setup_pki_audit BEFORE INSERT ON audit_log "+
 		"WHEN NEW.event_type LIKE 'maintenance.setup.initial.pki.crl.initialization.%' "+
 		"BEGIN SELECT RAISE(FAIL,'injected audit failure'); END"); err != nil {
