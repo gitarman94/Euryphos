@@ -246,3 +246,97 @@ func TestSetupPKIBootstrapCRLAuditJournalAllowsOnlyUnknownResultReconciliation(t
 		t.Fatal("journal accepted mutation of a completed reconciliation event")
 	}
 }
+
+
+func TestSetupPKIBootstrapCRLAuditJournalAllowsDirectReconciliationAfterLostResult(t *testing.T) {
+	root := t.TempDir()
+	store, err := openSetupPKIBootstrapCRLAuditJournalStoreAt(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Nanosecond)
+	record := validSetupPKIBootstrapCRLAuditJournalRecord(now)
+	if err := store.upsert(record); err != nil {
+		t.Fatal(err)
+	}
+	record.State = "started"
+	record.UpdatedAt = now.Add(time.Second)
+	if err := store.upsert(record); err != nil {
+		t.Fatal(err)
+	}
+
+	// The CRL helper may finish durably while Setup is terminated before it
+	// journals or submits the result receipt. On restart, the verified CRL #1
+	// permits one direct reconciled-success event under the original operation.
+	reconciled := setupPKIAuditEvent{
+		EventID: setupPKIAuditEventID(record.OperationID, "reconciled"),
+		OperationID: record.OperationID, Phase: "reconciled", Action: "crl.initialization",
+		TargetHost: record.Target.Host, HostKeyFingerprint: record.Target.Fingerprint,
+		PriorCRLNumber: "0", ResultCRLNumber: "1",
+		OccurredAt: now.Add(2 * time.Second).Format(time.RFC3339Nano), Outcome: "success",
+	}
+	record.ResultEvent = &reconciled
+	record.State = "reconciliation_pending"
+	record.UpdatedAt = now.Add(2 * time.Second)
+	if err := store.upsert(record); err != nil {
+		t.Fatalf("direct lost-result reconciliation was rejected: %v", err)
+	}
+
+	// The accepted reconciliation must survive a process restart and then
+	// advance monotonically to completed without changing the event.
+	reopened, err := openSetupPKIBootstrapCRLAuditJournalStoreAt(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, found := reopened.get(record.OperationID)
+	if !found || recovered.State != "reconciliation_pending" ||
+		recovered.ResultEvent == nil || *recovered.ResultEvent != reconciled {
+		t.Fatal("direct lost-result reconciliation was not durably recovered")
+	}
+	recovered.State = "completed"
+	recovered.UpdatedAt = now.Add(3 * time.Second)
+	if err := reopened.upsert(recovered); err != nil {
+		t.Fatalf("complete the durably reconciled audit: %v", err)
+	}
+
+	// A direct reconciliation is not allowed before Master accepted the start
+	// receipt, nor when its claimed CRL number is not a positive decimal.
+	earlyRoot := t.TempDir()
+	early, err := openSetupPKIBootstrapCRLAuditJournalStoreAt(earlyRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlyRecord := validSetupPKIBootstrapCRLAuditJournalRecord(now)
+	if err := early.upsert(earlyRecord); err != nil {
+		t.Fatal(err)
+	}
+	earlyRecord.ResultEvent = &reconciled
+	earlyRecord.State = "reconciliation_pending"
+	earlyRecord.UpdatedAt = now.Add(2 * time.Second)
+	if err := early.upsert(earlyRecord); err == nil {
+		t.Fatal("journal accepted direct reconciliation before the start receipt")
+	}
+
+	invalidRoot := t.TempDir()
+	invalid, err := openSetupPKIBootstrapCRLAuditJournalStoreAt(invalidRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidRecord := validSetupPKIBootstrapCRLAuditJournalRecord(now)
+	if err := invalid.upsert(invalidRecord); err != nil {
+		t.Fatal(err)
+	}
+	invalidRecord.State = "started"
+	invalidRecord.UpdatedAt = now.Add(time.Second)
+	if err := invalid.upsert(invalidRecord); err != nil {
+		t.Fatal(err)
+	}
+	invalidReconciliation := reconciled
+	invalidReconciliation.ResultCRLNumber = "0"
+	invalidRecord.ResultEvent = &invalidReconciliation
+	invalidRecord.State = "reconciliation_pending"
+	invalidRecord.UpdatedAt = now.Add(2 * time.Second)
+	if err := invalid.upsert(invalidRecord); err == nil {
+		t.Fatal("journal accepted lost-result reconciliation without a positive CRL number")
+	}
+}
