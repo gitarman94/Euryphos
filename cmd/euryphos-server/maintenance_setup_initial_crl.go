@@ -180,8 +180,7 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 	input.HostKeyFingerprint = strings.TrimSpace(input.HostKeyFingerprint)
 	if !maintenancePKIAuditOperationPattern.MatchString(input.OperationID) ||
 		!initialSetupPKIHostPattern.MatchString(input.TargetHost) ||
-		!initialSetupPKIHostKeyFingerprintPattern.MatchString(input.HostKeyFingerprint) ||
-		!maintenanceSetupHandoffCodePattern.MatchString(input.ProofToken) {
+		!initialSetupPKIHostKeyFingerprintPattern.MatchString(input.HostKeyFingerprint) {
 		write(w, http.StatusBadRequest, response{"error": "invalid_initial_setup_pki_capability_binding"})
 		return
 	}
@@ -322,7 +321,11 @@ func (s *Server) createInitialSetupPKICRLBootstrapCapability(w http.ResponseWrit
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	write(w, http.StatusOK, response{
+	statusCode := http.StatusCreated
+	if reauthorized {
+		statusCode = http.StatusOK
+	}
+	write(w, statusCode, response{
 		"status": "issued", "token": input.ProofToken, "operation_id": input.OperationID,
 		"deployment_id": manifest.DeploymentID, "master_node_id": manifest.MasterNodeID,
 		"created_at": createdAt, "expires_at": expiresText, "duplicate": false,
