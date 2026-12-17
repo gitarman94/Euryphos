@@ -208,6 +208,32 @@ func TestInitialSetupPKICRLBootstrapCapabilityRequiresNoAdministratorAndMasterTa
 	}
 }
 
+func TestInitialSetupPKICRLBootstrapCapabilityCannotRotateAfterAuditStarts(t *testing.T) {
+	server, handler, db := setupHandoffTestServer(t)
+	defer db.Close()
+	operationID := "0123456789abcdef0123456789abcdef"
+	token := issueInitialSetupCapability(t, server, handler, operationID)
+	started := initialSetupCRLAuditEvent(operationID, "started", "started")
+	if response := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", token, started); response.Code != http.StatusOK {
+		t.Fatalf("initial audit start status=%d: %s", response.Code, response.Body.String())
+	}
+	freshProof := initialSetupRequestWithProof(t, server, "fedcba9876543210fedcba9876543210")
+	response := callInitialSetupCapability(handler, "127.0.0.1:50222", freshProof)
+	if response.Code != http.StatusConflict {
+		t.Fatalf("capability was rotated after an audit receipt was recorded: status=%d body=%s", response.Code, response.Body.String())
+	}
+	var capabilityRows, issuanceAuditRows int
+	if err := db.QueryRow("SELECT count(*) FROM setup_pki_bootstrap_crl_capabilities WHERE deployment_id=?", "deployment-test").Scan(&capabilityRows); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='maintenance.setup.initial_pki_crl_capability.issued'").Scan(&issuanceAuditRows); err != nil {
+		t.Fatal(err)
+	}
+	if capabilityRows != 1 || issuanceAuditRows != 1 {
+		t.Fatalf("started operation was changed: capability rows=%d issuance audits=%d", capabilityRows, issuanceAuditRows)
+	}
+}
+
 func TestInitialSetupPKICRLAuditIsRestrictedReplaySafeAndCentral(t *testing.T) {
 	server, handler, db := setupHandoffTestServer(t)
 	defer db.Close()
@@ -262,6 +288,12 @@ func TestInitialSetupPKICRLAuditIsRestrictedReplaySafeAndCentral(t *testing.T) {
 	reconciled := initialSetupCRLAuditEvent(operationID, "reconciled", "success")
 	if response := submitInitialSetupCRLAudit(handler, "127.0.0.1:50223", token, reconciled); response.Code != http.StatusConflict {
 		t.Fatalf("completed capability accepted an extra phase status=%d want=409", response.Code)
+	}
+	// A successful initial-CRL bootstrap is terminal: even a fresh privileged
+	// proof cannot mint another initial capability for this deployment.
+	completedRetry := initialSetupRequestWithProof(t, server, operationID)
+	if response := callInitialSetupCapability(handler, "127.0.0.1:50222", completedRetry); response.Code != http.StatusConflict {
+		t.Fatalf("completed deployment accepted a replacement initial-CRL capability: status=%d", response.Code)
 	}
 	var receiptCount, auditCount int
 	if err := db.QueryRow("SELECT count(*) FROM setup_pki_audit_receipts WHERE operation_id=?", operationID).Scan(&receiptCount); err != nil {
