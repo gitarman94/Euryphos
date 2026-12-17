@@ -72,6 +72,10 @@ type Server struct {
 	deviceMTLSCacheUntil          time.Time
 	deviceMTLSCachedIssuerPEM     []byte
 	deviceMTLSCachedCRLPEM        []byte
+	// Test-only protected proof-store override; production uses the fixed root-owned /run path.
+	initialSetupBootstrapProofDirectory string
+	initialSetupBootstrapProofOwnerUID uint32
+	initialSetupBootstrapProofServiceGID uint32
 }
 
 type response map[string]any
