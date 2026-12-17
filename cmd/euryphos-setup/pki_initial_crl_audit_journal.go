@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -381,6 +382,13 @@ func (s *setupPKIBootstrapCRLAuditJournalStore) persistLocked(records []setupPKI
 	}
 	if err := os.Rename(tempPath, s.path); err != nil {
 		return fmt.Errorf("publish initial-CRL audit journal atomically: %w", err)
+	}
+	// Windows' os.Rename uses the platform's replace/write-through rename
+	// operation; opening a directory and calling File.Sync is not supported
+	// consistently there. On POSIX, sync the containing directory so the
+	// atomic rename survives a workstation process/OS restart.
+	if runtime.GOOS == "windows" {
+		return nil
 	}
 	dir, err := os.Open(s.dir)
 	if err != nil {

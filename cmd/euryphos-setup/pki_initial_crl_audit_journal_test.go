@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -43,16 +44,18 @@ func TestSetupPKIBootstrapCRLAuditJournalPersistsOnlyNonSecretBoundState(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
-		t.Fatalf("journal permissions=%04o, want 0600", info.Mode().Perm())
-	}
-	for _, dir := range []string{filepath.Dir(filepath.Dir(path)), filepath.Dir(path)} {
-		info, err := os.Stat(dir)
-		if err != nil {
-			t.Fatal(err)
+	if runtime.GOOS != "windows" {
+		if info.Mode().Perm() != 0600 {
+			t.Fatalf("journal permissions=%04o, want 0600", info.Mode().Perm())
 		}
-		if info.Mode().Perm() != 0700 {
-			t.Fatalf("journal directory %q permissions=%04o, want 0700", dir, info.Mode().Perm())
+		for _, dir := range []string{filepath.Dir(filepath.Dir(path)), filepath.Dir(path)} {
+			info, err := os.Stat(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm() != 0700 {
+				t.Fatalf("journal directory %q permissions=%04o, want 0700", dir, info.Mode().Perm())
+			}
 		}
 	}
 	data, err := os.ReadFile(path)
