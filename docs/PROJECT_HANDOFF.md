@@ -14,7 +14,7 @@
 ## Immediate priority — P0-A installer proof/qualification
 
 **Active implementation:** [Server PR #192](https://github.com/gitarman94/Euryphos/pull/192), branch `p0a-installer-serialization`, stacked on Setup/PQC PR #190.  
-**Current PR source/test head:** `3dfaf432c60606372bc0a4f136adedd825b73e40`.  
+**Current PR source/test head:** `f096ac797161c6616beb95a5e03afa47a74cfd89`.  
 **Base:** PR #190 source/test head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`. PR #192 is mergeable but draft/open; neither PR is merged.
 
 The pre-admin initial-CRL authorization chain is now present on PR #192. Setup obtains a short-lived, operation/host/SSH-fingerprint-bound proof from the root PKI helper over the verified SSH connection. Setup passes that proof to Master over the SSH-tunneled, CA-verified HTTPS channel; Master consumes it before issuing a narrowly scoped initial-CRL audit capability. The capability is limited to initial CRL initialization and does not authorize refresh or revocation. Proof storage keeps only the token digest, uses protected no-follow filesystem operations, refuses to replace an active proof, permits same-binding replacement after expiry, and serializes create/reissue/consume with an exclusive directory lock.
@@ -22,9 +22,11 @@ The pre-admin initial-CRL authorization chain is now present on PR #192. Setup o
 The Setup-over-SSH Debian 13 integration has been extended to simulate a missing CRL only inside the explicitly marked disposable container. It invokes the real Setup recovery path and checks CRL #1, central start/result receipts, capability completion and cleanup of the consumed proof file.
 
 **Current exact-head CI:**
-- PR Go validation [#50045104164](https://github.com/gitarman94/Euryphos/actions/runs/50045104164) and push Go validation [#50045095087](https://github.com/gitarman94/Euryphos/actions/runs/50045095087) are in progress. Go tests, vet, supply-chain and the majority of source/build guards have passed in the PR workflow; packaging and OpenSSH interoperability are still running.
-- Paired live NATS Server/Agent certificate lifecycle integration [#50045104154](https://github.com/gitarman94/Euryphos/actions/runs/50045104154) passed against the current Agent main. Agent source/runtime is unchanged and remains SSH-free.
+- PR Go validation [#50048800729](https://github.com/gitarman94/Euryphos/actions/runs/50048800729) and push Go validation [#50048791196](https://github.com/gitarman94/Euryphos/actions/runs/50048791196) are running on the current head. Supply-chain is green; Go tests, vet, packaging, OpenSSH and privileged Debian 13 Setup qualification are in progress.
+- Paired live NATS Server/Agent certificate lifecycle integration [#50048800590](https://github.com/gitarman94/Euryphos/actions/runs/50048800590) passed against current Agent main. Agent source/runtime is unchanged and remains SSH-free.
 - The previous full 11-job PR/push pass on head `6f43029772417b679976e5c1...` predates the latest proof retry/locking and end-to-end fallback test changes. Treat it as historical evidence, not validation of current head.
+
+**Current diagnostic fix:** the prior Setup-over-SSH test returned a generic HTTP 503 when Master rejected the initial-CRL start receipt. The Setup client now reads the HTTP status and only a strictly whitelisted, bounded Master `error` identifier; it does not log/copy the response body or bearer token. The current exact-head integration is running to identify the remaining Master-side rejection. Do not infer success from the earlier NATS or source-validation jobs.
 
 **Recovery limitation still open:** the exceptional initial-CRL audit state and bearer capability are currently held in Setup process memory. If Setup exits after Master accepts the audit start but before the result/reconciliation receipt, a restarted Setup cannot yet recover that token/state. Master refuses a new capability for a different operation once receipts exist, so the state remains fail-closed but its audit may remain pending. Normal first install creates CRL #1 in the journaled intermediate-install transaction and does not use this fallback. Implement same-operation restart re-authorization/reconciliation with a fresh root-helper proof before claiming process-interruption recovery for this exceptional path.
 
