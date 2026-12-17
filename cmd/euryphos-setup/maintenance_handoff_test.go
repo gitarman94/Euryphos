@@ -64,11 +64,11 @@ func TestRemoteMasterHTTPSBearerCommandKeepsCredentialOutOfArguments(t *testing.
 		}
 	}
 	ordered := []string{
-		"authorization_fs=\\\"$(stat -f -c %T /dev/shm 2>/dev/null)\\\"",
-		"[ \\\"$authorization_fs\\\" = \\\"tmpfs\\\" ]",
-		"authorization_owner=\\\"$(stat -c %u /dev/shm 2>/dev/null)\\\"",
-		"[ \\\"$authorization_owner\\\" = \\\"0\\\" ]",
-		"authorization_file=\\\"$(mktemp /dev/shm/euryphos-authorization.XXXXXX)\\\"",
+		"authorization_fs=\"$(stat -f -c %T /dev/shm 2>/dev/null)\"",
+		"[ \"$authorization_fs\" = \"tmpfs\" ]",
+		"authorization_owner=\"$(stat -c %u /dev/shm 2>/dev/null)\"",
+		"[ \"$authorization_owner\" = \"0\" ]",
+		"authorization_file=\"$(mktemp /dev/shm/euryphos-authorization.XXXXXX)\"",
 	}
 	last := -1
 	for _, fragment := range ordered {
