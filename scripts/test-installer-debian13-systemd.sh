@@ -45,6 +45,11 @@ NO_COLOR=1 \
 [[ "$(cat /opt/euryphos/current/VERSION)" == "main-${EURYPHOS_SOURCE_SHA:0:12}" ]] || fail "installed release does not identify the pinned source commit"
 [[ -s /var/lib/euryphos/deployment/manifest.json ]] || fail "the deployment manifest was not created"
 jq -e '.profile == "single-node-sqlite"' /var/lib/euryphos/deployment/manifest.json >/dev/null || fail "manifest does not describe the supported single-node SQLite profile"
+jq -e --arg address "$BIND_IP" '
+  . as $manifest
+  | any(.nodes[]; .id == $manifest.master_node_id and ((.addresses // []) | index($address) != null))
+' /var/lib/euryphos/deployment/manifest.json >/dev/null ||
+  fail "deployment manifest omitted the exact configured Master management IPv4 address"
 
 systemctl is-active --quiet euryphos.service || fail "Master systemd service is not active"
 systemctl is-enabled --quiet euryphos.service || fail "Master systemd service is not enabled"
