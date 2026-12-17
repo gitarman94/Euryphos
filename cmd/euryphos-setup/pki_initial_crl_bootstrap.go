@@ -32,7 +32,7 @@ type setupPKIBootstrapCRLCapability struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 	Duplicate    bool      `json:"duplicate"`
 	Reauthorized bool     `json:"reauthorized,omitempty"`
-	ReplayOnly   bool      `json:"replay_only,omitempty"
+	ReplayOnly   bool      `json:"replay_only,omitempty"`
 }
 
 type setupPKIBootstrapCRLAuditState struct {
