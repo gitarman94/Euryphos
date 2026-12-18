@@ -11,12 +11,14 @@
 | Area | Current state |
 |---|---|
 | Product maturity | Early development; not production-ready. |
-| Supported deployment | Master + local SQLite + co-located NATS. NATS is mandatory. Remote SQL/broker placement and HA are not supported by Setup yet. |
+| Supported deployment | Master + local SQLite + co-located mandatory NATS. Remote SQL/broker placement and HA are not supported by Setup yet. |
 | Agent control plane | Authenticated per-device NATS/WSS/TLS on TCP 443; no Agent HTTPS fallback. Paired lifecycle/CRL control paths are NATS-based. |
-| First-install | P0-A remains on draft/open PR #192. Current source/test head `d42bdca51650ea5c36f4ef2473eb8282226a26bc`: push Go [#50135174865](https://github.com/gitarman94/Euryphos/actions/runs/50135174865) and PR Go [#50135184235](https://github.com/gitarman94/Euryphos/actions/runs/50135184235) passed all 11 jobs; paired live Agent/NATS [#50135184197](https://github.com/gitarman94/Euryphos/actions/runs/50135184197) passed. Corrected SSH-loss recovery passed: PR artifact [17153937408](https://github.com/gitarman94/Euryphos/actions/runs/50135184235/artifacts/17153937408) confirms active-installer refusal, bounded process-exit wait, exact-host reconnect and read-only retry; push artifact [17154606268](https://github.com/gitarman94/Euryphos/actions/runs/50135174865/artifacts/17154606268) independently confirms transport-loss quarantine/reconnect/read-only recovery. These are privileged Debian 13/systemd container CI results only. Independent review, explicit DRAFT runbook approval, owner-workstation trust/reconnect and #22 full-system Debian 13/systemd/SELinux-Enforcing VM/bare-metal + actual reboot qualification remain open; #53 remains blocked by #22. |
-| PQC | Owner-approved mandatory hybrid TLS policy. Gate 0 remains open; Gate 1 is blocked. See [CRYPTO_TRANSPORT_PROFILE.md](CRYPTO_TRANSPORT_PROFILE.md). |
-| Product foundations | Inventory, groups, typed objects, Job-backed execution, audit, SQLite and PKI foundations are implemented to varying maturity. See P0/P1–P9. |
-| Outstanding release gates | Debian 13/systemd/SELinux host qualification, #22 → #53, #173 transport cleanup, #107 CRL policy/host tests, Windows-native lifecycle, other Linux distributions and measured fleet capacity. |
+| First-install / P0-A | PR #192 remains open/draft/unmerged and is stacked on PR #190. Current source/test head bd02c3e719213ed69a6fe1c5615c7a5058247678 is based on the exact current #190 head d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e. Push #50176016005, PR #50176024305 (23/23 checks), and paired live NATS #50176022914 all passed. Current-head artifacts record direct install, Setup-over-OpenSSH 10.6p1 with CRL/restart reconciliation, and separate SSH-loss quarantine/reconnect/read-only recovery. These are privileged Debian 13/systemd container CI results only. |
+| Latest security increment | Scoped Setup HTTPS bearers are carried over verified SSH stdin; storage requires verified root-owned tmpfs at /dev/shm, rejects unsafe permissions, uses a 0600 one-operation curl config file and cleanup. Current source/test head includes the regression assertions; exact-head CI passed. |
+| Open P0-A gates | Independent review of #190/#192; explicit DRAFT runbook approval; owner-workstation trust import/removal and Setup restart/reconnect; full-system Debian 13/systemd VM/bare-metal acceptance with SELinux Enforcing, failure/rollback/interruption and actual reboot/recovery. |
+| Dependency | Server #22 remains open and blocks Agent enrollment #53. Keep #53 blocked until full-system #22 passes. |
+| PQC | Owner-approved mandatory hybrid TLS policy. Gate 0 remains open; Gate 1 is blocked. See CRYPTO_TRANSPORT_PROFILE.md. |
+| Other outstanding work | #173 transport cleanup, #107 CRL freshness/session decisions and host evidence, Windows-native lifecycle, other Linux distribution qualification and measured fleet capacity. |
 
 The table is a status index, not a substitute for the active work queue or owning acceptance criteria.
 
@@ -24,79 +26,47 @@ The table is a status index, not a substitute for the active work queue or ownin
 
 This backlog is the canonical active to-do list across the Server and Agent repositories. Keep it synchronized with code and GitHub as work proceeds.
 
-1. Every implementation PR updates the quick read, its owning P-section and the current active work queue in the same change. For cross-repository work, update both repositories' handoff documentation and link the paired PRs.
-2. Keep only unfinished acceptance criteria in the active queue. Once a feature is merged and its required tests pass, remove it from the active to-do list and record it in the concise implemented baseline/current checkpoint with the merge PR, commit and evidence level. Do not leave completed items labelled remaining or current.
-3. A PR being open, draft, or CI-in-progress is not completion. State exactly what has passed, what is still running, and what evidence is still required. Merge-dependent items remain active until all paired changes are on main.
-4. Distinguish CI evidence from disposable Debian 13/systemd/Proxmox and native Windows host qualification. Never move a host-qualification item to completed based on hosted CI alone.
-5. Before ending each work increment, update the related GitHub issue with changed scope, PR/commit links, validation results, open gaps and the next concrete task. Update the regression inventory (#108) when a new regression boundary is added.
-6. Keep docs/PROJECT_HANDOFF.md limited to current architecture boundaries, actual main/PR state and the next work order. The backlog owns the long-running to-do list; do not create competing TODO documents.
+1. Every implementation PR updates the quick read, its owning P-section and the active work queue in the same change. For cross-repository work, verify both repositories and update both handoffs when their source or dependency state changes.
+2. Keep only unfinished acceptance criteria in the active queue. Record completed features in the implemented baseline with the merge PR, commit and evidence level; an open/draft PR is not merged completion.
+3. State exact source/test SHA, PR base SHA, CI workflow results, pending workflows and evidence limits. Never attribute predecessor CI results to a newer source head.
+4. Distinguish CI evidence from disposable full-system Debian 13/systemd/SELinux host qualification, Proxmox LXC and native Windows/workstation testing.
+5. Before ending each increment, update the owning GitHub issue with scope, PR/commit links, validation, remaining gaps and next task. Update regression inventory #108 when a new regression boundary is added.
+6. Keep docs/PROJECT_HANDOFF.md limited to current architecture boundaries, exact repository/PR state and next work order. This backlog owns the long-running to-do list; do not create competing TODO documents.
 
-## START HERE — NEXT DEVELOPMENT SESSION (P0-A SECURITY BLOCKER)
+## START HERE — NEXT DEVELOPMENT SESSION (P0-A ACCEPTANCE GATES)
 
-**Immediate action:** the post-mutation/lost-result restart test and corrected SSH-loss bounded-wait/read-only-retry harness are now exact-head CI-passed on PR #192 head `d42bdca51650ea5c36f4ef2473eb8282226a26bc`. Proceed only with the remaining gates in dependency order: independent maintainer review of PRs #190/#192, explicit DRAFT runbook approval, owner-workstation trust/reconnect qualification, then Server #22 full-system Debian 13/systemd/SELinux-Enforcing VM or bare-metal qualification including failure/rollback/interruption and actual reboot/recovery. Do not infer full-system host acceptance from hosted CI or advance Agent #53 before #22.
+**Current source/test head:** bd02c3e719213ed69a6fe1c5615c7a5058247678.  
+**PR #192:** open/draft/unmerged, branch p0a-installer-serialization.  
+**Base:** exact PR #190 head d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e; PR #192 is not behind its base and GitHub reports mergeable.  
+**PR #190:** open/draft/unmerged; its source head d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e. No independent maintainer review is recorded for either PR.
 
-**Repository / branch:** `gitarman94/Euryphos`, branch `p0a-installer-serialization`, PR [#192](https://github.com/gitarman94/Euryphos/pull/192).  
-**Prior fully validated code/test head:** `84e7f45f43b3d92cd995f180544cc07f8197669e`.  
-**Post-mutation CRL recovery change:** `a058e956a2e1af40a5df4d5e98f7deae8ad0b4b2`; passed in exact-head PR workflow [#50130973579](https://github.com/gitarman94/Euryphos/actions/runs/50130973579), with paired NATS [#50130973648](https://github.com/gitarman94/Euryphos/actions/runs/50130973648) and retained Setup-over-SSH artifact [17153320922](https://github.com/gitarman94/Euryphos/actions/runs/50130973579/artifacts/17153320922).  
-**SSH-loss harness fix:** test-only commit `6654fb1f570ad635243c178802e2a1a97052162d` corrected the expected active-bootstrap HTTP 502 message; production fail-closed guard unchanged.  
-**Current exact-head validation:** at `d42bdca51650ea5c36f4ef2473eb8282226a26bc`, push Go [#50135174865](https://github.com/gitarman94/Euryphos/actions/runs/50135174865) and PR Go [#50135184235](https://github.com/gitarman94/Euryphos/actions/runs/50135184235) passed all 11 jobs; paired live Agent/NATS [#50135184197](https://github.com/gitarman94/Euryphos/actions/runs/50135184197) passed. PR SSH-loss artifact [17153937408](https://github.com/gitarman94/Euryphos/actions/runs/50135184235/artifacts/17153937408) confirms refusal while remote installer active, bounded 600-second process-exit wait, exact approved-host-fingerprint reconnect, retried read-only inspection and `disposition=clean`. Push SSH-loss artifact [17154606268](https://github.com/gitarman94/Euryphos/actions/runs/50135174865/artifacts/17154606268) confirms transport-loss quarantine, reconnect and read-only recovery; it does not log the intermediate refusal branch.  
-**Latest code/test revision with completed exact-head CI:** `d42bdca51650ea5c36f4ef2473eb8282226a26bc`. The documentation evidence synchronization was committed separately as `a76430396cf70aca34b122ecd9c78a3d4167413c`; it changes documentation only. **Base:** PR #190 head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`. PR #192 remains draft/open and unmerged; PR #190 remains draft/open and unmerged.
+### Current exact-head evidence — source/test head bd02c3e
 
-### Implemented and exact-head CI-qualified
+- Push Go validation [#50176016005](https://github.com/gitarman94/Euryphos/actions/runs/50176016005) — success.
+- PR Go validation [#50176024305](https://github.com/gitarman94/Euryphos/actions/runs/50176024305) — success, 23/23 check runs.
+- Paired live Agent/NATS [#50176022914](https://github.com/gitarman94/Euryphos/actions/runs/50176022914) — success using NATS Server v2.15.3 and Agent pin 1b9df1da2cb53c5b7c5364c900ab08d94a8e0cec.
+- Current PR artifacts: [direct install 17173190364](https://github.com/gitarman94/Euryphos/actions/runs/50176024305/artifacts/17173190364), [Setup-over-SSH 17172962391](https://github.com/gitarman94/Euryphos/actions/runs/50176024305/artifacts/17172962391), [SSH-loss recovery 17173321076](https://github.com/gitarman94/Euryphos/actions/runs/50176024305/artifacts/17173321076).
+- Direct install passed Master + SQLite + mandatory NATS provisioning, protected identities/files, manifest/CRL verification, exact NATS fingerprint activation, Master mTLS activation and readiness.
+- Setup-over-SSH passed with pinned OpenSSH 10.6p1 hybrid KEX and composite host/user signatures. It covered Setup-driven CA/intermediate and CRL #1 bootstrap, Setup termination after CRL mutation but before result receipt, exact-peer reconnect, read-only state inspection, fresh same-operation root-helper proof, audit reconciliation, activation interruption/recovery and first-admin gating.
+- Separate SSH-loss artifact records TCP transport loss during remote installation, durable retry quarantine, reconnect only to the approved host key and successful read-only recovery with disposition clean. The active installer process blocks inspection until it exits.
+- Exact Agent main is 85d62384a7e7c5d45b1cef7b16937199c82d4690. The integration is pinned to 1b9df1da2cb53c5b7c5364c900ab08d94a8e0cec; the six intervening Agent commits are handoff-doc-only, with no Agent source change. Agent main validation #50157917876 passed.
 
-- Setup persists a versioned initial-CRL audit journal in the private workstation configuration directory. It contains operation/deployment identity, SSH target/account/port, approved host-key fingerprint, timestamps and audit events only; it has no bearer-token field.
-- Journal writes use atomic replacement and file/directory sync on POSIX. Windows uses `MoveFileEx(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`; this does not constitute native Windows runtime qualification.
-- The root PKI helper atomically reissues a fresh proof only for the same operation, target and approved SSH fingerprint; the prior token digest is invalidated.
-- Setup reloads the journal, reconnects to the exact approved SSH peer, obtains a fresh proof and resumes the original start/result/reconciliation lifecycle. Master preserves operation creation time, rejects binding substitution, validates receipt order/identity, and permits replay-only post-admin authorization solely for exact prior receipts.
-- Journal state transitions are monotonic and event-immutable. The only result-event additions are an ordinary result after `started`, an `unknown result → reconciled success` transition, or a direct `started → reconciled success` transition after Setup verifies that the original target already holds valid empty CRL #1. The latter is limited to a positive CRL number and the same immutable operation/target binding. Master rejects duplicate phases and verifies the receipt table event ID equals the strict JSON payload event ID.
-- After Setup restarts, the primary operation journal marks the installed operation `interrupted`; Setup does not infer installed state from the CRL journal. The operator's explicit read-only **Inspect first-install outcome** endpoint verifies exact host/fingerprint, manifest, release, active Master service, HTTPS health and SQLite integrity before restoring installed state. The Debian integration uses this same endpoint before continuing.
-- The latest process-restart integration kills Setup after the real CRL helper durably creates CRL #1 but before Setup persists or submits its result receipt. On restart, it verifies the same operation/target, fresh root-proof rotation, current empty CRL #1 with the pending central start receipt, direct same-operation `reconciled` receipt submission and durable local journal completion. This new post-mutation scenario passed in exact-head PR Go [#50130973579](https://github.com/gitarman94/Euryphos/actions/runs/50130973579) and retained Setup-over-SSH artifact [17153320922](https://github.com/gitarman94/Euryphos/actions/runs/50130973579/artifacts/17153320922). The push artifact [17152262834](https://github.com/gitarman94/Euryphos/actions/runs/50130965247/artifacts/17152262834) also passes this scenario.
-- The SSH-loss integration drops the Setup-to-OpenSSH TCP connection during remote installation. Setup blocks blind retry, reconnects only to the exact approved SSH host key and completes read-only exact-target inspection with disposition `clean`; installation is not replayed.
-- The production Debian 13/systemd direct-installer transaction, Setup-over-verified-SSH activation, NATS/Master mTLS readiness, activation failure/recovery and first-admin gate all passed.
+### Security implementation now covered by current-head CI
 
-### Post-mutation lost-result recovery — passed in hosted CI on the prior tested head
+- The scoped bearer is framed on verified SSH stdin and is not embedded in a remote command or curl process arguments.
+- Before writing the curl authorization file, Setup verifies /dev/shm is a real non-symlink directory, filesystem type tmpfs, owner root and a valid safe mode. Group/world-writable mode is accepted only if sticky protection is present; invalid mode strings and unsafe writable-without-sticky directories fail closed.
+- A one-operation authorization file is created in /dev/shm, set to 0600, consumed by curl through --config and removed by the shared cleanup trap. The bearer shell variable is unset after writing.
+- Relevant implementation/test commits: 807b649f (root-owned tmpfs storage), 5c671a86 (test coverage), cdeddbcf (permission policy), bd02c3e (permission-policy test assertions).
 
-The tested PR head `540a89fdb2e6f9d8bd9274c6d489786c1187df51` passed PR Go validation [#50130973579](https://github.com/gitarman94/Euryphos/actions/runs/50130973579), including Debian 13/systemd direct install and Setup-over-verified-SSH integration; paired live NATS [#50130973648](https://github.com/gitarman94/Euryphos/actions/runs/50130973648) passed. Artifact [17153320922](https://github.com/gitarman94/Euryphos/actions/runs/50130973579/artifacts/17153320922) confirms that Setup was killed after CRL #1 was durably written and before the result receipt, then restarted with exact-host reconnect, read-only installed-state inspection, fresh same-operation root-proof authorization, direct `reconciled` receipt submission and completed journal/central receipt verification. Push Setup-over-SSH artifact [17152262834](https://github.com/gitarman94/Euryphos/actions/runs/50130965247/artifacts/17152262834) also passes this scenario.
+### Remaining acceptance gates — execute in dependency order
 
-### SSH-loss harness correction — passed in current-head hosted CI
+1. Independent maintainer review of PRs #190 and #192, covering destructive/serialization semantics, SSH/PKI proof and bearer handling, journal tamper/replay, recovery logic and operator procedure.
+2. Explicit independent approval of the DRAFT installer operator runbook. Do not authorize owner or production execution before approval.
+3. Owner-workstation browser trust import/removal, fingerprint verification, Setup restart/reconnect, PEM cleanup and journal recovery on the intended workstation OS.
+4. Server issue #22 full-system disposable Debian 13/systemd VM or bare-metal qualification with SELinux Enforcing, real services/accounts/protected files, activation failure/rollback/interruption and actual reboot/recovery. Hosted containers, isolated systemd fixture tests and Proxmox LXC do not satisfy this gate.
+5. Only after #22 passes, proceed to Agent enrollment #53. Agent remains SSH-free and has no HTTPS enrollment fallback.
 
-The first push attempt [#50130965247](https://github.com/gitarman94/Euryphos/actions/runs/50130965247) failed its separate SSH-loss read-only inspection assertion because the harness expected the obsolete phrase `installer process is still active`; the production guard correctly returns HTTP 502 with `Setup bootstrap script process is still active` while the remote bootstrap remains active. Test-only commit `6654fb1f570ad635243c178802e2a1a97052162d` corrected the predicate without changing production code or weakening the fail-closed inspection guard.
-
-Current PR #192 head `d42bdca51650ea5c36f4ef2473eb8282226a26bc` passed:
-- Push Go [#50135174865](https://github.com/gitarman94/Euryphos/actions/runs/50135174865) — all 11 jobs successful.
-- PR Go [#50135184235](https://github.com/gitarman94/Euryphos/actions/runs/50135184235) — all 11 jobs successful.
-- Paired live Agent/NATS integration [#50135184197](https://github.com/gitarman94/Euryphos/actions/runs/50135184197) — successful.
-
-Artifact inspection:
-- PR SSH-loss artifact [17153937408](https://github.com/gitarman94/Euryphos/actions/runs/50135184235/artifacts/17153937408) logs the expected active-installer HTTP 502 refusal, then successful bounded wait for the installer process to exit (600-second maximum), retry of read-only inspection, exact approved SSH fingerprint reconnect and final `disposition=clean`.
-- Push SSH-loss artifact [17154606268](https://github.com/gitarman94/Euryphos/actions/runs/50135174865/artifacts/17154606268) independently confirms TCP transport reset, durable retry quarantine, exact-host reconnect and read-only inspection; it does not log the intermediate active-installer refusal.
-- Retained direct-install and Setup-over-SSH artifacts: [push direct 17154301181](https://github.com/gitarman94/Euryphos/actions/runs/50135174865/artifacts/17154301181), [push Setup 17154940856](https://github.com/gitarman94/Euryphos/actions/runs/50135174865/artifacts/17154940856), [PR direct 17155246225](https://github.com/gitarman94/Euryphos/actions/runs/50135184235/artifacts/17155246225) and [PR Setup 17155355508](https://github.com/gitarman94/Euryphos/actions/runs/50135184235/artifacts/17155355508).
-
-**Disposition:** corrected SSH-loss integration passed at privileged Debian 13/systemd container CI level. This is not full-system VM/bare-metal or SELinux-Enforcing host qualification. Independent review of PRs #190/#192, DRAFT runbook approval, owner-workstation trust import/removal and Setup restart/reconnect, and #22 full-system Debian 13/systemd failure/rollback/interruption plus actual reboot/recovery remain pending. Keep #22 open and Agent #53 blocked by #22.
-
-### Exact-head evidence — 2026-12-17
-
-Validated docs-synchronized head `51b6183c` (code/test head `84e7f45f`):
-- Push Go validation [#50126912073](https://github.com/gitarman94/Euryphos/actions/runs/50126912073) — success.
-- PR Go validation [#50126926382](https://github.com/gitarman94/Euryphos/actions/runs/50126926382) — success.
-- Paired live NATS integration [#50126926330](https://github.com/gitarman94/Euryphos/actions/runs/50126926330) — success.
-- The Go workflows passed tests/vet, Linux release packaging, Server/PKI/Setup builds, Chromium/ML-DSA browser trust lifecycle, Setup cross-compilation, installer/deployment/systemd/SELinux fixture checks, supply-chain/SBOM/license/vulnerability checks, OpenSSH hybrid/composite interoperability and all seven minimal-image prerequisites.
-- Push retained artifacts: installer [17151405158](https://github.com/gitarman94/Euryphos/actions/runs/50126912073/artifacts/17151405158), Setup-over-SSH [17150476859](https://github.com/gitarman94/Euryphos/actions/runs/50126912073/artifacts/17150476859), SSH-loss [17149054671](https://github.com/gitarman94/Euryphos/actions/runs/50126912073/artifacts/17149054671), supply chain [17150147178](https://github.com/gitarman94/Euryphos/actions/runs/50126912073/artifacts/17150147178).
-- PR retained artifacts: installer [17150541506](https://github.com/gitarman94/Euryphos/actions/runs/50126926382/artifacts/17150541506), Setup-over-SSH [17148619931](https://github.com/gitarman94/Euryphos/actions/runs/50126926382/artifacts/17148619931), SSH-loss [17149114675](https://github.com/gitarman94/Euryphos/actions/runs/50126926382/artifacts/17149114675), supply chain [17148958964](https://github.com/gitarman94/Euryphos/actions/runs/50126926382/artifacts/17148958964).
-
-The hosted Debian test is a privileged systemd container. It is not a full Debian 13 VM/bare-metal host, does not validate SELinux Enforcing and does not perform an actual reboot.
-
-### Remaining acceptance gates and dependency order
-
-1. Independent maintainer review of PR #190 and stacked PR #192, including installer lock semantics, SSH/PKI boundaries, proof rotation, journal tamper/replay, restart recovery and activation failure/recovery.
-2. Explicit approval of the DRAFT installer operator runbook.
-3. Owner-workstation browser trust import/removal, fingerprint verification, Setup restart/reconnect and journal behavior on the intended workstation OS.
-4. Server issue [#22](https://github.com/gitarman94/Euryphos/issues/22): full-system Debian 13/systemd VM or bare-metal qualification with SELinux Enforcing, real service accounts/protected files, activation/failure/rollback/interruption and actual reboot/recovery. Containers, mocks and isolated systemd fixtures are not substitutes.
-5. Only after #22 passes, proceed to Agent enrollment [#53](https://github.com/gitarman94/Euryphos/issues/53). Agent remains SSH-free and must not add an HTTPS fallback.
-6. Keep PQC Gate 0 open and Gate 1 blocked until separate inventory, owner-disposition, trust, downgrade-rejection and installed-host acceptance criteria pass. Do not advance #171 topology, #173 compatibility retirement or #107 CRL-policy work ahead of these gates.
-
-PR #192 remains draft/open and neither stacked PR is merged. No native Windows runtime, full-system VM/bare-metal, SELinux-Enforcing, actual reboot, owner-workstation, independent-review or production-readiness claim is made.
-
+PR #192 and #190 remain draft/open/unmerged. No production readiness or host acceptance is claimed. Keep PQC Gate 0 open and Gate 1 blocked pending its separate criteria.
 
 ## P0 — Continuous source/spec audit and safe corrections (parallel workstream)
 
@@ -762,13 +732,19 @@ Server PR #190 uses hybrid KEX `mlkem768x25519-sha256` and composite ML-DSA-44/E
 
 This is upstream interoperability evidence only. Actual supported target daemon/key migration, workstation SSH-agent compatibility and rollback remain host qualification. Setup must not replace the target daemon or keys automatically. Agents never use SSH.
 
-## 2026-12-17 Setup bearer-storage hardening — exact-head validation pending
+## 2026-12-17 Setup bearer-storage hardening — current source/test head CI-passed
 
-The current code/test change at `5c671a86f97c0fcb9865ba309924a0bbe5a5d483` hardens the scoped Master HTTPS bearer transport. Before writing the bearer received over verified SSH stdin, Setup now verifies that `/dev/shm` is a real directory (not a symlink), that its filesystem type is `tmpfs`, and that the directory is root-owned. Failure to verify any condition fails closed. The one-operation curl authorization file remains mode `0600`, is removed by the shared cleanup trap, and the bearer remains absent from the remote shell command and curl process arguments. Regression checks assert the tmpfs, path-type and owner guards.
+Current implementation is in Server PR #192:
+- 807b649f verifies /dev/shm is a real non-symlink directory on tmpfs and root-owned before temporary bearer storage.
+- 5c671a86 adds direct coverage for the verified tmpfs requirement.
+- cdeddbcf rejects invalid or unsafe shared tmpfs permissions: the mode must parse as octal, and group/world writability is permitted only when sticky protection is set.
+- bd02c3e adds exact regression assertions for the permission condition, invalid mode handling and ordering before temporary file creation.
 
-Exact-head validation for this change is pending; do not count earlier CI as validation of this revision:
-- Push Go validation [#50172516755](https://github.com/gitarman94/Euryphos/actions/runs/50172516755).
-- PR Go validation [#50172521273](https://github.com/gitarman94/Euryphos/actions/runs/50172521273).
-- Paired live Agent/NATS integration [#50172521501](https://github.com/gitarman94/Euryphos/actions/runs/50172521501).
+The scoped bearer is sent only on the verified SSH stdin stream, excluded from the remote command and curl process arguments, written into a one-operation curl config file beneath /dev/shm, chmodded 0600, unset from the shell variable and removed by the shared cleanup trap. An unverifiable or unsafe storage environment fails closed.
 
-The change does not alter deployment topology, TLS policy, SSH scope, Agent behavior or acceptance criteria. PR #192 remains draft/open and unmerged. Independent review of #190/#192, explicit runbook approval, owner-workstation trust/reconnect qualification, and #22 full-system Debian 13/systemd/SELinux-Enforcing VM or bare-metal qualification with failure/rollback/interruption and actual reboot/recovery remain outstanding. Agent #53 remains blocked by #22.
+Exact source/test head bd02c3e719213ed69a6fe1c5615c7a5058247678 passed:
+- Push Go validation #50176016005.
+- PR Go validation #50176024305 (23/23 checks).
+- Paired live Agent/NATS integration #50176022914.
+
+The bearer-storage hardening is CI-qualified at this source/test head. This does not close P0-A, #22 or PQC Gate 0. Independent review, runbook approval, owner-workstation trust/reconnect and full-system Debian 13/systemd/SELinux-Enforcing VM or bare-metal qualification with actual reboot/recovery remain outstanding. Agent #53 remains blocked by #22.
