@@ -453,6 +453,11 @@ jobs:
           grep -Fq "euryphos-linux-amd64.tar.gz" .github/workflows/release.yml
           grep -Fq "euryphos-linux-arm64.tar.gz" .github/workflows/release.yml
           grep -Fq "SHA256SUMS" .github/workflows/release.yml
+          grep -Fq "main.setupInstallerSourceCommit" .github/workflows/release.yml
+          grep -Fq "euryphos-setup-linux-amd64" .github/workflows/release.yml
+          grep -Fq "euryphos-setup-windows-amd64.exe" .github/workflows/release.yml
+          grep -Fq "euryphos-setup-macos-arm64" .github/workflows/release.yml
+          grep -Fq "SETUP-SHA256SUMS" .github/workflows/release.yml
 
       - name: Build server
         run: go build -trimpath ./cmd/euryphos-server
