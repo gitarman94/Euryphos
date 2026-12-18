@@ -460,8 +460,13 @@ jobs:
       - name: Build Linux PKI helper
         run: go build -trimpath ./cmd/euryphos-pki
 
-      - name: Build workstation Setup
-        run: go build -trimpath ./cmd/euryphos-setup
+      - name: Build workstation Setup pinned to the tested source commit
+        env:
+          EURYPHOS_SETUP_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          go build -trimpath \
+            -ldflags "-X main.setupInstallerSourceCommit=${EURYPHOS_SETUP_SOURCE_SHA}" \
+            -o euryphos-setup ./cmd/euryphos-setup
 
       - name: Set up Chrome for Setup browser trust qualification
         id: setup-chrome
@@ -484,9 +489,49 @@ jobs:
             bash scripts/test-setup-browser.sh
 
       - name: Cross-compile workstation Setup
+        env:
+          EURYPHOS_SETUP_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          GOOS=windows GOARCH=amd64 go build -trimpath -o "${RUNNER_TEMP}/euryphos-setup.exe" ./cmd/euryphos-setup
-          GOOS=darwin GOARCH=arm64 go build -trimpath -o "${RUNNER_TEMP}/euryphos-setup-macos" ./cmd/euryphos-setup
+          ldflags="-X main.setupInstallerSourceCommit=${EURYPHOS_SETUP_SOURCE_SHA}"
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "${ldflags}" -o "${RUNNER_TEMP}/euryphos-setup.exe" ./cmd/euryphos-setup
+          GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "${ldflags}" -o "${RUNNER_TEMP}/euryphos-setup-macos" ./cmd/euryphos-setup
+
+      - name: Assemble pinned workstation Setup test-candidate bundle
+        env:
+          EURYPHOS_SETUP_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          bundle="${RUNNER_TEMP}/euryphos-setup-test-candidate"
+          mkdir -m 0700 -p "${bundle}"
+          install -m 0755 euryphos-setup "${bundle}/euryphos-setup-linux-amd64"
+          install -m 0755 "${RUNNER_TEMP}/euryphos-setup.exe" "${bundle}/euryphos-setup-windows-amd64.exe"
+          install -m 0755 "${RUNNER_TEMP}/euryphos-setup-macos" "${bundle}/euryphos-setup-macos-arm64"
+          cat > "${bundle}/BUILD-INFO.txt" <<EOF
+          Euryphos Setup install-test candidate
+          Repository: ${GITHUB_REPOSITORY}
+          Source commit pinned by the binary: ${EURYPHOS_SETUP_SOURCE_SHA}
+          Build workflow commit: ${GITHUB_SHA}
+          Event: ${GITHUB_EVENT_NAME}
+          Run: ${GITHUB_RUN_ID}
+          Linux binary: Linux amd64 (native CI build)
+          Windows binary: Windows amd64 (cross-compiled; native execution not qualified)
+          macOS binary: macOS arm64 (cross-compiled; native execution not qualified)
+          Status: TEST CANDIDATE ONLY — NOT A SIGNED RELEASE OR PRODUCTION-APPROVED BUILD
+          EOF
+          (
+            cd "${bundle}"
+            sha256sum euryphos-setup-linux-amd64 euryphos-setup-windows-amd64.exe euryphos-setup-macos-arm64 > SHA256SUMS
+            sha256sum --check SHA256SUMS
+            file euryphos-setup-linux-amd64 euryphos-setup-windows-amd64.exe euryphos-setup-macos-arm64
+            ./euryphos-setup-linux-amd64 -h >/dev/null 2>&1
+          )
+
+      - name: Upload pinned workstation Setup test-candidate bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-setup-test-candidate
+          path: ${{ runner.temp }}/euryphos-setup-test-candidate/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload resolved module metadata
         if: always()
