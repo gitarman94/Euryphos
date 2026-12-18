@@ -1,0 +1,147 @@
+//go:build linux
+
+package pki
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const (
+	setupProofTestOperation = "0123456789abcdef0123456789abcdef"
+	setupProofTestHost = "master.example.test"
+	setupProofTestFingerprint = "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+)
+
+func createTestSetupProof(t *testing.T, directory string, now time.Time) (SetupBootstrapProof, uint32, uint32) {
+	t.Helper()
+	uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
+	proof, err := CreateSetupBootstrapProofAt(directory, uid, gid,
+		setupProofTestOperation, setupProofTestHost, setupProofTestFingerprint, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return proof, uid, gid
+}
+
+func TestSetupBootstrapProofIsRootOwnedScopedHashedAndSingleUse(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "proofs")
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	proof, uid, gid := createTestSetupProof(t, directory, now)
+	if proof.Status != "authorized" || !setupBootstrapTokenPattern.MatchString(proof.Token) ||
+		proof.OperationID != setupProofTestOperation || proof.TargetHost != setupProofTestHost ||
+		proof.HostKeyFingerprint != setupProofTestFingerprint || !proof.ExpiresAt.Equal(now.Add(setupBootstrapProofLifetime)) {
+		t.Fatalf("unexpected Setup bootstrap proof: %+v", proof)
+	}
+	name := setupBootstrapProofName(setupProofTestOperation)
+	data, err := os.ReadFile(filepath.Join(directory, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), proof.Token) || !strings.Contains(string(data), "token_sha256") {
+		t.Fatal("runtime proof must contain only the token digest, never the bearer token")
+	}
+	dirInfo, err := os.Stat(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stat, ok := dirInfo.Sys().(*unix.Stat_t); !ok || stat.Uid != uid || stat.Gid != gid || stat.Mode&07777 != 0710 {
+		t.Fatalf("proof directory ownership/mode is not restricted: %+v", dirInfo.Sys())
+	}
+	fileInfo, err := os.Stat(filepath.Join(directory, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stat, ok := fileInfo.Sys().(*unix.Stat_t); !ok || stat.Uid != uid || stat.Gid != gid || stat.Mode&07777 != 0640 || stat.Nlink != 1 {
+		t.Fatalf("proof file ownership/mode/link count is unsafe: %+v", fileInfo.Sys())
+	}
+	if err := ConsumeSetupBootstrapProofAt(directory, uid, gid, proof.Token,
+		proof.OperationID, proof.TargetHost, proof.HostKeyFingerprint, now.Add(time.Second)); err != nil {
+		t.Fatalf("valid proof was rejected: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(directory, name)); !os.IsNotExist(err) {
+		t.Fatalf("consumed proof still exists: %v", err)
+	}
+	if err := ConsumeSetupBootstrapProofAt(directory, uid, gid, proof.Token,
+		proof.OperationID, proof.TargetHost, proof.HostKeyFingerprint, now.Add(2*time.Second)); err == nil {
+		t.Fatal("consumed proof was replayed")
+	}
+}
+
+func TestSetupBootstrapProofRejectsWrongTokenAndBindingsWithoutConsuming(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "proofs")
+	now := time.Now().UTC()
+	proof, uid, gid := createTestSetupProof(t, directory, now)
+	wrongToken := strings.Repeat("b", 64)
+	if err := ConsumeSetupBootstrapProofAt(directory, uid, gid, wrongToken,
+		proof.OperationID, proof.TargetHost, proof.HostKeyFingerprint, now); err == nil {
+		t.Fatal("wrong bearer token was accepted")
+	}
+	if err := ConsumeSetupBootstrapProofAt(directory, uid, gid, proof.Token,
+		proof.OperationID, "other.example.test", proof.HostKeyFingerprint, now); err == nil {
+		t.Fatal("proof was accepted for another target host")
+	}
+	if err := ConsumeSetupBootstrapProofAt(directory, uid, gid, proof.Token,
+		proof.OperationID, proof.TargetHost, "SHA256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", now); err == nil {
+		t.Fatal("proof was accepted for another SSH host-key fingerprint")
+	}
+	if err := ConsumeSetupBootstrapProofAt(directory, uid, gid, proof.Token,
+		proof.OperationID, proof.TargetHost, proof.HostKeyFingerprint, now); err != nil {
+		t.Fatalf("invalid attempts consumed the legitimate proof: %v", err)
+	}
+}
+
+func TestSetupBootstrapProofRejectsExpiredMalformedAndReplacedFiles(t *testing.T) {
+	t.Run("expired", func(t *testing.T) {
+		directory := filepath.Join(t.TempDir(), "proofs")
+		now := time.Now().UTC()
+		proof, uid, gid := createTestSetupProof(t, directory, now)
+		if err := ConsumeSetupBootstrapProofAt(directory, uid, gid, proof.Token,
+			proof.OperationID, proof.TargetHost, proof.HostKeyFingerprint, now.Add(3*time.Minute)); err == nil {
+			t.Fatal("expired proof was accepted")
+		}
+	})
+	t.Run("invalid input", func(t *testing.T) {
+		directory := filepath.Join(t.TempDir(), "proofs")
+		now := time.Now().UTC()
+		uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
+		if _, err := CreateSetupBootstrapProofAt(directory, uid, gid, "../escape",
+			setupProofTestHost, setupProofTestFingerprint, now); err == nil {
+			t.Fatal("path-like operation ID was accepted")
+		}
+		if _, err := CreateSetupBootstrapProofAt(directory, uid, gid, setupProofTestOperation,
+			setupProofTestHost, "not-a-fingerprint", now); err == nil {
+			t.Fatal("malformed SSH fingerprint was accepted")
+		}
+	})
+	t.Run("symlink replacement", func(t *testing.T) {
+		directory := filepath.Join(t.TempDir(), "proofs")
+		now := time.Now().UTC()
+		proof, uid, gid := createTestSetupProof(t, directory, now)
+		name := setupBootstrapProofName(proof.OperationID)
+		if err := os.Remove(filepath.Join(directory, name)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/etc/passwd", filepath.Join(directory, name)); err != nil {
+			t.Fatal(err)
+		}
+		if err := ConsumeSetupBootstrapProofAt(directory, uid, gid, proof.Token,
+			proof.OperationID, proof.TargetHost, proof.HostKeyFingerprint, now); err == nil {
+			t.Fatal("symlinked proof file was accepted")
+		}
+	})
+	t.Run("no replacement", func(t *testing.T) {
+		directory := filepath.Join(t.TempDir(), "proofs")
+		now := time.Now().UTC()
+		_, uid, gid := createTestSetupProof(t, directory, now)
+		if _, err := CreateSetupBootstrapProofAt(directory, uid, gid, setupProofTestOperation,
+			setupProofTestHost, setupProofTestFingerprint, now); err == nil {
+			t.Fatal("existing one-time proof was overwritten")
+		}
+	})
+}
