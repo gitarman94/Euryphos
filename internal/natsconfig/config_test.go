@@ -102,8 +102,15 @@ func TestAgentWSSListenerRemainsLoopbackOnly(t *testing.T) {
 	if !strings.Contains(native, "verify_and_map: true") || strings.Contains(native, "verify: \"optional\"") {
 		t.Fatalf("native NATS listener does not retain mandatory mTLS: %s", native)
 	}
+	for _, required := range []string{`min_version: "1.3"`, `curve_preferences: ["SecP384r1MLKEM1024"]`} {
+		if !strings.Contains(native, required) {
+			t.Fatalf("native NATS TLS listener is missing hybrid-only TLS policy %q: %s", required, native)
+		}
+	}
 	if !strings.Contains(wss, "listen: \"127.0.0.1:4223\"") ||
 		!strings.Contains(wss, "verify: \"optional\"") ||
+		!strings.Contains(wss, `min_version: "1.3"`) ||
+		!strings.Contains(wss, `curve_preferences: ["SecP384r1MLKEM1024"]`) ||
 		strings.Contains(wss, "verify_and_map: true") {
 		t.Fatalf("WSS listener does not allow certificate-less bootstrap while validating a presented client certificate: %s", wss)
 	}

@@ -78,9 +78,9 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <h2>Deployment layout</h2><p class="help">The only executable layout in this build is a single Master with embedded SQLite. Other component arrangements remain unavailable until their installers, runtime integrations and recovery paths are tested.</p>
 <h3>Target preflight</h3><div class="plan" id="layout-preflight"></div><div class="notice" id="layout-preflight-note"></div>
 <div class="grid">
-<div class="field full"><label for="profile">Deployment profile</label><select id="profile"><option value="basic">Basic · single-node Master + SQLite</option><option value="custom" disabled>Custom · multi-node (not available yet)</option></select></div>
+<div class="field full"><label for="profile">Deployment profile</label><select id="profile"><option value="basic">Basic · single-node Master + SQLite + required NATS</option><option value="custom" disabled>Custom · multi-node (not available yet)</option></select></div>
 <div class="field full"><label for="management-https-listen">Master HTTPS bind address (IPv4:port)</label><input id="management-https-listen" maxlength="32" value="" spellcheck="false" placeholder="192.168.1.10:443" autocomplete="off"><p class="help">Enter an IPv4 address assigned to this server and the HTTPS TCP port. This is the management/Console listener. NATS Agent WSS uses its own ingress IP on TCP 443. Do not assign the same IP:port to both services: use separate IPv4 addresses when both use TCP 443, or place Master HTTPS on another non-80 port. Setup verifies that the selected address exists on the target and that this exact IP:port is unused before installation.</p></div>
-<div class="notice good field full" id="basic-note">Executable now: Master + local SQLite + optional single-node NATS broker (disabled by default) on the connected Linux server.</div>
+<div class="notice good field full" id="basic-note">Executable now: Master + local SQLite + required co-located NATS broker. NATS is installed but remains stopped until its service identity and Master mTLS activation are verified.</div>
 <div class="field"><label>Master / control plane</label><input id="connected-target-os" value="Connected remote Linux server" disabled></div>
 <div class="field"><label>Database</label><select disabled><option>Embedded SQLite · available</option></select></div>
 <div class="field"><label>NATS messaging</label><select disabled><option>Single-node local broker · disabled until explicit activation</option></select></div>
@@ -132,6 +132,11 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <pre id="logs">No installer output yet.</pre>
 </section>
 <section id="pki-panel" class="hidden">
+<div id="initial-deployment-identity" class="notice good hidden">
+<h3>Verified deployment identity</h3>
+<p class="help">These identifiers were read from the root-owned, validated deployment manifest created by the installer. Setup uses them for all internal service certificates; do not edit or substitute different values.</p>
+<pre id="initial-deployment-identity-detail"></pre>
+</div>
 <h2>Master browser HTTPS certificate</h2>
 <p class="help">Create the private key on the connected Master host, export only its certificate signing request, and import the customer-signed certificate chain. Private keys and passphrases never leave the target host.</p>
 <div class="notice warn">This workflow validates and stores customer-issued Master HTTPS certificate material in protected PKI paths. The HTTPS listener remains mandatory; importing a replacement does not silently switch a running listener. Use the reviewed certificate activation/renewal workflow to stage, approve, activate, verify and retain rollback capability. No HTTP fallback exists.</div>
@@ -324,7 +329,9 @@ let activeInstructionSigning={keyId:"",fingerprint:"",keyStatus:""};
 async function api(path,body){
  const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-Euryphos-Setup-Token":setupToken},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
  const data=await response.json().catch(()=>({error:"Unexpected response from local Setup"}));
- if(!response.ok && response.status!==202)throw new Error(data.error||"Request failed");
+ if(!response.ok && response.status!==202){
+  const error=new Error(data.error||"Request failed");error.status=response.status;error.data=data;throw error;
+ }
  return {status:response.status,data};
 }
 function show(id){for(const x of ["connect","layout","review","progress","admin"])document.getElementById(x).classList.toggle("hidden",x!==id)}
@@ -670,6 +677,7 @@ async function goReview(){
   show("review");step(3);
  }catch(e){
   note.className="notice bad";note.textContent=e.message;
+  try{await refreshStatus()}catch(_){}
  }finally{
   button.disabled=false;button.textContent="Check package mirrors and generate plan";
  }
@@ -688,7 +696,13 @@ async function startInstall(){
   show("progress");step(4);document.getElementById("install-state").textContent="Starting approved deployment plan.";
   pollHandle=setInterval(refreshStatus,1500);await refreshStatus();
  }catch(e){
-  result.className="notice bad";result.textContent=e.message;button.disabled=false;
+  result.className="notice bad";result.textContent=e.message;
+  if(e.data && e.data.inspection_required===true){
+   planState=null;button.disabled=true;
+  }else{
+   button.disabled=false;
+  }
+  try{await refreshStatus()}catch(_){}
  }
 }
 
@@ -710,6 +724,23 @@ async function createPrimaryAdmin(){
  }catch(e){result.className="notice bad";result.textContent=e.message;result.classList.remove("hidden")}
  finally{button.disabled=false}
 }
+async function inspectInitialInstallOutcome(op,button,result){
+ button.disabled=true;
+ result.className="notice warn";
+ result.textContent="Inspecting the original target over the verified SSH connection. Setup will not replay the consumed plan.";
+ result.classList.remove("hidden");
+ try{
+  const response=await api("/api/inspect-initial-install",{operation_id:op.id});
+  result.className="notice good";
+  result.textContent=response.data.message||"First-install outcome inspection completed.";
+  await refreshStatus();
+ }catch(e){
+  result.className="notice bad";
+  result.textContent=e.message;
+ }finally{
+  button.disabled=false;
+ }
+}
 function renderOperationHistory(items,available,error){
  operationHistoryItems=Array.isArray(items)?items:[];
  const root=document.getElementById("operation-history");root.replaceChildren();
@@ -723,11 +754,27 @@ function renderOperationHistory(items,available,error){
   heading.textContent=(op.status||"unknown").replaceAll("_"," ").toUpperCase()+" · "+(op.target.host||"unknown target")+":"+op.target.port;
   const summary=document.createElement("p");
   const kind=op.kind==="existing_review"?"existing-deployment review":
-   (op.kind==="existing_operation"?"existing-deployment operation":"initial install");
+   (op.kind==="existing_operation"?"existing-deployment operation":
+    (op.kind==="initial_install_inspection"?"initial-install target inspection":"initial install"));
   summary.textContent="Created "+new Date(op.created_at).toLocaleString()+" · "+kind+" · "+(op.profile||"profile")+
    (op.readiness?" · readiness "+op.readiness.replaceAll("_"," "):"")+
    (op.source_commit?" · source "+op.source_commit.slice(0,12):"");
   entry.append(heading,summary);
+  if((op.kind==="initial_install"||op.kind==="initial_install_inspection"||!op.kind)&&op.requires_inspection===true&&
+     (op.status==="needs_inspection"||op.status==="interrupted")){
+   const explanation=document.createElement("p");
+   explanation.textContent="The old plan is consumed and cannot be replayed. Reconnect to the exact original SSH target; Setup will inspect its files, service units, service identities and protected manifest without making remote changes.";
+   const inspect=document.createElement("button");
+   inspect.type="button";inspect.textContent="Inspect first-install outcome";
+   const result=document.createElement("p");result.className="notice hidden";
+   inspect.onclick=()=>inspectInitialInstallOutcome(op,inspect,result);
+   entry.append(explanation,inspect,result);
+  }else if((op.kind==="initial_install"||op.kind==="initial_install_inspection"||!op.kind)&&op.status==="inspected_clean"){
+   const clean=document.createElement("p");
+   clean.className="notice good";
+   clean.textContent="Read-only inspection found no Euryphos installation artifacts. The old plan remains consumed; create and review a new plan before installing.";
+   entry.append(clean);
+  }
   if(op.kind==="existing_review"){
    const digest=document.createElement("p");
    digest.textContent="Manifest SHA-256: "+(op.manifest_sha256||"not recorded")+" · plan SHA-256: "+(op.plan_digest||"not recorded");
@@ -1739,9 +1786,23 @@ async function verifyExistingBackupOffHostCopy(operation,fileInput,destinationIn
   button.disabled=false;button.textContent="Verify downloaded copy";
  }
 }
+function renderInitialDeploymentIdentity(manifest){
+ if(!manifest||!manifest.deployment_id||!manifest.master_node_id)return;
+ const panel=document.getElementById("initial-deployment-identity");
+ const detail=document.getElementById("initial-deployment-identity-detail");
+ detail.textContent="Deployment ID: "+manifest.deployment_id+"\\nMaster node ID: "+manifest.master_node_id;
+ panel.classList.remove("hidden");
+ const deploymentInput=document.getElementById("pki-service-deployment-id");
+ const nodeInput=document.getElementById("pki-service-node-id");
+ deploymentInput.value=manifest.deployment_id;
+ nodeInput.value=manifest.master_node_id;
+ deploymentInput.readOnly=true;
+ nodeInput.readOnly=true;
+}
 async function refreshStatus(){
  try{
   const r=await api("/api/status");const s=r.data;
+  if(s.deployment_identity)renderInitialDeploymentIdentity(s.deployment_identity);
   renderOperationHistory(s.operations||[],s.journal_available===true,s.journal_error||"");
   document.getElementById("logs").textContent=(s.logs||[]).join(String.fromCharCode(10))||"No installer output yet.";
   const box=document.getElementById("install-state");
