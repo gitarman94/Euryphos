@@ -139,27 +139,38 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-Build only the exact source/test candidate recorded for the reviewed PR; do not follow a moving branch. Current validated candidate: `6e7b3d5ee88267b94a0012233042f6fafd96b90a`. Exact-head PR [#50023721352](https://github.com/gitarman94/Euryphos/actions/runs/50023721352) and push [#50023709784](https://github.com/gitarman94/Euryphos/actions/runs/50023709784) validation passed all 11 jobs; paired current-Agent live NATS [#50023721477](https://github.com/gitarman94/Euryphos/actions/runs/50023721477) passed. This candidate is still in a draft PR and is not authorized for execution. Use the linker setting below so Setup downloads `scripts/install.sh` from the same commit that built Setup. The container evidence is not a full-system SELinux-Enforcing result; the operator/host qualification sections below remain mandatory.
+For a PR test candidate, use the artifact `euryphos-setup-test-candidate` attached to the **current exact-head PR Go workflow**. Do not download an artifact from an earlier run or use a moving-branch binary.
 
-Setup uses a temporary ML-DSA-44 root CA and separately keyed ML-DSA-44 localhost leaf. Only the public root PEM is written to disk; the CA private key remains in process memory. Setup attempts to remove its temporary PEM on exit. Browser trust-store entries require separate manual removal. Remote recovery is inspection-only, bound to the exact SSH host/port/account/fingerprint; consumed plans are not replayed.
-
-Build exactly this source revision; do not follow a moving branch.
+After downloading and extracting the artifact:
 
 ```bash
-git clone --single-branch --branch p0a-installer-serialization \
-  https://github.com/gitarman94/Euryphos.git
-cd Euryphos
-git checkout --detach 6e7b3d5ee88267b94a0012233042f6fafd96b90a
+cat BUILD-INFO.txt
+sha256sum --check SHA256SUMS
+file euryphos-setup-linux-amd64
+./euryphos-setup-linux-amd64 -h
+```
 
-test "$(git rev-parse HEAD)" = "6e7b3d5ee88267b94a0012233042f6fafd96b90a"
+Confirm the source SHA in BUILD-INFO.txt equals the exact PR #192 head SHA being reviewed. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This artifact is unsigned and is not a tagged release or production-approved installer.
+
+For a local build, pin the exact reviewed PR commit. Do not use a moving branch or omit the linker pin:
+
+```bash
+SOURCE_SHA="<exact reviewed 40-character PR head SHA>"
+git clone https://github.com/gitarman94/Euryphos.git
+cd Euryphos
+git checkout --detach "$SOURCE_SHA"
+test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
 go version
 
 mkdir -p bin
 go build -trimpath \
-  -ldflags "-X main.setupInstallerSourceCommit=6e7b3d5ee88267b94a0012233042f6fafd96b90a" \
+  -ldflags "-X main.setupInstallerSourceCommit=$SOURCE_SHA" \
   -o bin/euryphos-setup ./cmd/euryphos-setup
 ./bin/euryphos-setup
 ```
+
+The linker variable is a security-relevant source pin: it makes the Setup deployment plan and target installer fetch the same immutable source commit used to build Setup. A binary with an empty `setupInstallerSourceCommit` may resolve from moving `main` and must not be used as the reviewed candidate.
+
 The repository pins Go toolchain 1.27.5. Build with that toolchain. A build may download the pinned Go toolchain and Go modules through the configured Go proxy; standard checksum-database verification remains enabled. The target installer follows the same pinned `go.mod` toolchain when source-building Server and PKI. The program prints:
 
 - The local HTTPS URL to open in the workstation browser.
