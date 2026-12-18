@@ -2,31 +2,24 @@
 
 **Status: DRAFT — NOT CLEARED FOR OWNER OR PRODUCTION EXECUTION**
 
-This procedure is for one disposable Linux Server host. It does not replace installer implementation, independent review or owner-workstation qualification.
+This is the qualification procedure for one disposable Linux Server host. It does not replace installer implementation, independent review or owner-workstation qualification.
 
-PR #190 is open/draft at `99e260eada628f388c56b050ab8d881a76288383`, based on main `1fe400ef0c945fd66d00d23e394598c2abd5dd7f`. PR #192 is open/draft at `f0b096d768d4eeee63077c83fc003738c8b55217`, based on the updated #190 head. The PR #192 tree retains the strengthened root-owned Setup proof handling and passes no merge conflicts against its base. Fresh CI is required for the synchronized merge heads; do not use predecessor workflow outcomes as proof for the new commits.
+PR #190 is open/draft at 9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7, based on main 1fe400ef0c945fd66d00d23e394598c2abd5dd7f. PR #192 is open/draft, based on the updated #190 head; its synchronized merge head is a4b1c16202929e5a90f45c2197039f25c5d78588. Verify current branch heads and exact-head CI live before any execution.
+
+The #190 merge incorporated the root-owned Setup bootstrap-proof files from main. PR #192 retains stricter proof semantics: locked create/expiry replacement/consume operations, same-binding proof reissue after Setup loses the in-memory bearer, read-only proof verification by Master, and adversarial permission/hard-link/concurrency checks. The exact-head test failure exposed an os.FileInfo.Sys() type assertion mismatch. It has been corrected to use unix.Lstat and enforce no-follow directory/file types; new exact-head checks must pass before review.
 
 ## Downloadable Setup test candidate
 
 A source-pinned, downloadable workstation test candidate is available from PR workflow [#50201502716](https://github.com/gitarman94/Euryphos/actions/runs/50201502716), artifact [17183584722](https://github.com/gitarman94/Euryphos/actions/runs/50201502716/artifacts/17183584722).
 
-- Archive SHA-256: `b5c9ced828173f193e6166ebd1de0961b27af5f495cfc75949f8115c182a2fa9`.
-- Files: Linux amd64, Windows amd64, macOS arm64, `BUILD-INFO.txt`, `SHA256SUMS`.
-- Embedded source SHA: `2d4648ab1dba25277b4a4b43d8f9eb9338e5f0fc`. Its source tree `abcf5da1fe9a74ab1058d9891408d49fa24f052c` is identical to the current PR #192 source tree at `f0b096d`; the subsequent merge commit changes ancestry only.
-- Checksums and file types were verified. Linux `-h` and local HTTPS Setup UI startup/cleanup smoke tests passed. Linux uses glibc. Windows/macOS are cross-compiled only.
+- Archive SHA-256: b5c9ced828173f193e6166ebd1de0961b27af5f495cfc75949f8115c182a2fa9.
+- Files: Linux amd64, Windows amd64, macOS arm64, BUILD-INFO.txt, SHA256SUMS.
+- Embedded source SHA: 2d4648ab1dba25277b4a4b43d8f9eb9338e5f0fc. A direct compare to synchronized PR #192 merge head a4b1c16 shows only documentation files differ; Setup, installer, PKI and other source files are unchanged.
+- All internal checksums and file types were verified. Linux -h and a local HTTPS Setup UI startup/cleanup smoke test passed. Linux requires glibc. Windows/macOS are cross-compiled only.
 
 This is an unsigned test candidate, not a tagged release, signed artifact or production authorization. Do not run it against a production host.
 
-To verify an extracted copy:
-
-```bash
-cat BUILD-INFO.txt
-sha256sum --check SHA256SUMS
-file euryphos-setup-linux-amd64
-./euryphos-setup-linux-amd64 -h
-```
-
-The binary must embed `-X main.setupInstallerSourceCommit=<exact 40-character SHA>`. For PR builds that is the PR-head SHA; for push builds it is the pushed SHA. A binary with an empty source pin can fetch from moving `main` and is not an acceptable candidate.
+To verify an extracted copy, inspect BUILD-INFO.txt, run sha256sum --check SHA256SUMS, check the Linux file type with file, and run ./euryphos-setup-linux-amd64 -h. The binary must embed -X main.setupInstallerSourceCommit=<exact 40-character SHA>. For PR builds that is the PR-head SHA; for push builds it is the pushed SHA. A binary with an empty source pin can fetch from moving main and is not an acceptable candidate.
 
 ## 1. What the installer currently is
 
@@ -494,11 +487,18 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 
 Do not begin owner or production execution while this runbook is DRAFT.
 
-The current source tree in PR #192 is `abcf5da1fe9a74ab1058d9891408d49fa24f052c` at merge head `f0b096d768d4eeee63077c83fc003738c8b55217`. The downloadable Setup candidate listed above is built from the same tree and pins the equivalent pre-merge commit `2d4648ab1dba25277b4a4b43d8f9eb9338e5f0fc`.
+The PR stack has been synchronized to current main. #190 contains the current root-owned initial Setup proof implementation; #192 is based on the updated #190 head and retains the more extensive proof locking/reissue/read-only verification and race tests. The exact-head test failure found after synchronization was an os.FileInfo.Sys() type assertion mismatch; #190 now uses direct unix.Lstat checks. Exact-head Go and live-NATS validation for the corrected #190 and synchronized #192 heads must pass before independent review.
 
-The next required action is independent maintainer review of PR #190 and then PR #192, followed by explicit runbook approval. Neither PR has a submitted independent review. The owner workstation has not been qualified. Issue #22 full-system Debian 13/systemd VM or bare-metal qualification with SELinux Enforcing, failure/rollback/interruption and actual reboot/recovery has not been performed. Agent #53 remains blocked by #22.
+The downloadable Setup candidate described above has passed checksum/type/startup and local HTTPS smoke checks, but it is not a signed release and does not qualify the owner's browser trust store or any target host.
 
-The candidate can be used only for controlled workstation validation after independent review/approval and on disposable hosts. A CI/container pass is not a full-system or production qualification.
+The next execution order is:
+1. Independent maintainer review of PR #190, then PR #192 and this runbook.
+2. Explicit approval of this DRAFT runbook.
+3. Owner-workstation browser trust import/removal, fingerprint verification and Setup restart/reconnect.
+4. Issue #22 full-system Debian 13/systemd VM or bare-metal install with SELinux Enforcing, failure/rollback/interruption and actual reboot/recovery.
+5. Only after #22 passes, Agent NATS-only install/enrollment and public WSS qualification #53.
+
+The actual owner-workstation qualification has not been performed. No full-system Debian 13/systemd VM or bare-metal host qualification has been performed. Container CI, Proxmox LXC and isolated systemd fixture runs are not substitutes. No production execution is authorized.
 
 ## Approval and qualification evidence register — 2026-12-18
 
@@ -507,8 +507,8 @@ This runbook cannot approve itself. An independent Server maintainer must review
 | Gate | Required evidence | Status | Reviewer / evidence reference |
 |---|---|---|---|
 | Exact-source Setup candidate | Source pin, checksum manifest, platform files and Linux startup/runtime smoke | **PASS — TEST CANDIDATE ONLY** | PR workflow [#50201502716](https://github.com/gitarman94/Euryphos/actions/runs/50201502716), artifact [17183584722](https://github.com/gitarman94/Euryphos/actions/runs/50201502716/artifacts/17183584722); archive SHA-256 recorded above. |
-| PR #190 exact-head validation | Go tests/vet, static/security checks, hybrid OpenSSH interoperability and live NATS | **RE-RUN REQUIRED ON SYNCHRONIZED HEAD** | Current head `99e260e`; use its exact-head workflow, not predecessor runs. |
-| PR #192 exact-head validation | Go tests/vet, Debian 13/systemd container direct install, Setup-over-SSH, SSH-loss recovery, supply-chain, OpenSSH hybrid/composite and NATS | **RE-RUN REQUIRED ON SYNCHRONIZED HEAD** | Current head `f0b096d`; use its exact-head workflow, not predecessor runs. |
+| PR #190 exact-head validation | Go tests/vet, static/security checks, hybrid OpenSSH interoperability and live NATS | **PENDING — CORRECTED HEAD** | #190 head 9e8b94a; use its latest exact-head workflow, not predecessor runs. |
+| PR #192 exact-head validation | Go tests/vet, Debian 13/systemd direct install, Setup-over-SSH, SSH-loss recovery, supply-chain, OpenSSH hybrid/composite and NATS | **PENDING — SYNCHRONIZED HEAD** | #192 source tree includes #190 base; use its latest exact-head workflow. |
 | Independent maintainer review | Review #190 then #192, including proof custody/reissue, audit replay/tamper, installer mutation/lock and recovery | **PENDING** | No review submitted. |
 | Explicit runbook approval | Independent approval of exact document and source SHA; approve disposable-host execution only | **PENDING** | Runbook remains DRAFT. |
 | Owner-workstation trust/reconnect | Actual browser root import/removal, fingerprint, Setup restart/reconnect and journal recovery | **PENDING** | Not executed. |
@@ -521,6 +521,6 @@ The one-time initial CRL bootstrap is part of Setup's verified SSH install-inter
 
 ## 10.2 Scoped Setup/Maintenance bearer storage
 
-The scoped bearer travels only through the verified SSH stdin stream, not in remote command strings or curl process arguments. Before use, the remote command verifies `/dev/shm` is a real, non-symlink root-owned tmpfs directory and its permissions parse safely. Group/other write permission is accepted only with sticky protection. The temporary curl config is created under tmpfs, mode 0600, removed by the cleanup trap, and the shell variable is unset after writing. Unverifiable/unsafe storage fails closed.
+The scoped bearer travels only through the verified SSH stdin stream, not in remote command strings or curl process arguments. Before use, the remote command verifies /dev/shm is a real, non-symlink root-owned tmpfs directory and its permissions parse safely. Group/other write permission is accepted only with sticky protection. The temporary curl config is created under tmpfs, mode 0600, removed by the cleanup trap, and the shell variable is unset after writing. Unverifiable/unsafe storage fails closed.
 
-These source guards and their unit/installer regressions are in the current PR #192 tree. Full-system runtime behavior still must be qualified under issue #22; a CI/container pass does not replace that host evidence.
+These source guards and regressions are in the current PR #192 tree. Full-system runtime behavior still must be qualified under issue #22; a CI/container pass does not replace that host evidence.
