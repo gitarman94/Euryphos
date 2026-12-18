@@ -7,57 +7,58 @@
 
 ## Read first — mandatory continuation rule
 
-Before doing any work, read [AGENTS.md](../AGENTS.md), this file and the [Implementation Backlog](IMPLEMENTATION_BACKLOG.md). Then verify live GitHub branch, PR, issue and CI state. The backlog is only unfinished work, not a completed-work report. Start with its first pending task. Do not repeat completed work, re-list what is done, write a status diary, ask the owner to repeat recorded decisions, or move to a dependent phase to work around a blocker.
+Before doing any work, read [AGENTS.md](../AGENTS.md), this file and the [Implementation Backlog](IMPLEMENTATION_BACKLOG.md). Then verify live GitHub branch, PR, issue and CI state. The backlog contains only unfinished work. Start with its first pending item. Do not repeat completed work, write progress diaries, ask the owner to repeat recorded decisions, or advance a dependent phase around a blocker.
 
-**Delivery priority:** produce a usable, exact-source, downloadable installer/test candidate whenever the repository does not yet provide one. Prefer implementation and test evidence over planning and narration.
+**Delivery priority:** where no runnable installer exists, produce an exact-source, downloadable, checksum-verifiable candidate before doing more status reporting.
 
 ## Live repository checkpoint
 
-- Server main: `fe0c8fa7780825d388dce4709ad147bd80c99f69` (re-check live).
-- PR #190: open/draft/unmerged; head `d9a8ebc9d051c3faa78f5dc92c5d921ac7d1548e`.
-- PR #192: open/draft/unmerged; branch `p0a-installer-serialization`; verify latest head live. Base is #190 above. Do not trust an old SHA from a prior chat.
-- No independent maintainer review of #190/#192 is recorded. Do not self-approve or invent a reviewer.
-- Issue #22 is open and requires full-system Debian 13/systemd/SELinux-Enforcing qualification. Issue #53 remains blocked by #22.
-- No signed GitHub Release currently exists. A CI artifact is not a signed release or production-approved installer.
+- Server main: `1fe400ef0c945fd66d00d23e394598c2abd5dd7f`.
+- PR #190 (`pqc-gate0-implementation`): open/draft; head `99e260eada628f388c56b050ab8d881a76288383`; base is current main `1fe400ef0c945fd66d00d23e394598c2abd5dd7f`.
+- PR #192 (`p0a-installer-serialization`): open/draft; head `f0b096d768d4eeee63077c83fc003738c8b55217`; based on the updated PR #190 head above. Git comparison reports zero commits behind and GitHub reports mergeable.
+- The two PRs are now synchronized with the privileged Setup bootstrap-proof work on main. PR #192 retains its stricter proof implementation (locked expiry replacement, read-only verification, reissue and race-safe consumption).
+- No independent maintainer review is recorded for either PR. Do not self-approve or invent a reviewer.
+- Issue #22 remains the full-system Debian 13/systemd/SELinux-Enforcing gate. Agent enrollment #53 remains blocked behind #22.
 
-## Immediate work — create something the owner can run
+## Runnable Setup test candidate
 
-A source-pinned Setup test-candidate bundle is being added to `.github/workflows/go.yml`. It is intended to contain Linux amd64, Windows amd64 and macOS arm64 Setup binaries, `BUILD-INFO.txt`, `SHA256SUMS`, and a Linux `-h` startup smoke test.
+A downloadable Setup test candidate exists:
+- GitHub artifact: [`euryphos-setup-test-candidate`, artifact 17183584722](https://github.com/gitarman94/Euryphos/actions/runs/50201502716/artifacts/17183584722).
+- Local copy from the verified artifact: `Euryphos-Setup-Test-Candidate-2d4648a.zip`.
+- Archive SHA-256: `b5c9ced828173f193e6166ebd1de0961b27af5f495cfc75949f8115c182a2fa9`.
+- Contents: Linux amd64, Windows amd64, macOS arm64, `BUILD-INFO.txt`, `SHA256SUMS`.
+- Embedded installer source SHA: `2d4648ab1dba25277b4a4b43d8f9eb9338e5f0fc`.
+- Its source tree is `abcf5da1fe9a74ab1058d9891408d49fa24f052c`, identical to current PR #192 head `f0b096d` tree. The later PR merge commit changes ancestry, not source contents.
+- All internal checksums passed; file types were verified; Linux `-h` and a local HTTPS Setup UI smoke test passed. The local smoke test verified loopback-only binding, served HTTPS with the generated temporary root CA and removed the PEM after SIGTERM.
+- Linux requires glibc. Windows/macOS binaries are cross-compiled only and need native runtime qualification.
 
-The binary must be linked with `-X main.setupInstallerSourceCommit=<exact commit SHA>`. For pull-request builds this must be the PR head SHA; for push builds it must be the pushed SHA. Otherwise Setup may resolve installer source from moving `main`, and the binary is not an exact-source candidate.
+This is an **unsigned test candidate**, not a signed release and not production approval. It may be used for controlled owner-workstation testing only after the independent review/runbook approval gates and with disposable targets. Do not run it against production hosts.
 
-**Next action:** inspect current PR #192 head and its Go workflow; verify the `euryphos-setup-test-candidate` artifact exists; download it; confirm the embedded source SHA; verify `sha256sum --check SHA256SUMS`; check the Linux binary with `file`; and run `./euryphos-setup-linux-amd64 -h`. Fix a build or packaging failure rather than just narrating it.
+The PR workflow also builds Setup with `-X main.setupInstallerSourceCommit=<exact source SHA>`; the target plan/installer source is pinned rather than fetched from moving `main`. The tagged-release workflow now includes source-pinned Setup binaries, checksum manifests and provenance verification.
 
-The candidate is for controlled testing only. It is unsigned, not a tagged release and not production-approved. The target installer builds Server and PKI from the exact source commit pinned into the Setup binary. Full host execution remains subject to independent PR/runbook review and the acceptance sequence below.
+## Next action
 
-## Blocking order
+Start with the first item in [IMPLEMENTATION_BACKLOG.md](IMPLEMENTATION_BACKLOG.md): arrange independent Server-maintainer review of PR #190, then PR #192 against its synchronized base. There are no submitted reviews and no CODEOWNERS mapping. Do not manufacture an approval.
 
-1. Verify and deliver the exact-source Setup test artifact.
-2. Obtain independent maintainer review/approval for PRs #190 and #192.
-3. Obtain explicit independent approval of the DRAFT installer operator runbook.
-4. Qualify browser trust import/removal and Setup restart/reconnect on the actual owner workstation.
-5. Complete issue #22 on full Debian 13/systemd VM or bare metal with SELinux Enforcing, failure/rollback/interruption and actual reboot/recovery.
-6. Only after #22 passes, proceed to Agent installer/enrollment and external WSS qualification in #53.
-
-Do not skip dependencies. Exact host test matrix and evidence requirements are in #22 and [INSTALLER_OPERATOR_RUNBOOK.md](INSTALLER_OPERATOR_RUNBOOK.md).
+After review, follow the backlog order: explicit runbook approval, owner-workstation trust import/removal and Setup restart/reconnect, full-system issue #22, then Agent enrollment #53.
 
 ## Architecture constraints to retain
 
-- Selectable deployment remains Master + local SQLite + mandatory co-located NATS. Do not expose remote DB/broker, multiple NATS, multi-Master or HA choices yet.
+- Current selectable deployment remains Master + local SQLite + mandatory co-located NATS. Do not expose remote database/broker, multiple NATS, multi-Master or HA choices yet.
 - Agent management is outbound per-device NATS WSS/TLS TCP 443. No Agent HTTPS fallback. Agents never use SSH.
 - SSH is only workstation Setup → Server infrastructure installation/maintenance. Require hybrid ML-KEM/X25519 KEX and composite ML-DSA/Ed25519 host/user signatures; reject classical-only negotiation.
 - Require TLS 1.3 with approved standardized hybrid key establishment on every Euryphos TLS leg, including private links. No downgrade or unapproved MITM/termination.
 - TCP4 preferred; NATS WSS on dedicated ingress IPv4/TCP 443. Master and NATS share port 443 only on distinct local IPs.
 - Private keys stay on destination hosts. No live CA/device/NKEY/JWT/XKey identity migration without explicit interoperability and rollback evidence.
-- Agent Linux service is root and Windows service is SYSTEM; Agent operational data is encrypted locally.
+- Agent Linux service runs as root and Windows service as SYSTEM; Agent operational data is encrypted locally.
 - Do not execute Policy snapshots until the owner approves language, triggers, execution identity, conflicts, signing and rollback semantics.
 - No unsupported production, FIPS, NIST, FedRAMP, CNSA 2.0 or million-endpoint capacity claim.
 
 ## Where to continue
 
 - [AGENTS.md](../AGENTS.md): mandatory session continuity and delivery rules.
-- [Implementation Backlog](IMPLEMENTATION_BACKLOG.md): pending tasks only, ordered by dependency.
-- [Installer Runbook](INSTALLER_OPERATOR_RUNBOOK.md): host/workstation procedures and approval register; remains DRAFT.
+- [Implementation Backlog](IMPLEMENTATION_BACKLOG.md): pending actions only, ordered by dependency.
+- [Installer Runbook](INSTALLER_OPERATOR_RUNBOOK.md): workstation/host procedure; DRAFT pending independent approval.
 - [Cryptographic Transport Profile](CRYPTO_TRANSPORT_PROFILE.md): exact algorithm/trust policy.
 - Issues #22, #53, #107, #108, #171, #173, #182 and #183 contain their owning acceptance criteria.
 

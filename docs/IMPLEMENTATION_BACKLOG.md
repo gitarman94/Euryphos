@@ -1,5 +1,7 @@
 # Euryphos — Pending Work Queue
 
+**Status date:** 2026-12-18
+
 **Purpose:** This document contains only unfinished work. It is not a progress report, implementation inventory or CI diary. Completed tasks are removed from this queue; durable evidence belongs on the owning GitHub issue/PR. The current repository snapshot and the one next action belong in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).
 
 **Required reading:** [AGENTS.md](../AGENTS.md), [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md), then the owning issue/PR and referenced architecture document. At the beginning of every session, verify GitHub's live branch and PR state before selecting the first pending task.
@@ -14,23 +16,7 @@ Every task must state: **Next action**, **Missing**, **Dependencies/owner**, **R
 
 Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enrollment #53 before issue #22 passes.
 
-## 1.1 Produce and verify a downloadable Setup test candidate
-
-**Next action:** Validate the new `euryphos-setup-test-candidate` artifact workflow on the current PR #192 head and make the artifact available to the owner.
-
-**Missing:** CI must prove that the Linux workstation binary starts, the artifact contains expected platform files/checksums, and the binary pins the exact PR source commit. A generic build without linker variable `main.setupInstallerSourceCommit` is unsafe for a reviewed candidate because it may resolve installer source from moving `main`.
-
-**Dependencies/owner:** Server PR #192 branch `p0a-installer-serialization`. For PR workflows the embedded source SHA must be `github.event.pull_request.head.sha`; for push workflows it must be `github.sha`.
-
-**Relevant locations:** `.github/workflows/go.yml`; `cmd/euryphos-setup/http.go` (`setupInstallerSourceCommit`, `resolveSetupInstallerSourceCommit`); `scripts/install.sh`; `docs/INSTALLER_OPERATOR_RUNBOOK.md`.
-
-**Validation:** Require exact-head PR/push Go workflows; download the artifact from the current PR Go workflow; confirm `BUILD-INFO.txt` source SHA equals PR head; run `sha256sum --check SHA256SUMS`; run `file euryphos-setup-linux-amd64`; run `./euryphos-setup-linux-amd64 -h`; confirm a generated Setup plan records the same immutable source SHA and installer SHA-256 before mutation. Treat Windows amd64 and macOS arm64 as cross-compile-only until native testing.
-
-**Acceptance evidence:** A downloadable artifact on the current PR workflow containing Linux amd64, Windows amd64 and macOS arm64 binaries, `BUILD-INFO.txt`, `SHA256SUMS`, and a verified immutable source SHA. This is a test candidate, not a signed release or production authorization.
-
-**Next:** Independent review/runbook approval and controlled disposable-host qualification.
-
-## 1.2 Independent maintainer review of PR #190 and PR #192
+## 1.1 Independent maintainer review of PR #190 and PR #192
 
 **Next action:** Obtain review from a Server maintainer who is not the PR author. Review #190 first, then #192 against that exact base.
 
@@ -46,13 +32,13 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 **Next:** Finalize operator runbook against the reviewed SHA.
 
-## 1.3 Independent approval of the installer operator runbook
+## 1.2 Independent approval of the installer operator runbook
 
 **Next action:** Independent reviewer examines `docs/INSTALLER_OPERATOR_RUNBOOK.md` at the exact PR #192 source/documentation head.
 
 **Missing:** Runbook is DRAFT. Approval must cover workstation trust, destructive-action boundaries, stop conditions, hybrid SSH requirements, recovery, host qualification and fault injection.
 
-**Dependencies/owner:** Task 1.2; independent maintainer, not the PR author.
+**Dependencies/owner:** Task 1.1; independent maintainer, not the PR author.
 
 **Validation:** Check every command/path against exact source; ensure no trust bypass, SELinux relaxation, installer-lock bypass or recovery-journal deletion.
 
@@ -60,7 +46,7 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 **Next:** Owner-workstation qualification.
 
-## 1.4 Owner-workstation Setup trust and restart/reconnect
+## 1.3 Owner-workstation Setup trust and restart/reconnect
 
 **Next action:** Run Setup trust lifecycle on the actual owner workstation/browser with the source-pinned candidate.
 
@@ -74,13 +60,13 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 **Next:** Full-system Server qualification #22.
 
-## 1.5 Full-system Server qualification — issue #22
+## 1.4 Full-system Server qualification — issue #22
 
 **Next action:** Execute approved runbook on a disposable **full Debian 13 systemd VM or bare-metal host** with SELinux Enforcing. Containers, Proxmox LXC and isolated systemd fixtures are not substitutes.
 
 **Missing:** No full-system target evidence for installed service accounts/permissions, SELinux labels/AVCs, real listener/network behavior, persistent state across reboot and full transaction recovery.
 
-**Dependencies/owner:** Tasks 1.2–1.4; approved runbook; disposable VM/bare metal with snapshot/console recovery and package/GitHub access. Host executor must inspect SELinux, systemd, firewall, DNS and filesystem state.
+**Dependencies/owner:** Tasks 1.1–1.3; approved runbook; disposable VM/bare metal with snapshot/console recovery and package/GitHub access. Host executor must inspect SELinux, systemd, firewall, DNS and filesystem state.
 
 **Required tests:**
 1. Record image, kernel, architecture, disk/resources, `getenforce`, package versions, systemd and OpenSSH. Require Enforcing; never use permissive mode.
@@ -96,7 +82,7 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 **Next:** Agent NATS enrollment qualification #53.
 
-## 1.6 Agent enrollment and public WSS qualification — issue #53
+## 1.5 Agent enrollment and public WSS qualification — issue #53
 
 **Next action:** Only after #22 passes, qualify Agent installation/enrollment on a separate disposable Linux host and verify external WSS ingress.
 
