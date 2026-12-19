@@ -18,7 +18,7 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 ## 1.1 Independent maintainer review of PR #190 and PR #192
 
-**Next action:** Obtain review by a Server maintainer who is not the PR author. Review #190 at `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, then review #192 at the live PR head shown by GitHub, based on that exact #190 head. The last fully validated code/workflow checkpoint is `0132e92d724434d5b14c1bb2567e2fa02429049e`; subsequent handoff synchronization is documentation-only. Last functional application/source-and-test change: `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`. Review the full diff through the live head.
+**Next action:** Obtain review by a Server maintainer who is not the PR author. Review #190 at `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, then review #192 at live head `ae0ff37d6ab69edb595e6df4f31f89da5ff1dc3e`, based on that exact #190 head. Last functional application/source-and-test change: `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`; commits after it are CI/workflow or documentation-only. Review the full diff through the live head.
 
 **Missing:** No independent submitted review. Both PRs remain draft/open; do not self-approve or infer approval from green CI.
 
@@ -26,7 +26,7 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 **Dependencies/owner:** Independent Server maintainer with repository access. Owner must arrange review; do not invent a reviewer.
 
-**Validation:** Verify exact SHAs and tests. PR run [#50478616026](https://github.com/gitarman94/Euryphos/actions/runs/50478616026) and paired NATS [#50478616016](https://github.com/gitarman94/Euryphos/actions/runs/50478616016) passed, including Debian 13/systemd install, actual Setup-over-hybrid-SSH and SSH-loss/read-only-recovery. Candidate [17305423956](https://github.com/gitarman94/Euryphos/actions/runs/50478616026/artifacts/17305423956) is pinned to `0132e92d724434d5b14c1bb2567e2fa02429049e`. Resolve blockers without weakening security checks.
+**Validation:** Verify exact SHAs and tests. On `ae0ff37d6ab69edb595e6df4f31f89da5ff1dc3e`, PR Go validation [#50479757529](https://github.com/gitarman94/Euryphos/actions/runs/50479757529) and push Go validation [#50479753353](https://github.com/gitarman94/Euryphos/actions/runs/50479753353) both passed all 11 jobs; paired live Agent/NATS integration [#50479757508](https://github.com/gitarman94/Euryphos/actions/runs/50479757508) passed. Coverage includes Go tests/vet, supply-chain/SBOM/license/vulnerability checks, hybrid/composite OpenSSH, seven installer-lock images, clean-source Setup provenance, ML-DSA TLS/Chromium trust, Debian 13/systemd first install, Setup-over-SSH and induced SSH-loss/read-only recovery. Current candidate [17306164907](https://github.com/gitarman94/Euryphos/actions/runs/50479757529/artifacts/17306164907) is source-pinned to `ae0ff37d6ab69edb595e6df4f31f89da5ff1dc3e` and CI verifies exact VCS revision with `vcs.modified=false`. These hosted tests do not replace independent review, workstation testing or full-system SELinux-Enforcing VM/bare-metal acceptance. Resolve blockers without weakening security checks.
 
 **Acceptance evidence:** GitHub reviews on #190/#192, blockers resolved, exact reviewed SHAs and explicit approval.
 
