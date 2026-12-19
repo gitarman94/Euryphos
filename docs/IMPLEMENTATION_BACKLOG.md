@@ -26,7 +26,7 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 **Dependencies/owner:** Independent Server maintainer with repository access. The owner must arrange review; do not invent a reviewer.
 
-**Validation:** Inspect the exact source SHAs and test coverage. Exact-head automated validation has passed for #190 (push, PR and paired live NATS) and #192 (push, PR and paired live NATS, including the installer/recovery and supply-chain jobs); these runs do not replace independent review. Resolve blocking comments without weakening security checks.
+**Validation:** Inspect the exact source SHAs and test coverage, verify the current exact-head Go/security, hybrid OpenSSH interoperability and live pinned-NATS results, and resolve blocking comments without weakening security checks.
 
 **Acceptance evidence:** GitHub review(s) on #190/#192, blockers resolved, exact reviewed SHAs and explicit approval.
 
