@@ -24,6 +24,7 @@ Before doing any work, read [AGENTS.md](../AGENTS.md), this file and the [Implem
 
 A new source-pinned Setup candidate was built from the current exact PR #192 head:
 - GitHub artifact: [euryphos-setup-test-candidate, artifact 17185713088](https://github.com/gitarman94/Euryphos/actions/runs/50203632139/artifacts/17185713088), from PR workflow [#50203632139](https://github.com/gitarman94/Euryphos/actions/runs/50203632139).
+- The earlier candidate from the prior development chat (source `2d4648ab`) is preserved separately as [artifact 17305391537](https://github.com/gitarman94/Euryphos/actions/runs/50476974214/artifacts/17305391537), with 90-day retention. Both candidates and their checksums are indexed in [SETUP_TEST_CANDIDATE_ARCHIVE.md](SETUP_TEST_CANDIDATE_ARCHIVE.md).
 - Archive SHA-256: `36f877fcce3e85483c7b562b42e1cfb8415ffa32642cc660b85169485225637f` (matches the GitHub artifact digest).
 - Contents: Linux amd64, Windows amd64, macOS arm64, BUILD-INFO.txt and SHA256SUMS.
 - Embedded source SHA: `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`, matching the exact PR head. Internal SHA256SUMS checks passed; ELF/Mach-O/PE file types were verified; Linux `-h` passed.
