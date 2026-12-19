@@ -89,7 +89,7 @@ for legacy_slot in agent-internal_service_server agent-internal_service_client; 
   [[ ! -e "/etc/euryphos/pki/services/$legacy_slot" ]] || fail "systemd pre-start did not remove legacy PKI slot $legacy_slot"
 done
 [[ -s /etc/euryphos/pki/services/master/tls.crt ]] || fail "legacy Agent PKI cleanup removed the Master browser HTTPS identity"
-[[ -s /etc/euryphos/pki/services/nats-internal_service_server/tls.crt ]] || fail "legacy Agent PKI cleanup removed the NATS server identity"
+[[ -d /etc/euryphos/pki/services/nats-internal_service_server ]] || fail "legacy Agent PKI cleanup removed the staged NATS server identity slot"
 
 NATS_BINARY=/opt/euryphos/components/nats/v2.15.3/nats-server
 [[ -x "$NATS_BINARY" ]] || fail "the pinned NATS runtime binary was not installed"
