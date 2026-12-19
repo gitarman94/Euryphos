@@ -14,11 +14,6 @@ func (s *Server) maintenanceCertificateInventory(w http.ResponseWriter, r *http.
 	write(w, http.StatusNotImplemented, response{"error": "certificate_inventory_unsupported"})
 }
 
-// loadAgentAPIMTLSConfig reports that the protected Agent API listener is unsupported on this platform.
-func loadAgentAPIMTLSConfig(deploymentID, nodeID, serverName string, now time.Time) (*tls.Config, error) {
-	return nil, errors.New("protected Agent API mTLS listener is currently supported only on Linux server hosts")
-}
-
 // loadMasterBrowserTLSConfig reports that protected Master browser certificate loading is unsupported on this platform.
 func loadMasterBrowserTLSConfig(serverName string, now time.Time) (*tls.Config, error) {
 	return nil, errors.New("protected Master browser certificate loading is currently supported only on Linux server hosts")

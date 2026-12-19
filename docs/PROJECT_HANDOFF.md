@@ -11,11 +11,26 @@ Before doing any work, read [AGENTS.md](../AGENTS.md), this file and the [Implem
 
 **Delivery priority:** where no runnable installer exists, produce an exact-source, downloadable, checksum-verifiable candidate before doing more status reporting.
 
+## NATS-only Agent transport workstream — issue #173
+
+**Live stack:** Server PR #194 head `c51817bc279f4f504b1de6be837cb04c2fea3e91` is stacked on Server PR #192 head `d3d0e4510a9c0d06ae71681de00880dcc922bdae`, which remains stacked on #190. Agent PR #87 head is `29f1ad84c71615c0e16c53211afe546ff7cb4588`; Server's paired NATS workflow is pinned to that exact SHA. Both paired PRs are open/draft/unmerged.
+
+**Implementation:** Server PR #194 retires the dedicated Agent mTLS listener and Agent HTTP data/control routes; human browser/admin/Setup HTTPS remains. Its route regressions cover retired enrollment, heartbeat, inventory, job and identity/revocation paths and preserve admin protection for the human certificate-status GET. The latest Server hardening also rejects setuid/setgid/sticky bits in legacy PKI cleanup. Agent PR #87 removes Server URL/API config and the production Agent HTTP request/client path; its CI guard scans every non-test Go source across the repository and rejects `net/http`, retired URL/API/trust symbols and outbound HTTP APIs. NATS device-certificate authentication remains the operational Agent transport; no HTTPS or bearer fallback is permitted.
+
+**Exact-head hosted evidence:**
+- Server PR Go/security validation and Debian 13/systemd hosted installer workflow [#50503669983](https://github.com/gitarman94/Euryphos/actions/runs/50503669983) passed. This includes the Go test/vet and deployment/security checks plus first install/readiness, real Setup-over-hybrid/composite-SSH, injected SSH transport loss and read-only recovery.
+- Server push validation [#50503666371](https://github.com/gitarman94/Euryphos/actions/runs/50503666371) passed.
+- Paired pinned live-NATS Agent/certificate lifecycle [#50503669858](https://github.com/gitarman94/Euryphos/actions/runs/50503669858) passed with exact Agent PR #87 head `29f1ad8`.
+- Agent PR Go/platform/supply-chain validation [#50501330769](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50501330769) passed on earlier Agent head `8f0bd4d`; after the later Agent head `29f1ad8`, the paired Server workflow successfully checked out, built and exercised the exact head. Do not attribute the earlier standalone full matrix to the newer head without its own exact-head result.
+
+**Still open:** independent maintainer review sequence #190, then #192, then paired #194/#87; independent operator-runbook approval; owner-workstation trust import/removal, fingerprint verification and Setup restart/reconnect; full-system Debian 13/systemd VM or bare-metal acceptance with SELinux Enforcing, actual reboot and recovery under #22; external Agent enrollment under #53 after #22; and owner decisions/tests for CRL max-age and established-session behavior under #107. Hosted CI/systemd containers do not satisfy full-system or owner-workstation acceptance. Keep #173 open; do not merge either paired PR until the documented approvals/evidence exist.
+
+**Next dependency-ready work:** complete the diagnostic DEC-086 scanner evaluation on Agent PR #86 without modifying the allowlist or weakening the authoritative Syft/Grant gate. Then continue review/qualification in the existing Server stack order.
 ## Current dependency state
 
 - Server main: `1fe400ef0c945fd66d00d23e394598c2abd5dd7f`.
 - PR #190 (`pqc-gate0-implementation`): open/draft at head `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, based on main. Exact-head Go push [#50203381626](https://github.com/gitarman94/Euryphos/actions/runs/50203381626), PR [#50203390104](https://github.com/gitarman94/Euryphos/actions/runs/50203390104), paired NATS [#50203390218](https://github.com/gitarman94/Euryphos/actions/runs/50203390218) passed. Independent maintainer review remains pending.
-- PR #192 (`p0a-installer-serialization`): open/draft, stacked on #190 at its exact base head `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`. The latest fully validated PR branch head is `25c82f061347655bda3810f18e0adc7331d200d7`; the last functional application/source-and-test change remains `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`. Commits after the functional change are CI/workflow and documentation-only.
+- PR #192 (`p0a-installer-serialization`): open/draft, stacked on #190 at its exact base head `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`. The live PR #192 head is `d3d0e4510a9c0d06ae71681de00880dcc922bdae`; it is documentation-only relative to the last functional application/source-and-test change `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`. The fully validated exact-head checkpoint `25c82f061347655bda3810f18e0adc7331d200d7` remains an earlier source/test increment, not the live head.
 - Exact-head push Go validation [#50480868400](https://github.com/gitarman94/Euryphos/actions/runs/50480868400) and PR Go validation [#50480872597](https://github.com/gitarman94/Euryphos/actions/runs/50480872597) both passed all 11 jobs on `25c82f0`. Paired live Agent/NATS integration [#50480872562](https://github.com/gitarman94/Euryphos/actions/runs/50480872562) also passed. Coverage includes Go tests/vet, supply-chain/SBOM/license/vulnerability checks, hybrid/composite OpenSSH, seven installer-lock images, clean-source Setup provenance, ML-DSA TLS/Chromium trust, Debian 13/systemd first-install/readiness, Setup-over-hybrid-SSH and injected SSH-loss/exact-host reconnect/read-only recovery. This remains hosted Debian 13/systemd-container evidence, not full-system VM/bare-metal or owner-workstation qualification.
 - Retained PR #192 artifacts from run #50480872597: exact-head clean-source Setup test candidate [17307306960](https://github.com/gitarman94/Euryphos/actions/runs/50480872597/artifacts/17307306960), direct Debian installer [17306444924](https://github.com/gitarman94/Euryphos/actions/runs/50480872597/artifacts/17306444924), Setup-over-hybrid-SSH [17307257299](https://github.com/gitarman94/Euryphos/actions/runs/50480872597/artifacts/17307257299), SSH-loss recovery [17307540296](https://github.com/gitarman94/Euryphos/actions/runs/50480872597/artifacts/17307540296), and supply-chain [17307350660](https://github.com/gitarman94/Euryphos/actions/runs/50480872597/artifacts/17307350660). The Setup artifact is unsigned/test-only, source-pinned to `25c82f0`, and its embedded Go VCS revision plus `vcs.modified=false` were independently checked.
 - Neither Server PR has independent maintainer review. Both remain draft/open; CI is not reviewer approval or runbook authorization.
@@ -24,23 +39,16 @@ Before doing any work, read [AGENTS.md](../AGENTS.md), this file and the [Implem
 
 ## Runnable Setup test candidate
 
-Current clean-source Setup test candidate: GitHub Actions artifact [17307306960](https://github.com/gitarman94/Euryphos/actions/runs/50480872597/artifacts/17307306960), produced by exact-head PR validation [#50480872597](https://github.com/gitarman94/Euryphos/actions/runs/50480872597).
+Current unsigned CI test candidate: [artifact 17315568913](https://github.com/gitarman94/Euryphos/actions/runs/50503669983/artifacts/17315568913), produced by exact-head PR validation [#50503669983](https://github.com/gitarman94/Euryphos/actions/runs/50503669983).
 
-- Archive SHA-256: `322b7acdf56ea15764121e5e3791dce0a2761b4965e04983eb906adf3e716485`.
-- Internal `SHA256SUMS` SHA-256: `438f56957177f9149f987199b25ab50eaa7a0e27b15dbdbafc17270beb51a0b2`.
-- Embedded source/installer commit and Go VCS revision: `25c82f061347655bda3810f18e0adc7331d200d7`. `BUILD-INFO.txt` confirms the exact source revision, clean build tree, and event-tree verification. All three platforms report `vcs.modified=false`.
-- Binary SHA-256 values independently verified against `SHA256SUMS`: Linux amd64 `2f06cb74b62b87b0374dbb01ad260b2214880bdc8d3585c963e293fd34865c84`; Windows amd64 `781fc71ba57ea766e44173de4fffed00a093081ceace221bb3bdfe5dd510f81c`; macOS arm64 `afdcf763c27cdfd57ff3e8255bfc9fed8070ba5889a3fef70ea93ec23a8a0c1c`.
-- File inspection confirms ELF x86-64, PE32+ x86-64 and Mach-O arm64. Linux `-h` exits successfully. Go 1.27.5.
-- Linux amd64 is a native CI build; Windows amd64 and macOS arm64 are cross-compiled only, not native runtime-qualified. ML-DSA TLS/Chromium trust lifecycle passed.
-- Exact-head PR [#50480872597](https://github.com/gitarman94/Euryphos/actions/runs/50480872597), push [#50480868400](https://github.com/gitarman94/Euryphos/actions/runs/50480868400) and paired live NATS [#50480872562](https://github.com/gitarman94/Euryphos/actions/runs/50480872562) all passed. Hosted Debian 13/systemd direct install/readiness, Setup-over-hybrid/composite SSH, and induced SSH-loss/exact-host reconnect/read-only recovery passed.
+- Archive: `euryphos-setup-test-candidate.zip`; SHA-256 `8cd040c05fb535c4ee0f90b051dfee67f6e473cd24df586bfea487e562c60774`.
+- Embedded source/installer and Go VCS revision: `c51817bc279f4f504b1de6be837cb04c2fea3e91`; workflow PR merge-tree commit: `cde3627a14a692118a49ddea472955b08e3e9491`. Build metadata reports a clean source tree.
+- Internal `SHA256SUMS` file SHA-256: `89c1b32e34a64987ad90a0e28a4096f54ab4fa70f7c9365713699888ac5c8764`.
+- Binary SHA-256: Linux amd64 `969421f15adc3200a41889fdf24eabdf6942548f0f4e3913d462518b25ac51ee`; Windows amd64 `e95f44a976665ff766fa24363206f04c1b53775706e6e3bff5ab6c2ba69566df`; macOS arm64 `b9e35c905a8a38a55e45f76ec6350a68ab28558755738cb81ac45ddec6f29f29`. All match the embedded checksum manifest.
+- File inspection identifies ELF x86-64, PE32+ x86-64 and Mach-O arm64; Go 1.27.5. Linux is native CI-built; Windows and macOS are cross-compiled only and are not native runtime-qualified. Linux `-h` exits successfully.
 
-Unsigned disposable test candidate only, not signed release, production approval, owner-workstation acceptance or full-system host acceptance. Its application code is functionally the `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732` source/test increment; `0132e92` adds CI/workflow-only commits. Prior-chat candidate remains preserved separately as artifacts [17305826144](https://github.com/gitarman94/Euryphos/actions/runs/50477020248/artifacts/17305826144) and [17305391537](https://github.com/gitarman94/Euryphos/actions/runs/50476974214/artifacts/17305391537). Their original bytes/checksums remain unchanged, but older candidate Go metadata reports `vcs.modified=true`; see the candidate archive register.
+This candidate is unsigned, test-only and not production-approved. It is not a signed release or proof of owner-workstation/full-system acceptance.
 
-## Next action
-
-Obtain an independent Server maintainer review of #190 at `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, then #192 at the live branch head shown by GitHub. The last fully validated code/workflow checkpoint is `ae0ff37d6ab69edb595e6df4f31f89da5ff1dc3e`; the last functional source/test change is `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`. Review #190 first, then the entire #192 diff including installer/PKI/recovery and CI provenance. Green CI is not independent review.
-
-After review, follow the backlog in order: explicit runbook approval, owner-workstation trust import/removal and Setup restart/reconnect, full-system issue #22, then Agent enrollment #53. Container CI clears none of the owner-workstation/full-system gates.
 
 ## Architecture constraints to retain
 

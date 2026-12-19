@@ -189,7 +189,7 @@ func natsDeviceCRLRefreshResponse(
 		HTTPStatus: 503,
 		Error: "device_certificate_revocation_unavailable",
 	}
-	issuerPEM, crlPEM, err := s.currentDeviceMTLSRevocationMaterial()
+	issuerPEM, crlPEM, err := s.currentDeviceCertificateRevocationMaterial()
 	if err != nil {
 		if err := validateNATSDeviceCRLRefreshAck(ack); err != nil {
 			return natsDeviceCRLRefreshAck{}, err

@@ -57,10 +57,16 @@ func TestValidateExplicitHTTPSListenAddress(t *testing.T) {
 func legacyAgentJobTestRoutes(s *Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", routes(s))
-	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceAuth(s.nextJob))
-	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", s.deviceAuth(s.acceptJob))
-	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.deviceAuth(s.jobResult))
-	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", s.deviceAuth(s.jobProgress))
+	// These direct handler mappings are an in-memory test harness for shared
+	// SQL/business logic. They are never registered by routes() or run's HTTPS
+	// listener; production Agent requests reach these handlers only after the
+	// authenticated NATS adapter has bound the device identity to the subject.
+	mux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", s.heartbeat)
+	mux.HandleFunc("POST /api/v1/devices/{id}/inventory", s.inventory)
+	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.nextJob)
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", s.acceptJob)
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.jobResult)
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", s.jobProgress)
 	return mux
 }
 
@@ -1120,14 +1126,25 @@ func TestDuplicateMergePreservesAgentCredential(t *testing.T) {
 	if !strings.Contains(string(candidates),canonical) { t.Fatalf("duplicate candidate not returned: %s",candidates) }
 	performRequest(t,handler,http.MethodPost,"/api/v1/devices/"+source+"/merge","admin-test-token",
 		"{\"canonical_device_id\":\""+canonical+"\"}",http.StatusOK)
-	performRequest(t,handler,http.MethodPost,"/api/v1/devices/"+source+"/heartbeat","source-token",
-		"{\"hostname\":\"merged-host\",\"os_family\":\"linux\"}",http.StatusOK)
+	// Agent device-authenticated HTTPS is retired. A merge must preserve the
+	// independent stored identities as records without transferring or reusing
+	// the source Bearer credential as a canonical-device credential.
+	var sourceCredential, canonicalCredential string
+	if err := db.QueryRow("SELECT COALESCE(token_hash,'') FROM devices WHERE id=?", source).Scan(&sourceCredential); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT COALESCE(token_hash,'') FROM devices WHERE id=?", canonical).Scan(&canonicalCredential); err != nil {
+		t.Fatal(err)
+	}
+	if sourceCredential != hash("source-token") || canonicalCredential != hash("canonical-token") {
+		t.Fatalf("device merge changed credential ownership: source=%q canonical=%q", sourceCredential, canonicalCredential)
+	}
 	var hostname,status,mergedInto string
 	if err:=db.QueryRow("SELECT hostname,status,COALESCE(merged_into,'') FROM devices WHERE id=?",canonical).Scan(&hostname,&status,&mergedInto);err!=nil {
 		t.Fatal(err)
 	}
-	if hostname!="merged-host" || status!="approved" || mergedInto!="" {
-		t.Fatalf("old credential did not route to canonical device: hostname=%q status=%q merged_into=%q",hostname,status,mergedInto)
+	if hostname!="workstation-a" || status!="approved" || mergedInto!="" {
+		t.Fatalf("merge changed canonical identity unexpectedly: hostname=%q status=%q merged_into=%q",hostname,status,mergedInto)
 	}
 	if err:=db.QueryRow("SELECT status,merged_into FROM devices WHERE id=?",source).Scan(&status,&mergedInto);err!=nil {
 		t.Fatal(err)
@@ -3675,3 +3692,45 @@ func TestAgentJobHTTPRoutesRemoved(t *testing.T) {
 	}
 }
 
+
+
+// TestAgentHTTPSDataPlaneRoutesAreAbsent ensures the browser/API listener does
+// not expose any legacy Agent enrollment, heartbeat, inventory or job route.
+// Agent operations are served only through authenticated per-device NATS.
+func TestAgentHTTPSDataPlaneRoutesAreAbsent(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "agent-data-plane-routes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	handler := apiRoutes(&Server{db: db, uiPort: "443"})
+	for _, test := range []struct {
+		method, path string
+		wantStatus int
+	}{
+		// The administrator's GET certificate-status resource remains available;
+		// it is not a device CSR or enrollment transport and remains admin-protected.
+		{http.MethodGet, "/api/v1/devices/device-1/identity/certificate", http.StatusUnauthorized},
+		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/v1/enrollment", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate/renewal", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate/activation", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate/rollback", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate/finalize", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/heartbeat", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/inventory", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/devices/device-1/jobs/next", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/devices/device-1/jobs/job-1/claims/claim-1", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/accept", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/result", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/progress", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/devices/device-1/identity/revocation-list", http.StatusNotFound},
+	} {
+		request := httptest.NewRequest(test.method, test.path, nil)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != test.wantStatus {
+			t.Errorf("%s %s status=%d, want %d (retired Agent HTTPS route)", test.method, test.path, response.Code, test.wantStatus)
+		}
+	}
+}

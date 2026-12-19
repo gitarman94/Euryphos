@@ -312,7 +312,7 @@ func natsDeviceCertificateRotationControlResponse(
 	if err != nil || certificateDeviceID != request.DeviceID {
 		return natsDeviceCertificateRotationControlAck{}, errors.New("stored rotation proof certificate does not match the device identity")
 	}
-	issuerPEM, _, err := s.currentDeviceMTLSRevocationMaterial()
+	issuerPEM, _, err := s.currentDeviceCertificateRevocationMaterial()
 	if err != nil {
 		return natsDeviceCertificateRotationControlAck{}, fmt.Errorf("load current device issuer for NATS rotation control: %w", err)
 	}
@@ -346,7 +346,10 @@ func natsDeviceCertificateRotationControlResponse(
 
 	recorder := httptest.NewRecorder()
 	if request.Operation == "finalize" {
-		s.deviceMTLSAuth(s.finalizeDeviceCertificateRotation).ServeHTTP(recorder, httpRequest)
+		if _, err := s.authenticateNATSDevice(ctx, []*x509.Certificate{leaf, issuer}); err != nil {
+			return natsDeviceCertificateRotationControlAck{}, fmt.Errorf("authenticate current NATS device identity for certificate finalization: %w", err)
+		}
+		s.finalizeDeviceCertificateRotation(recorder, httpRequest)
 	} else {
 		var handler http.HandlerFunc
 		if request.Operation == "activation" {
@@ -354,7 +357,7 @@ func natsDeviceCertificateRotationControlResponse(
 		} else {
 			handler = s.rollbackDeviceCertificateRotation
 		}
-		s.deviceMTLSRotationAuth(handler).ServeHTTP(recorder, httpRequest)
+		s.deviceCertificateRotationPeerAuth(handler).ServeHTTP(recorder, httpRequest)
 	}
 
 	var result natsDeviceCertificateRotationControlResult

@@ -10,7 +10,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -36,130 +35,6 @@ type deviceCertificateMetadata struct {
 	IssuedAt          time.Time `json:"issued_at"`
 	ExpiresAt         time.Time `json:"expires_at"`
 	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
-}
-
-// deviceCertificate registers the device certificate API routes.
-func (s *Server) deviceCertificate(auth func(http.HandlerFunc) http.HandlerFunc) http.HandlerFunc {
-	return auth(s.submitDeviceCertificateCSR)
-}
-
-// submitDeviceCertificateCSR accepts and validates an enrolled device certificate request.
-func (s *Server) submitDeviceCertificateCSR(w http.ResponseWriter, r *http.Request) {
-	deviceID := r.PathValue("id")
-	var in struct {
-		CSRPEM string `json:"csr_pem"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	csrPEM := []byte(in.CSRPEM)
-	if len(csrPEM) == 0 || len(csrPEM) > maxEndpointDeviceCSRBytes || !bytes.HasPrefix(csrPEM, []byte("-----BEGIN CERTIFICATE REQUEST-----")) {
-		write(w, http.StatusBadRequest, response{"error": "invalid_device_csr"})
-		return
-	}
-	if err := pki.ValidateEndpointDeviceCSR(csrPEM, deviceID); err != nil {
-		write(w, http.StatusBadRequest, response{"error": "invalid_device_csr"})
-		return
-	}
-	csrDigest := sha256.Sum256(csrPEM)
-	csrHash := hex.EncodeToString(csrDigest[:])
-	now := time.Now().UTC()
-
-	tx, err := s.db.BeginTx(r.Context(), nil)
-	if err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "database_error"})
-		return
-	}
-	defer tx.Rollback()
-
-	var deviceStatus, mergedInto string
-	if err := tx.QueryRowContext(r.Context(),
-		"SELECT status, COALESCE(merged_into, '') FROM devices WHERE id = ?", deviceID,
-	).Scan(&deviceStatus, &mergedInto); err != nil || deviceStatus != "approved" || mergedInto != "" {
-		write(w, http.StatusUnauthorized, response{"error": "approved_canonical_device_required"})
-		return
-	}
-
-	var storedCSRHash, storedChain, fingerprint, serial, issuedAt, expiresAt string
-	var revokedAt string
-	err = tx.QueryRowContext(r.Context(), "SELECT csr_sha256, certificate_chain_pem, fingerprint_sha256, serial_number, issued_at, expires_at, COALESCE(revoked_at, '') FROM device_certificate_identities WHERE device_id = ?", deviceID,
-	).Scan(&storedCSRHash, &storedChain, &fingerprint, &serial, &issuedAt, &expiresAt, &revokedAt)
-	if err == nil {
-		if storedCSRHash != csrHash || revokedAt != "" {
-			write(w, http.StatusConflict, response{"error": "device_certificate_already_issued", "message": "A different or revoked device certificate exists; certificate rotation is a separate approved operation."})
-			return
-		}
-		storedMetadata, validationErr := inspectIssuedEndpointCertificate(deviceID, []byte(storedChain))
-		if validationErr != nil || storedMetadata.FingerprintSHA256 != fingerprint ||
-			storedMetadata.SerialNumber != serial {
-			write(w, http.StatusInternalServerError, response{"error": "stored_device_certificate_invalid"})
-			return
-		}
-		storedExpiry, parseErr := time.Parse(time.RFC3339Nano, expiresAt)
-		if parseErr != nil || !now.Before(storedExpiry) || !now.Before(storedMetadata.ExpiresAt) {
-			write(w, http.StatusConflict, response{"error": "device_certificate_expired_rotation_required"})
-			return
-		}
-		if err := tx.Commit(); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "database_commit_failed"})
-			return
-		}
-		write(w, http.StatusOK, response{
-			"status": "issued", "device_id": deviceID, "certificate_chain_pem": storedChain,
-			"fingerprint_sha256": fingerprint, "serial_number": serial,
-			"issued_at": issuedAt, "expires_at": expiresAt, "idempotent": true,
-		})
-		return
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		write(w, http.StatusInternalServerError, response{"error": "database_error"})
-		return
-	}
-
-	issuer, err := s.endpointDeviceCertificateIssuer(r.Context())
-	if err != nil {
-		log.Printf("device certificate policy unavailable for device %s: %v", deviceID, err)
-		write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_policy_unavailable"})
-		return
-	}
-	certificateChain, err := issuer(deviceID, csrPEM, now)
-	if err != nil {
-		log.Printf("device certificate issuance failed for device %s: %v", deviceID, err)
-		write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_issuance_unavailable"})
-		return
-	}
-	metadata, err := inspectIssuedEndpointCertificate(deviceID, certificateChain)
-	if err != nil || now.Before(metadata.IssuedAt) || !now.Before(metadata.ExpiresAt) {
-		log.Printf("issued device certificate failed post-issuance validation for device %s: %v", deviceID, err)
-		write(w, http.StatusInternalServerError, response{"error": "issued_device_certificate_invalid"})
-		return
-	}
-
-	if _, err := tx.ExecContext(r.Context(), "INSERT INTO device_certificate_identities(device_id, csr_sha256, certificate_chain_pem, fingerprint_sha256, serial_number, issued_at, expires_at) VALUES(?,?,?,?,?,?,?)",
-		deviceID, csrHash, string(certificateChain), metadata.FingerprintSHA256,
-		metadata.SerialNumber, metadata.IssuedAt.Format(time.RFC3339Nano), metadata.ExpiresAt.Format(time.RFC3339Nano)); err != nil {
-		write(w, http.StatusConflict, response{"error": "device_certificate_registration_conflict"})
-		return
-	}
-	if err := auditEvent(r.Context(), tx, r, "device", deviceID, "device.certificate.issued", "success",
-		"device_certificate", deviceID, map[string]any{
-			"fingerprint_sha256": metadata.FingerprintSHA256,
-			"serial_number": metadata.SerialNumber,
-			"expires_at": metadata.ExpiresAt,
-			"purpose": string(pki.PurposeEndpointDevice),
-		}); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "device_certificate_commit_failed"})
-		return
-	}
-	write(w, http.StatusCreated, response{
-		"status": "issued", "device_id": deviceID, "certificate_chain_pem": string(certificateChain),
-		"fingerprint_sha256": metadata.FingerprintSHA256, "serial_number": metadata.SerialNumber,
-		"issued_at": metadata.IssuedAt, "expires_at": metadata.ExpiresAt, "idempotent": false,
-	})
 }
 
 // deviceCertificateStatus returns the current certificate status for one device.

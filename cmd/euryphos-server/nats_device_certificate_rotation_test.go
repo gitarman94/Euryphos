@@ -99,9 +99,9 @@ func stageNATSDeviceCertificateRotationTest(
 	t *testing.T,
 	server *Server,
 	deviceID string,
-	active deviceMTLSTestPKI,
+	active deviceCRLTestPKI,
 	now time.Time,
-) (deviceMTLSTestPKI, deviceCertificateRenewalResponse) {
+) (deviceCRLTestPKI, deviceCertificateRenewalResponse) {
 	t.Helper()
 	identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
 	request, err := pki.GenerateServiceCSR(identity)
@@ -258,11 +258,11 @@ func TestNATSDeviceCertificateRotationControlRequiresOwnedSubjectAndPrivateReply
 func TestNATSDeviceCertificateRotationControlActivationAndFinalize(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	const deviceID = "device_nats_rotation_finalize"
-	active := shortLivedDeviceMTLSTestPKI(t, deviceID, now)
+	active := shortLivedDeviceCertificateTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
-	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 
 	candidate, staged := stageNATSDeviceCertificateRotationTest(t, server, deviceID, active, now)
 	activation := sendNATSDeviceCertificateRotationControlTestRequest(
@@ -293,10 +293,10 @@ func TestNATSDeviceCertificateRotationControlActivationAndFinalize(t *testing.T)
 	if finalizedAt == "" {
 		t.Fatal("NATS finalization timestamp was not persisted")
 	}
-	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, active.leaf); err == nil {
+	if err := server.validateDeviceCertificateRecordContext(context.Background(), deviceID, active.leaf); err == nil {
 		t.Fatal("previous device certificate remained authorized after NATS finalization")
 	}
-	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, candidate.leaf); err != nil {
+	if err := server.validateDeviceCertificateRecordContext(context.Background(), deviceID, candidate.leaf); err != nil {
 		t.Fatalf("replacement certificate was not authorized after NATS finalization: %v", err)
 	}
 	retry := sendNATSDeviceCertificateRotationControlTestRequest(
@@ -312,11 +312,11 @@ func TestNATSDeviceCertificateRotationControlActivationAndFinalize(t *testing.T)
 func TestNATSDeviceCertificateRotationControlRollbackUsesPreviousProof(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	const deviceID = "device_nats_rotation_rollback"
-	active := shortLivedDeviceMTLSTestPKI(t, deviceID, now)
+	active := shortLivedDeviceCertificateTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
-	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 
 	candidate, staged := stageNATSDeviceCertificateRotationTest(t, server, deviceID, active, now)
 	activation := sendNATSDeviceCertificateRotationControlTestRequest(
@@ -327,7 +327,7 @@ func TestNATSDeviceCertificateRotationControlRollbackUsesPreviousProof(t *testin
 	if activation.Response == nil || activation.Response.Status != "activated" {
 		t.Fatalf("NATS activation failed: %+v", activation)
 	}
-	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, active.leaf); err != nil {
+	if err := server.validateDeviceCertificateRecordContext(context.Background(), deviceID, active.leaf); err != nil {
 		t.Fatalf("previous identity was not authorized during rollback overlap: %v", err)
 	}
 	rollback := sendNATSDeviceCertificateRotationControlTestRequest(
@@ -338,10 +338,10 @@ func TestNATSDeviceCertificateRotationControlRollbackUsesPreviousProof(t *testin
 	if rollback.Response == nil || rollback.Response.Status != "rolled_back" {
 		t.Fatalf("NATS rollback failed: %+v", rollback)
 	}
-	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, active.leaf); err != nil {
+	if err := server.validateDeviceCertificateRecordContext(context.Background(), deviceID, active.leaf); err != nil {
 		t.Fatalf("previous certificate was not restored after NATS rollback: %v", err)
 	}
-	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, candidate.leaf); err == nil {
+	if err := server.validateDeviceCertificateRecordContext(context.Background(), deviceID, candidate.leaf); err == nil {
 		t.Fatal("rolled-back candidate certificate remained authorized")
 	}
 }
@@ -349,11 +349,11 @@ func TestNATSDeviceCertificateRotationControlRollbackUsesPreviousProof(t *testin
 func TestNATSDeviceCertificateRotationControlRejectsMismatchedProofOfPossession(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	const deviceID = "device_nats_rotation_bad_proof"
-	active := shortLivedDeviceMTLSTestPKI(t, deviceID, now)
+	active := shortLivedDeviceCertificateTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
-	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 
 	_, staged := stageNATSDeviceCertificateRotationTest(t, server, deviceID, active, now)
 	request := natsDeviceCertificateRotationControlRequest{
@@ -436,11 +436,11 @@ func TestNATSDeviceCertificateRotationControlRequestReply(t *testing.T) {
 	const deviceID = "22222222-2222-4222-8222-222222222222"
 	subject := natsDeviceSubjectRoot + deviceID + ".results"
 	now := time.Now().UTC().Truncate(time.Second)
-	active := shortLivedDeviceMTLSTestPKI(t, deviceID, now)
+	active := shortLivedDeviceCertificateTestPKI(t, deviceID, now)
 	server, cleanupServer := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanupServer()
 	server.testNow = func() time.Time { return now }
-	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 
 	subscription, err := serverConnection.Subscribe(subject, server.handleNATSWorkReceipt)
 	if err != nil {
@@ -545,10 +545,10 @@ func TestNATSDeviceCertificateRotationControlRequestReply(t *testing.T) {
 	if status != "activated" || finalizedAt == "" {
 		t.Fatalf("live NATS finalization was not persisted: status=%q finalized_at=%q", status, finalizedAt)
 	}
-	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, secondCandidate.leaf); err != nil {
+	if err := server.validateDeviceCertificateRecordContext(context.Background(), deviceID, secondCandidate.leaf); err != nil {
 		t.Fatalf("replacement certificate not authorized after live NATS finalization: %v", err)
 	}
-	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, active.leaf); err == nil {
+	if err := server.validateDeviceCertificateRecordContext(context.Background(), deviceID, active.leaf); err == nil {
 		t.Fatal("previous certificate remained authorized after live NATS finalization")
 	}
 }

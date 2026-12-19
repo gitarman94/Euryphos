@@ -18,7 +18,7 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 ## 1.1 Independent maintainer review of PR #190 and PR #192
 
-**Next action:** Obtain review by a Server maintainer who is not the PR author. Review #190 at `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, then review #192 at the live PR head shown by GitHub (this handoff snapshot: `ecac5b4091fb00fecc96806bcfeab55e53d653a5`), based on that exact #190 head. The latest fully validated checkpoint is `25c82f061347655bda3810f18e0adc7331d200d7`; the last functional application/source-and-test change remains `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`. Commits after the functional change are documentation-only. Review the full live diff.
+**Next action:** Obtain review by a Server maintainer who is not the PR author. Review #190 at `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, then review #192 at the live PR head shown by GitHub (this handoff snapshot: `d3d0e4510a9c0d06ae71681de00880dcc922bdae`), based on that exact #190 head. The latest fully validated checkpoint is `25c82f061347655bda3810f18e0adc7331d200d7`; the last functional application/source-and-test change remains `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`. Commits after the functional change are documentation-only. Review the full live diff.
 
 **Missing:** No independent submitted review. Both PRs remain draft/open; do not self-approve or infer approval from green CI.
 
@@ -26,7 +26,7 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 **Dependencies/owner:** Independent Server maintainer with repository access. Owner must arrange review; do not invent a reviewer.
 
-**Validation:** Verify exact SHAs and tests. On `25c82f061347655bda3810f18e0adc7331d200d7`, push Go validation [#50480868400](https://github.com/gitarman94/Euryphos/actions/runs/50480868400) and PR Go validation [#50480872597](https://github.com/gitarman94/Euryphos/actions/runs/50480872597) both passed all 11 jobs; paired live Agent/NATS integration [#50480872562](https://github.com/gitarman94/Euryphos/actions/runs/50480872562) passed. Coverage includes Go tests/vet, supply-chain/SBOM/license/vulnerability checks, hybrid/composite OpenSSH, seven installer-lock images, clean-source Setup provenance, ML-DSA TLS/Chromium trust, Debian 13/systemd first install/readiness, Setup-over-SSH and induced SSH-loss/exact-host reconnect/read-only recovery. Current candidate [17307306960](https://github.com/gitarman94/Euryphos/actions/runs/50480872597/artifacts/17307306960) is source-pinned to `25c82f061347655bda3810f18e0adc7331d200d7`; its archive, internal and per-binary checksums, formats and Linux `-h` were independently verified, and CI verifies exact VCS revision with `vcs.modified=false`. Current docs-only branch head `ecac5b4` has its own exact-head push/PR/NATS workflows queued/in progress; do not attribute the earlier pass to this newer head until those runs complete. These hosted tests do not replace independent review, workstation testing or full-system SELinux-Enforcing VM/bare-metal acceptance. Resolve blockers without weakening security checks.
+**Validation:** Verify exact SHAs and tests. On `25c82f061347655bda3810f18e0adc7331d200d7`, push Go validation [#50480868400](https://github.com/gitarman94/Euryphos/actions/runs/50480868400) and PR Go validation [#50480872597](https://github.com/gitarman94/Euryphos/actions/runs/50480872597) both passed all 11 jobs; paired live Agent/NATS integration [#50480872562](https://github.com/gitarman94/Euryphos/actions/runs/50480872562) passed. Coverage includes Go tests/vet, supply-chain/SBOM/license/vulnerability checks, hybrid/composite OpenSSH, seven installer-lock images, clean-source Setup provenance, ML-DSA TLS/Chromium trust, Debian 13/systemd first install/readiness, Setup-over-SSH and induced SSH-loss/exact-host reconnect/read-only recovery. Current candidate [17307306960](https://github.com/gitarman94/Euryphos/actions/runs/50480872597/artifacts/17307306960) is source-pinned to `25c82f061347655bda3810f18e0adc7331d200d7`; its archive, internal and per-binary checksums, formats and Linux `-h` were independently verified, and CI verifies exact VCS revision with `vcs.modified=false`. Current live PR #192 head `d3d0e45` is documentation-only and has exact-head push Go [#50481852832](https://github.com/gitarman94/Euryphos/actions/runs/50481852832), PR Go [#50481856150](https://github.com/gitarman94/Euryphos/actions/runs/50481856150) and paired live-NATS [#50481856315](https://github.com/gitarman94/Euryphos/actions/runs/50481856315) validation passed. The validated Setup test-candidate artifacts listed below remain bound to the earlier `25c82f0` checkpoint and are not signed releases. These hosted tests do not replace independent review, workstation testing or full-system SELinux-Enforcing VM/bare-metal acceptance. Resolve blockers without weakening security checks.
 
 **Acceptance evidence:** GitHub reviews on #190/#192, blockers resolved, exact reviewed SHAs and explicit approval.
 
@@ -124,17 +124,21 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 **Acceptance evidence:** Reproducible records from exact installed binaries/platforms, with no downgrade or alternate HTTP transport.
 
-## 2.3 NATS-only transport cleanup — Server issue #173
+## 2.3 NATS-only transport retirement — Server issue #173 / Agent PR #87
 
-**Next action:** Audit remaining Agent HTTP URL/client/config and every Server device-mTLS handler caller; remove only code proven unused.
+**Next action:** Keep the paired implementation open while the independent review/owner gates are arranged; do not merge or close #173. Continue independent code-side work under #3.1 (DEC-086 scanner evaluation) without changing the transport architecture or license policy.
 
-**Missing:** Legacy Agent `ServerURL`/`AgentAPIURL`, HTTP request/client compatibility, installer/config remnants; Server device-mTLS listener/routes pending shared-handler caller audit.
+**Missing:** Independent review of Server #190 then #192, followed by Server #194 and Agent #87; independent approval of the installer operator runbook; owner-workstation Setup trust import/removal, fingerprint verification and restart/reconnect evidence; full-system Debian 13/systemd VM or bare-metal qualification with SELinux Enforcing and actual reboot/recovery under #22; external Agent enrollment under #53 after #22; owner decision on CRL max-age and established-session behavior under #107. Hosted systemd-container/CI success does not close the owner-host gates.
 
-**Dependencies:** Paired Server+Agent source audit; NATS WSS remains sole Agent management transport.
+**Dependencies/owner:** Preserve Server PR #194 stacked on live Server PR #192, which is stacked on #190. Agent PR #87 remains paired by exact SHA. Independent Server maintainer and owner-host/workstation access are external prerequisites; do not invent reviewer approval or host evidence.
 
-**Validation:** Search callers both repos; add route-absence/config-migration/no-HTTP-attempt/reconnect regressions; Go tests/vet, cross-builds, live pinned-NATS integration.
+**Relevant locations:** Server PR #194 and issue #173; Agent PR #87; Server `cmd/euryphos-server/main.go`, `main_test.go`, `.github/workflows/nats-agent-server-e2e.yml`, `cmd/euryphos-pki/retire_legacy_agent_config.go`, and `deploy/euryphos.service`; Agent `scripts/check-nats-only-transport.sh`, `.github/workflows/go.yml`, NATS enrollment/transport and `scripts/install.sh`; both repository handoffs and READMEs; Server issues #22, #53 and #107.
 
-**Acceptance evidence:** Paired PRs, caller audit, route/compatibility absence tests and live integration.
+**Validation:** On Server PR #194 head `c51817b` with exact Agent PR #87 head `29f1ad8`, Server PR Go/security validation and hosted Debian 13/systemd installer qualification [#50503669983](https://github.com/gitarman94/Euryphos/actions/runs/50503669983), Server push validation [#50503666371](https://github.com/gitarman94/Euryphos/actions/runs/50503666371), and pinned live-NATS lifecycle [#50503669858](https://github.com/gitarman94/Euryphos/actions/runs/50503669858) passed. Installer qualification includes first install/readiness, Setup over hybrid/composite SSH, injected SSH loss and read-only recovery. Agent standalone full validation [#50501330769](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50501330769) passed on earlier head `8f0bd4d`; exact newer head `29f1ad8` is covered by the paired build/lifecycle run. Separately execute owner-workstation and full-system host matrices; hosted CI cannot satisfy them.
+
+**Acceptance evidence:** exact paired source SHAs and passing CI; independent maintainer approvals in dependency order; operator-runbook approval; owner-workstation trust/restart/reconnect record; #22 full-system SELinux-Enforcing Debian 13/systemd record with actual reboot and recovery; #53 external enrollment record; and approved #107 CRL/session policy with tests. Keep #173 open until all applicable criteria are met.
+
+**Next:** Proceed with independent DEC-086 scanner work under #3.1 while review/owner prerequisites remain open; resume PR review/host acceptance in dependency order.
 
 ## 2.4 CRL freshness and established-session policy — issue #107
 
@@ -164,19 +168,21 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 # 3. Agent and product work
 
-## 3.1 Agent software supply-chain license gate — Agent PR #86
+## 3.1 Dependency license gate and scanner toolchain — Agent PR #86
 
-**Next action:** Find a compliant scanner/toolchain for Agent PR #86 or obtain explicit owner disposition; do not modify DEC-086 without authorization.
+**Next action:** Complete the exact-head diagnostic `go-licenses v2.0.1` comparison against the complete module graph, then make a documented no-go or a separately reviewed equivalence proposal. Keep the existing Syft/Grant license gate authoritative and fail-closed.
 
-**Missing:** Agent PR #86 head `0192b12c418870198717cdf6eefe70ddf583e136` now generates complete, exact module/version inventories, but strict policy evaluation still fails for 11 scanner-tool dependencies in both Syft and Grant graphs (10 MPL-2.0 and one BSD-2-Clause-Views). The Agent product graph is 29/29 allowed and govulncheck is 6/6 allowed. The newer upstream tags Syft v1.58.0 and Grant v0.8.1 still include all 11 denied module versions in their tagged `go.mod`; simple version bumps are not a compliant fix. No approved exception or validated replacement is recorded.
+**Missing:** Exact full-module-graph candidate result for Agent and scanner tool dependencies across Linux/Windows/macOS; comparison against the authoritative SBOM package/module inventory and denied-license findings; independent maintainer/security-owner review; explicit owner disposition of the existing 11 denied scanner-tool dependency versions. No license exception or allowlist expansion is approved.
 
-**Dependencies/owner:** Agent PR #86; owner license disposition or an independently validated, checksum-verified compliant scanner/toolchain.
+**Dependencies/owner:** Agent PR #86 (`fix/sbom-license-scan-20261215`), DEC-086 policy `.github/sbom-license-policy.yaml`, and Agent supply-chain workflow. Security owner approval is required before any scanner replacement or policy change. This work does not unblock or reorder Server #190 -> #192 -> #194.
 
-**Validation:** Preserve exact Agent and per-scanner module/version parity; enforce DEC-086 with unknown/unlicensed/denied packages failing closed; verify scanner checksums/provenance, vulnerability scans, builds and zero-package/incomplete-inventory rejection on the exact candidate head.
+**Relevant locations:** Agent `scripts/ci-sbom.sh`, `.github/workflows/go.yml`, `.github/sbom-license-policy.yaml`, `scripts/evaluate-go-licenses.sh`, `scripts/check-go-licenses-coverage.py`, `scripts/test-check-go-licenses-coverage.py`, Agent `LICENSE` (custom first-party EPUL 1.0), Agent `docs/PROJECT_HANDOFF.md`, and PR #86.
 
-**Acceptance evidence:** Clean compliant scan of the Agent product and selected scanner-tool dependencies, exact Agent SHA and retained SBOM/license/vulnerability reports; or explicit owner disposition recorded with scope and rationale. Do not add package ignores or copy Server license allowances.
+**Validation:** Candidate is pinned to `github.com/google/go-licenses/v2@v2.0.1`; candidate code has explicit version/build-info and binary-hash checks, isolated Go module cache, full `go list -m -json all` coverage comparison on Linux/Windows/macOS, verified first-party EPUL separation, and fail-closed third-party license classification. Regression tests cover missing/denied/unknown/unmapped modules, strict policy with no ignores, EPUL handling, stderr diagnostics and module mapping. The candidate is diagnostic only and `continue-on-error`; authoritative Syft/Grant remains unchanged. Its candidate result is not accepted until every module in scope has an allowlisted, known license and SBOM/package equivalence is independently reviewed.
 
-**Next:** Agent encrypted operational database work, subject to its documented schema/key and policy dependencies.
+**Acceptance evidence:** Exact Agent PR head; successful regression tests and candidate output; complete one-to-one coverage of the authoritative module/package inventory; no denied/unknown/missing third-party licenses; binary/provenance evidence; independent security-owner approval. Existing Syft/Grant findings must remain visible until explicitly resolved.
+
+**Next:** If the candidate cannot match full SBOM scope or license classification, record it as unsuitable and continue with the existing authoritative toolchain; do not weaken DEC-086.
 
 ## 3.2 Agent encrypted operational database
 

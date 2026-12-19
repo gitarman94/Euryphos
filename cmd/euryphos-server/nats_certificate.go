@@ -200,7 +200,7 @@ func (s *Server) processNATSBootstrapCertificateRequest(
 // revocation state to both new and idempotent certificate responses. The
 // application receives no CA private key and does not create or mutate CRLs.
 func (s *Server) encodeNATSBootstrapCertificateResponse(response natsBootstrapCertificateResponse) ([]byte, error) {
-	issuerPEM, crlPEM, err := s.currentDeviceMTLSRevocationMaterial()
+	issuerPEM, crlPEM, err := s.currentDeviceCertificateRevocationMaterial()
 	if err != nil {
 		return nil, fmt.Errorf("load protected Server CRL for NATS bootstrap: %w", err)
 	}

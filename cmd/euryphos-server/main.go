@@ -67,11 +67,11 @@ type Server struct {
 	startedAt               time.Time
 	deviceCertificateIssuer      func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error)
 	testNow                      func() time.Time // Test-only clock for deterministic expiry boundary coverage.
-	deviceMTLSRevocationMaterial  func() (issuerPEM, crlPEM []byte, err error) // Test override; production uses the short-lived protected-file cache.
-	deviceMTLSCacheMu             sync.Mutex
-	deviceMTLSCacheUntil          time.Time
-	deviceMTLSCachedIssuerPEM     []byte
-	deviceMTLSCachedCRLPEM        []byte
+	deviceCRLMaterialOverride  func() (issuerPEM, crlPEM []byte, err error) // Test override; production uses the short-lived protected-file cache.
+	deviceCRLCacheMu             sync.Mutex
+	deviceCRLCacheUntil          time.Time
+	deviceCRLCachedIssuerPEM     []byte
+	deviceCRLCachedCRLPEM        []byte
 	// Test-only protected proof-store override; production uses the fixed root-owned /run path.
 	initialSetupBootstrapProofDirectory string
 	initialSetupBootstrapProofOwnerUID uint32
@@ -211,28 +211,6 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("load and validate the mandatory Master HTTPS identity: %w", err)
 	}
-	agentMTLSEnabled, err := parseOptionalBoolean(os.Getenv("EURYPHOS_AGENT_MTLS_ENABLED"))
-	if err != nil {
-		return fmt.Errorf("invalid EURYPHOS_AGENT_MTLS_ENABLED setting: %w", err)
-	}
-	agentMTLSAddr := env("EURYPHOS_AGENT_MTLS_LISTEN", ":8443")
-	if err := validateNoPort80Listener(agentMTLSAddr, "8443"); err != nil { return err }
-	var agentMTLSTLSConfig *tls.Config
-	if agentMTLSEnabled {
-		serverName := strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_MTLS_SERVER_NAME"))
-		deploymentID := strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_MTLS_DEPLOYMENT_ID"))
-		nodeID := env("EURYPHOS_AGENT_MTLS_NODE_ID", "api")
-		if serverName == "" || deploymentID == "" {
-			return errors.New("EURYPHOS_AGENT_MTLS_SERVER_NAME and EURYPHOS_AGENT_MTLS_DEPLOYMENT_ID are required when Agent mTLS is enabled")
-		}
-		agentMTLSTLSConfig, err = loadAgentAPIMTLSConfig(deploymentID, nodeID, serverName, time.Now().UTC())
-		if err != nil {
-			return fmt.Errorf("load and validate dedicated Agent API mTLS identity: %w", err)
-		}
-	}
-	if agentMTLSEnabled && agentMTLSAddr == httpsAddr {
-		return errors.New("EURYPHOS_AGENT_MTLS_LISTEN must use an address separate from the mandatory HTTPS application listener")
-	}
 	if natsEnabled {
 		// Complete all remaining configuration checks before opening the
 		// responder connection, so an early startup failure cannot leak it.
@@ -287,15 +265,6 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("listen for mandatory Euryphos HTTPS on %s: %w", httpsAddr, err)
 	}
-	var agentMTLSListener net.Listener
-	if agentMTLSEnabled {
-		agentMTLSListener, err = net.Listen(serverListenNetwork, agentMTLSAddr)
-		if err != nil {
-			_ = httpsListener.Close()
-			return fmt.Errorf("listen for Agent API mTLS on %s: %w", agentMTLSAddr, err)
-		}
-	}
-
 	serverTimeouts := func(addr string, handler http.Handler) *http.Server {
 		return &http.Server{
 			Addr:              addr,
@@ -311,24 +280,15 @@ func run() error {
 		server *http.Server
 		serve  func() error
 	}
-	serving := make([]servingServer, 0, 2)
+	serving := make([]servingServer, 0, 1)
 	browserServer := serverTimeouts(httpsAddr, browserHTTPSRoutes(s))
 	httpsListener = tls.NewListener(httpsListener, browserTLSConfig)
 	serving = append(serving, servingServer{
 		name: "mandatory HTTPS application listener", server: browserServer,
 		serve: func() error { return browserServer.Serve(httpsListener) },
 	})
-	log.Printf("Euryphos console, browser API, Agent machine API, enrollment and Setup endpoints listening with HTTPS on %s (SQLite: %s)",
+	log.Printf("Euryphos console, browser API, and Setup endpoints listening with HTTPS on %s (SQLite: %s)",
 		httpsAddr, env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
-	if agentMTLSEnabled {
-		agentMTLSServer := serverTimeouts(agentMTLSAddr, deviceMTLSRoutes(s))
-		mtlsListener := tls.NewListener(agentMTLSListener, agentMTLSTLSConfig)
-		serving = append(serving, servingServer{
-			name: "Agent API mTLS listener", server: agentMTLSServer,
-			serve: func() error { return agentMTLSServer.Serve(mtlsListener) },
-		})
-		log.Printf("Euryphos Agent API mTLS listener enabled on %s; device bearer credentials are not accepted on this listener", agentMTLSAddr)
-	}
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
@@ -434,12 +394,9 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/users/{id}/enable", s.admin(s.enableUser))
 	mux.HandleFunc("POST /api/v1/devices/{id}/approve", s.approve)
 	mux.HandleFunc("POST /api/v1/devices/{id}/revoke", s.revoke)
-	mux.HandleFunc("POST /api/v1/devices/{id}/identity/certificate", s.deviceCertificate(s.deviceAuth))
 	mux.HandleFunc("GET /api/v1/devices/{id}/identity/certificate", s.admin(s.deviceCertificateStatus))
 	mux.HandleFunc("POST /api/v1/devices/{id}/merge", s.admin(s.mergeDevice))
 	mux.HandleFunc("GET /api/v1/devices/{id}/duplicates", s.admin(s.deviceDuplicates))
-	mux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", s.deviceAuth(s.heartbeat))
-	mux.HandleFunc("POST /api/v1/devices/{id}/inventory", s.deviceAuth(s.inventory))
 	mux.HandleFunc("GET /api/v1/devices", s.admin(s.devices))
 	mux.HandleFunc("GET /api/v1/devices/{id}", s.admin(s.deviceDetail))
 	mux.HandleFunc("GET /api/v1/devices/{id}/inventory/history", s.admin(s.inventoryHistory))
@@ -1849,29 +1806,6 @@ func auditEvent(ctx context.Context, exec auditExecutor, r *http.Request, actorT
 		time.Now().UTC().Format(time.RFC3339Nano), actorType, actorID, eventType,
 		outcome, targetType, targetID, sourceIP, userAgent, payload)
 	return err
-}
-
-// deviceAuth authenticates an Agent request using its device credential.
-func (s *Server) deviceAuth(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var storedHash, status, mergedInto string
-		err := s.db.QueryRowContext(r.Context(), "SELECT COALESCE(token_hash, ''), status, COALESCE(merged_into, '') FROM devices WHERE id = ?", r.PathValue("id")).Scan(&storedHash, &status, &mergedInto)
-		validStatus := status == "approved" || (status == "merged" && mergedInto != "")
-		if err != nil || !validStatus || !constantHashMatch(storedHash, token(r)) {
-			_ = auditEvent(r.Context(), s.db, r, "device", r.PathValue("id"), "auth.device.failure", "denied", "device", r.PathValue("id"), nil)
-			write(w, http.StatusUnauthorized, response{"error": "unauthorized"})
-			return
-		}
-		if mergedInto != "" {
-			var canonicalStatus string
-			if err := s.db.QueryRowContext(r.Context(), "SELECT status FROM devices WHERE id = ?", mergedInto).Scan(&canonicalStatus); err != nil || canonicalStatus != "approved" {
-				write(w, http.StatusUnauthorized, response{"error": "device_merged_target_unavailable"})
-				return
-			}
-			r.SetPathValue("id", mergedInto)
-		}
-		next(w, r)
-	}
 }
 
 // approve approves an enrolled device and records the change.
@@ -4353,11 +4287,6 @@ func write(w http.ResponseWriter, status int, value any) {
 func bearer(r *http.Request, expected string) bool {
 	header := r.Header.Get("Authorization")
 	return strings.HasPrefix(header, "Bearer ") && constantString(strings.TrimPrefix(header, "Bearer "), expected)
-}
-
-// token returns the credential token associated with a request.
-func token(r *http.Request) string {
-	return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 }
 
 // constantString compares strings without data-dependent timing.

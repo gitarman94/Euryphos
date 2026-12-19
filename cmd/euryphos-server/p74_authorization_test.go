@@ -95,18 +95,14 @@ func TestP74DeviceCredentialsCannotCrossDeviceBoundaries(t *testing.T) {
 	}
 	claimID := "11111111-1111-4111-8111-111111111111"
 
-	cases := []struct {
-		method string
-		path   string
-		body   string
-	}{
-		{http.MethodPost, "/api/v1/devices/" + deviceB + "/heartbeat", "{\"hostname\":\"forged-host\"}"},
-		{http.MethodPost, "/api/v1/devices/" + deviceB + "/inventory", "{\"category\":\"system\",\"payload\":{\"hostname\":\"forged-host\"}}"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
-			performRequest(t, handler, tc.method, tc.path, tokenA, tc.body, http.StatusUnauthorized)
-		})
+	// Heartbeat and inventory are no longer device-authenticated HTTP APIs.
+	// NATS subject/device binding is exercised separately by
+	// TestNATSInventoryUploadRejectsSubjectAndReplyInboxMismatch.
+	for _, retiredPath := range []string{
+		"/api/v1/devices/" + deviceB + "/heartbeat",
+		"/api/v1/devices/" + deviceB + "/inventory",
+	} {
+		performRequest(t, handler, http.MethodPost, retiredPath, tokenA, "{}", http.StatusNotFound)
 	}
 
 	// Agent Job claim, acceptance, progress and result are NATS-only. The
@@ -142,14 +138,6 @@ func TestP74DeviceCredentialsCannotCrossDeviceBoundaries(t *testing.T) {
 	}
 	if status != "queued" || attempts != 0 || acceptedAt.Valid {
 		t.Fatalf("cross-device requests changed target state: status=%q attempts=%d accepted=%v", status, attempts, acceptedAt.Valid)
-	}
-	var authFailures int
-	if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE actor_type='device' AND actor_id=? AND event_type='auth.device.failure'",
-		deviceB).Scan(&authFailures); err != nil {
-		t.Fatal(err)
-	}
-	if authFailures < len(cases) {
-		t.Fatalf("cross-device authentication failures were not audited: %d", authFailures)
 	}
 	_ = tokenB // The second device's distinct credential is part of this boundary fixture.
 }
