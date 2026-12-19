@@ -129,7 +129,7 @@ func validateLegacyAgentIdentitySlot(path string, rootUID, serviceGID uint32) (l
 		return slot, fmt.Errorf("read retired Agent identity directory: %w", err)
 	}
 	allowed := map[string]os.FileMode{
-		"tls.key": 0600,
+		"tls.key": 0640,
 		"tls.csr": 0640,
 		"tls.crt": 0640,
 	}
