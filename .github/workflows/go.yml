@@ -467,15 +467,25 @@ jobs:
       - name: Build Linux PKI helper
         run: go build -trimpath ./cmd/euryphos-pki
 
-      - name: Prepare pristine Setup source worktree
+      - name: Prepare isolated clean Setup source clone
         env:
           EURYPHOS_SETUP_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         shell: bash
         run: |
           setup_source="${RUNNER_TEMP}/euryphos-setup-source"
+          source_ref="refs/heads/euryphos-ci-setup-source"
+          # The PR merge tree must be identical to the exact source SHA embedded
+          # by Setup; never build an unreviewed merge-only source modification.
           git diff --exit-code "${EURYPHOS_SETUP_SOURCE_SHA}" "${GITHUB_SHA}"
-          git worktree add --detach "${setup_source}" "${GITHUB_SHA}"
-          test "$(git -C "${setup_source}" rev-parse HEAD)" = "${GITHUB_SHA}"
+          # Clone from an explicit temporary ref so the independent clone has
+          # the pinned commit even for pull_request merge builds.
+          git update-ref "${source_ref}" "${EURYPHOS_SETUP_SOURCE_SHA}"
+          trap 'git update-ref -d "${source_ref}" || true' EXIT
+          git clone --quiet --no-hardlinks --no-checkout "$GITHUB_WORKSPACE" "${setup_source}"
+          git update-ref -d "${source_ref}"
+          trap - EXIT
+          git -C "${setup_source}" checkout --quiet --detach "${EURYPHOS_SETUP_SOURCE_SHA}"
+          test "$(git -C "${setup_source}" rev-parse HEAD)" = "${EURYPHOS_SETUP_SOURCE_SHA}"
           test -z "$(git -C "${setup_source}" status --porcelain --untracked-files=all)"
           echo "EURYPHOS_SETUP_SOURCE_DIR=${setup_source}" >> "$GITHUB_ENV"
 
@@ -490,10 +500,10 @@ jobs:
             test -z "$(git status --porcelain --untracked-files=all)"
             go build -trimpath -buildvcs=true \
               -ldflags "-X main.setupInstallerSourceCommit=${EURYPHOS_SETUP_SOURCE_SHA}" \
-              -o "$GITHUB_WORKSPACE/euryphos-setup" ./cmd/euryphos-setup
-            build_info="$(go version -m "$GITHUB_WORKSPACE/euryphos-setup")"
+              -o "$RUNNER_TEMP/euryphos-setup-linux" ./cmd/euryphos-setup
+            build_info="$(go version -m "$RUNNER_TEMP/euryphos-setup-linux")"
             printf '%s\n' "$build_info"
-            grep -Eq "[[:space:]]build[[:space:]]vcs.revision=${GITHUB_SHA}$" <<<"$build_info"
+            grep -Eq "[[:space:]]build[[:space:]]vcs.revision=${EURYPHOS_SETUP_SOURCE_SHA}$" <<<"$build_info"
             grep -Eq "[[:space:]]build[[:space:]]vcs.modified=false$" <<<"$build_info"
             test -z "$(git status --porcelain --untracked-files=all)"
           )
@@ -514,7 +524,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/euryphos-browser-venv"
           "$RUNNER_TEMP/euryphos-browser-venv/bin/pip" install --disable-pip-version-check --no-input playwright==1.66.0
           EURYPHOS_CHROME_BIN="${{ steps.setup-chrome.outputs.chrome-path }}" \
-          EURYPHOS_SETUP_BIN="$PWD/euryphos-setup" \
+          EURYPHOS_SETUP_BIN="$RUNNER_TEMP/euryphos-setup-linux" \
           EURYPHOS_PLAYWRIGHT_PYTHON="$RUNNER_TEMP/euryphos-browser-venv/bin/python" \
             bash scripts/test-setup-browser.sh
 
@@ -532,7 +542,7 @@ jobs:
             for binary in "$RUNNER_TEMP/euryphos-setup.exe" "$RUNNER_TEMP/euryphos-setup-macos"; do
               build_info="$(go version -m "$binary")"
               printf '%s\n' "$build_info"
-              grep -Eq "[[:space:]]build[[:space:]]vcs.revision=${GITHUB_SHA}$" <<<"$build_info"
+              grep -Eq "[[:space:]]build[[:space:]]vcs.revision=${EURYPHOS_SETUP_SOURCE_SHA}$" <<<"$build_info"
               grep -Eq "[[:space:]]build[[:space:]]vcs.modified=false$" <<<"$build_info"
             done
             test -z "$(git status --porcelain --untracked-files=all)"
@@ -544,14 +554,15 @@ jobs:
         run: |
           bundle="${RUNNER_TEMP}/euryphos-setup-test-candidate"
           mkdir -m 0700 -p "${bundle}"
-          install -m 0755 euryphos-setup "${bundle}/euryphos-setup-linux-amd64"
+          install -m 0755 "$RUNNER_TEMP/euryphos-setup-linux" "${bundle}/euryphos-setup-linux-amd64"
           install -m 0755 "${RUNNER_TEMP}/euryphos-setup.exe" "${bundle}/euryphos-setup-windows-amd64.exe"
           install -m 0755 "${RUNNER_TEMP}/euryphos-setup-macos" "${bundle}/euryphos-setup-macos-arm64"
           cat > "${bundle}/BUILD-INFO.txt" <<EOF
           Euryphos Setup install-test candidate
           Repository: ${GITHUB_REPOSITORY}
           Installer source commit pinned by the binary: ${EURYPHOS_SETUP_SOURCE_SHA}
-          Build source commit (Go VCS revision): ${GITHUB_SHA}
+          Build source commit (Go VCS revision): ${EURYPHOS_SETUP_SOURCE_SHA}
+          Workflow event commit (tree verified): ${GITHUB_SHA}
           Build tree clean: true
           Event: ${GITHUB_EVENT_NAME}
           Run: ${GITHUB_RUN_ID}
