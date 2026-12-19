@@ -382,7 +382,9 @@ func TestAgentIdentityIsEndpointDeviceOnly(t *testing.T) {
 		identity := Identity{
 			Purpose: purpose, Service: "agent",
 			DeploymentID: "deployment-01", NodeID: "api-01",
-			DNSNames: []string{"agent.example.test"},
+		}
+		if purpose == PurposeInternalServiceServer {
+			identity.DNSNames = []string{"agent.example.test"}
 		}
 		if err := identity.Validate(); err == nil {
 			t.Fatalf("Agent identity was accepted for retired internal-service purpose %q", purpose)
