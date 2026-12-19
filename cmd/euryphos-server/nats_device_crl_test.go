@@ -6,6 +6,9 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"crypto/tls"
+	"net/http"
+	"net/http/httptest"
 	"errors"
 	"math/big"
 	"strings"
@@ -80,13 +83,27 @@ func addNATSDeviceCertificateRecord(t *testing.T, server *Server, deviceID strin
 }
 
 
+
+func newDeviceCRLRequest(deviceID string, cert deviceCRLTestPKI, withCertificate bool) *http.Request {
+	request := httptest.NewRequest(http.MethodPost,
+		"/api/v1/devices/"+deviceID+"/identity/certificate", strings.NewReader(`{}`))
+	request.SetPathValue("id", deviceID)
+	if withCertificate {
+		request.TLS = &tls.ConnectionState{
+			PeerCertificates: []*x509.Certificate{cert.leaf, cert.issuer, cert.root},
+			VerifiedChains:   [][]*x509.Certificate{{cert.leaf, cert.issuer, cert.root}},
+		}
+	}
+	return request
+}
+
 func TestAuthenticateNATSDeviceFailsClosedForInvalidCRLMaterial(t *testing.T) {
 	now := time.Now().UTC()
 	const deviceID = "device_nats_crl"
-	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	cert := newDeviceCRLTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
-	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, cert, now)
 
 	chain := []*x509.Certificate{cert.leaf, cert.issuer}
 	server.deviceCRLMaterialOverride = func() ([]byte, []byte, error) {
@@ -115,7 +132,7 @@ func TestAuthenticateNATSDeviceFailsClosedForInvalidCRLMaterial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherIssuer := newDeviceMTLSTestPKI(t, "device_nats_crl_other", now)
+	otherIssuer := newDeviceCRLTestPKI(t, "device_nats_crl_other", now)
 
 	cases := []struct {
 		name string

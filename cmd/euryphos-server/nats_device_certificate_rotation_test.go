@@ -262,7 +262,7 @@ func TestNATSDeviceCertificateRotationControlActivationAndFinalize(t *testing.T)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
-	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 
 	candidate, staged := stageNATSDeviceCertificateRotationTest(t, server, deviceID, active, now)
 	activation := sendNATSDeviceCertificateRotationControlTestRequest(
@@ -316,7 +316,7 @@ func TestNATSDeviceCertificateRotationControlRollbackUsesPreviousProof(t *testin
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
-	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 
 	candidate, staged := stageNATSDeviceCertificateRotationTest(t, server, deviceID, active, now)
 	activation := sendNATSDeviceCertificateRotationControlTestRequest(
@@ -353,7 +353,7 @@ func TestNATSDeviceCertificateRotationControlRejectsMismatchedProofOfPossession(
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
-	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 
 	_, staged := stageNATSDeviceCertificateRotationTest(t, server, deviceID, active, now)
 	request := natsDeviceCertificateRotationControlRequest{
@@ -440,7 +440,7 @@ func TestNATSDeviceCertificateRotationControlRequestReply(t *testing.T) {
 	server, cleanupServer := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanupServer()
 	server.testNow = func() time.Time { return now }
-	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 
 	subscription, err := serverConnection.Subscribe(subject, server.handleNATSWorkReceipt)
 	if err != nil {

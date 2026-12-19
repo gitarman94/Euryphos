@@ -6,8 +6,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"fmt"
 	"crypto/x509"
+	"fmt"
 	"encoding/pem"
 	"errors"
 	"strings"
@@ -129,29 +129,6 @@ func (s *Server) currentDeviceCertificateRevocationMaterial() ([]byte, []byte, e
 
 
 // endpointDeviceIDFromCertificate validates a device certificate and extracts its device identifier.
-func endpointDeviceIDFromCertificate(leaf *x509.Certificate) (string, error) {
-	if leaf == nil || leaf.IsCA || !leaf.BasicConstraintsValid ||
-		leaf.KeyUsage != x509.KeyUsageDigitalSignature ||
-		len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth ||
-		len(leaf.UnknownExtKeyUsage) != 0 ||
-		leaf.Subject.CommonName != endpointDeviceCertificateCommonName ||
-		len(leaf.URIs) != 1 || leaf.URIs[0] == nil ||
-		len(leaf.DNSNames)+len(leaf.IPAddresses)+len(leaf.EmailAddresses) != 0 {
-		return "", errors.New("certificate is not an exact Euryphos endpoint-device client identity")
-	}
-	const prefix = "urn:euryphos:device:"
-	uri := leaf.URIs[0].String()
-	if !strings.HasPrefix(uri, prefix) {
-		return "", errors.New("endpoint certificate URI SAN is not a device identity")
-	}
-	deviceID := strings.TrimPrefix(uri, prefix)
-	identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
-	if err := identity.Validate(); err != nil || uri != "urn:euryphos:device:"+deviceID {
-		return "", errors.New("endpoint certificate URI SAN contains an invalid device ID")
-	}
-	return deviceID, nil
-}
-
 func parseSingleCertificate(certPEM []byte) (*x509.Certificate, error) {
 	if len(certPEM) == 0 || len(certPEM) > pki.MaxPEMBytes {
 		return nil, errors.New("certificate is empty or oversized")

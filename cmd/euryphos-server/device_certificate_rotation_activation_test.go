@@ -15,7 +15,7 @@ import (
 
 func shortLivedDeviceMTLSTestPKI(t *testing.T, deviceID string, now time.Time) deviceCRLTestPKI {
 	t.Helper()
-	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	cert := newDeviceCRLTestPKI(t, deviceID, now)
 	identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
 	request, err := pki.GenerateServiceCSR(identity)
 	if err != nil {
@@ -105,7 +105,7 @@ func TestDeviceCertificateRotationActivationAndRollback(t *testing.T) {
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
-	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 
 	candidate, staged := stageDeviceCertificateForActivationTest(t, server, deviceID, active, now)
 	activation := sendDeviceCertificateRotationRequest(t,
@@ -138,11 +138,11 @@ func TestDeviceCertificateRotationActivationAndRollback(t *testing.T) {
 	}
 
 	oldCalls := 0
-	oldHandler := server.deviceMTLSAuth(func(w http.ResponseWriter, _ *http.Request) {
+	oldHandler := server.deviceCertificatePeerAuth(func(w http.ResponseWriter, _ *http.Request) {
 		oldCalls++
 		w.WriteHeader(http.StatusNoContent)
 	})
-	oldRequest := newDeviceMTLSRequest(deviceID, active, true)
+	oldRequest := newDeviceCRLRequest(deviceID, active, true)
 	oldResult := httptest.NewRecorder()
 	oldHandler.ServeHTTP(oldResult, oldRequest)
 	if oldResult.Code != http.StatusNoContent || oldCalls != 1 {
@@ -176,11 +176,11 @@ func TestDeviceCertificateRotationActivationAndRollback(t *testing.T) {
 	}
 
 	candidateCalls := 0
-	candidateHandler := server.deviceMTLSAuth(func(w http.ResponseWriter, _ *http.Request) {
+	candidateHandler := server.deviceCertificatePeerAuth(func(w http.ResponseWriter, _ *http.Request) {
 		candidateCalls++
 		w.WriteHeader(http.StatusNoContent)
 	})
-	candidateRequest := newDeviceMTLSRequest(deviceID, candidate, true)
+	candidateRequest := newDeviceCRLRequest(deviceID, candidate, true)
 	candidateResult := httptest.NewRecorder()
 	candidateHandler.ServeHTTP(candidateResult, candidateRequest)
 	if candidateResult.Code != http.StatusUnauthorized || candidateCalls != 0 {
@@ -195,7 +195,7 @@ func TestDeviceCertificateRotationFinalizeClosesRollbackWindow(t *testing.T) {
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
-	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 
 	candidate, staged := stageDeviceCertificateForActivationTest(t, server, deviceID, active, now)
 	activation := sendDeviceCertificateRotationRequest(t,
@@ -205,7 +205,7 @@ func TestDeviceCertificateRotationFinalizeClosesRollbackWindow(t *testing.T) {
 		t.Fatalf("activation status=%d body=%s", activation.Code, activation.Body.String())
 	}
 	finalize := sendDeviceCertificateRotationRequest(t,
-		server.deviceMTLSAuth(server.finalizeDeviceCertificateRotation),
+		server.deviceCertificatePeerAuth(server.finalizeDeviceCertificateRotation),
 		deviceID, "finalize", staged.RotationID, "", candidate)
 	if finalize.Code != http.StatusOK || !strings.Contains(finalize.Body.String(), "\"status\":\"finalized\"") {
 		t.Fatalf("finalize status=%d body=%s", finalize.Code, finalize.Body.String())
@@ -219,11 +219,11 @@ func TestDeviceCertificateRotationFinalizeClosesRollbackWindow(t *testing.T) {
 	}
 
 	oldCalls := 0
-	oldHandler := server.deviceMTLSAuth(func(w http.ResponseWriter, _ *http.Request) {
+	oldHandler := server.deviceCertificatePeerAuth(func(w http.ResponseWriter, _ *http.Request) {
 		oldCalls++
 		w.WriteHeader(http.StatusNoContent)
 	})
-	oldRequest := newDeviceMTLSRequest(deviceID, active, true)
+	oldRequest := newDeviceCRLRequest(deviceID, active, true)
 	oldResult := httptest.NewRecorder()
 	oldHandler.ServeHTTP(oldResult, oldRequest)
 	if oldResult.Code != http.StatusUnauthorized || oldCalls != 0 {
@@ -231,11 +231,11 @@ func TestDeviceCertificateRotationFinalizeClosesRollbackWindow(t *testing.T) {
 	}
 
 	newCalls := 0
-	newHandler := server.deviceMTLSAuth(func(w http.ResponseWriter, _ *http.Request) {
+	newHandler := server.deviceCertificatePeerAuth(func(w http.ResponseWriter, _ *http.Request) {
 		newCalls++
 		w.WriteHeader(http.StatusNoContent)
 	})
-	newRequest := newDeviceMTLSRequest(deviceID, candidate, true)
+	newRequest := newDeviceCRLRequest(deviceID, candidate, true)
 	newResult := httptest.NewRecorder()
 	newHandler.ServeHTTP(newResult, newRequest)
 	if newResult.Code != http.StatusNoContent || newCalls != 1 {
@@ -243,7 +243,7 @@ func TestDeviceCertificateRotationFinalizeClosesRollbackWindow(t *testing.T) {
 	}
 
 	retry := sendDeviceCertificateRotationRequest(t,
-		server.deviceMTLSAuth(server.finalizeDeviceCertificateRotation),
+		server.deviceCertificatePeerAuth(server.finalizeDeviceCertificateRotation),
 		deviceID, "finalize", staged.RotationID, "", candidate)
 	if retry.Code != http.StatusOK || !strings.Contains(retry.Body.String(), "\"idempotent\":true") {
 		t.Fatalf("idempotent finalize status=%d body=%s", retry.Code, retry.Body.String())
@@ -257,7 +257,7 @@ func TestDeviceCertificateRotationRejectsPreviousIdentityAfterOverlapDeadline(t 
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
-	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 
 	candidate, staged := stageDeviceCertificateForActivationTest(t, server, deviceID, active, now)
 	activation := sendDeviceCertificateRotationRequest(t,
@@ -269,11 +269,11 @@ func TestDeviceCertificateRotationRejectsPreviousIdentityAfterOverlapDeadline(t 
 	server.testNow = func() time.Time { return now.Add(endpointDeviceCertificateRotationOverlap + time.Second) }
 
 	oldCalls := 0
-	oldHandler := server.deviceMTLSAuth(func(w http.ResponseWriter, _ *http.Request) {
+	oldHandler := server.deviceCertificatePeerAuth(func(w http.ResponseWriter, _ *http.Request) {
 		oldCalls++
 		w.WriteHeader(http.StatusNoContent)
 	})
-	oldRequest := newDeviceMTLSRequest(deviceID, active, true)
+	oldRequest := newDeviceCRLRequest(deviceID, active, true)
 	oldResult := httptest.NewRecorder()
 	oldHandler.ServeHTTP(oldResult, oldRequest)
 	if oldResult.Code != http.StatusUnauthorized || oldCalls != 0 {
@@ -281,11 +281,11 @@ func TestDeviceCertificateRotationRejectsPreviousIdentityAfterOverlapDeadline(t 
 	}
 
 	newCalls := 0
-	newHandler := server.deviceMTLSAuth(func(w http.ResponseWriter, _ *http.Request) {
+	newHandler := server.deviceCertificatePeerAuth(func(w http.ResponseWriter, _ *http.Request) {
 		newCalls++
 		w.WriteHeader(http.StatusNoContent)
 	})
-	newRequest := newDeviceMTLSRequest(deviceID, candidate, true)
+	newRequest := newDeviceCRLRequest(deviceID, candidate, true)
 	newResult := httptest.NewRecorder()
 	newHandler.ServeHTTP(newResult, newRequest)
 	if newResult.Code != http.StatusNoContent || newCalls != 1 {
