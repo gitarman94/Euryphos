@@ -178,7 +178,7 @@ func TestNATSDeviceCertificateRenewalStageUsesServerRulesAndIsIdempotent(t *test
 	if !first.Accepted || first.HTTPStatus != http.StatusCreated || first.Response == nil ||
 		first.Response.Status != "staged" || first.Response.DeviceID != deviceID ||
 		first.Response.Idempotent || first.Response.RotationID == "" || first.Response.CertificateChainPEM == "" ||
-		first.Response.PreviousFingerprintSHA256 != certFingerprint(cert.leaf) {
+		first.Response.PreviousFingerprintSHA256 != deviceCertificateFingerprint(cert.leaf) {
 		t.Fatalf("first NATS renewal stage acknowledgement=%+v", first)
 	}
 	stagedExpiry, parseErr := time.Parse(time.RFC3339Nano, first.Response.ExpiresAt)
