@@ -11,6 +11,19 @@ Before doing any work, read [AGENTS.md](../AGENTS.md), this file and the [Implem
 
 **Delivery priority:** where no runnable installer exists, produce an exact-source, downloadable, checksum-verifiable candidate before doing more status reporting.
 
+## NATS-only Agent transport workstream — issue #173
+
+The paired retirement implementation is active on Server PR [#194](https://github.com/gitarman94/Euryphos/pull/194), branch `feat/nats-only-server-transport-20261219`, and Agent PR [#87](https://github.com/gitarman94/Euryphos-Agent/pull/87), branch `feat/nats-only-transport-retirement-20261219`.
+
+- Server source head at this handoff update: `5d346b3b4f7167972e1bcf7a263331327508878f`. Agent PR #87 source head: `10538cca454e82a7cb6f533ea7eda619350d4a11`.
+- The Server paired workflow is pinned to that exact Agent #87 SHA. The NATS workflow and Server Go workflows are being rerun for the latest Server source. Earlier exact-head attempts exposed test/compile issues; do not record them as passing. Check live run conclusions before making any validation claim.
+- Server removes the dedicated Agent mTLS listener and Agent device HTTP route registration while retaining the browser/admin/Setup HTTPS listener and administrator GET certificate-status endpoint. Shared certificate identity/record and revocation-material validation is retained in `device_revocation_material.go` for NATS authentication and rotation. NATS certificate activate/rollback proof adapters are in-memory handler adapters, not an Agent HTTP route or listener.
+- Agent #87 removes legacy Server URL/Agent API URL settings, generic HTTP request/client code and the device-mTLS HTTP client. Its Go checks passed on the exact #87 head; the paired Server pinned-NATS end-to-end test is the cross-repository validation gate.
+- The Server route regression covers the legacy Agent CSR/renewal, activation/rollback/finalization, heartbeat, inventory, Job polling/claim/acceptance/result/progress and CRL paths. The extracted certificate parser also has strict PEM-input regression coverage.
+- The source audit found no Agent runtime/installer references to `server_url`, `agent_api_url`, `server_ca_file`, `allow_insecure_http`, `https://` or Go HTTP request/client APIs in the inspected transport/runtime/installer files. This is not a substitute for the remaining full tree/package audit or installer migration qualification.
+
+Issue #173 remains open until exact-head Server Go/pinned-NATS checks, cross-repository source/config/installer audit, package/SBOM checks and its stated acceptance criteria are complete. Full-system Debian 13/systemd/SELinux and external enrollment qualification remain under #22/#53; this branch does not satisfy those gates. CRL max-age and established-session behavior remain undecided under #107.
+
 ## Current dependency state
 
 - Server main: `1fe400ef0c945fd66d00d23e394598c2abd5dd7f`.
