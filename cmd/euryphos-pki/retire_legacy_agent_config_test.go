@@ -10,6 +10,19 @@ import (
 	"testing"
 )
 
+func TestLegacyAgentRetirementRejectsSpecialPermissionBits(t *testing.T) {
+	for _, bit := range []os.FileMode{os.ModeSetuid, os.ModeSetgid, os.ModeSticky} {
+		if !hasLegacyAgentSpecialModeBits(0600 | bit) {
+			t.Fatalf("special permission bit %#v was accepted", bit)
+		}
+	}
+	for _, mode := range []os.FileMode{0600, 0640, 0750, 0755} {
+		if hasLegacyAgentSpecialModeBits(mode) {
+			t.Fatalf("ordinary permission mode %#o was rejected", mode)
+		}
+	}
+}
+
 func TestRemoveLegacyAgentMTLSEnvironmentPreservesOtherSettings(t *testing.T) {
 	original := []byte("# operator comment\r\nEURYPHOS_DB_PATH=/var/lib/euryphos/euryphos.db\r\n" +
 		"EURYPHOS_AGENT_MTLS_ENABLED=true\r\nEURYPHOS_NATS_ENABLED=true\r\n" +
@@ -148,6 +161,33 @@ func TestRemoveLegacyAgentMTLSIdentitySlotsPrevalidatesBeforeDeleting(t *testing
 			mutate: func(t *testing.T, slot string) {
 				t.Helper()
 				if err := os.Chmod(slot, 0700); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "setuid file bit",
+			mutate: func(t *testing.T, slot string) {
+				t.Helper()
+				if err := os.Chmod(filepath.Join(slot, "tls.key"), os.ModeSetuid|0640); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "setgid directory bit",
+			mutate: func(t *testing.T, slot string) {
+				t.Helper()
+				if err := os.Chmod(slot, os.ModeSetgid|0750); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "sticky directory bit",
+			mutate: func(t *testing.T, slot string) {
+				t.Helper()
+				if err := os.Chmod(slot, os.ModeSticky|0750); err != nil {
 					t.Fatal(err)
 				}
 			},

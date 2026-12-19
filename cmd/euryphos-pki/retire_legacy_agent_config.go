@@ -21,6 +21,12 @@ const (
 	legacyAgentMTLSEnvironmentPrefix      = "EURYPHOS_AGENT_MTLS_"
 )
 
+// hasLegacyAgentSpecialModeBits rejects setuid, setgid and sticky bits. FileMode.Perm()
+// deliberately excludes these bits, so checking Perm() alone is not an exact mode check.
+func hasLegacyAgentSpecialModeBits(mode os.FileMode) bool {
+	return mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0
+}
+
 type legacyAgentConfigRetirementReceipt struct {
 	Retired         bool   `json:"retired"`
 	Service         string `json:"service"`
@@ -73,7 +79,7 @@ func removeLegacyAgentMTLSJournal() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("inspect retired Agent activation journal: %w", err)
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 ||
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || hasLegacyAgentSpecialModeBits(info.Mode()) ||
 		!masterNATSPathOwnedByRoot(legacyAgentMTLSActivationJournalPath) ||
 		info.Size() <= 0 || info.Size() > legacyAgentMTLSJournalMaxBytes {
 		return false, errors.New("retired Agent activation journal is not a protected root-owned mode-0600 file")
@@ -113,7 +119,7 @@ func validateLegacyAgentDirectory(path string, uid, gid uint32, mode os.FileMode
 		return err
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || info.Mode().Perm() != mode ||
-		!legacyAgentPathOwner(path, uid, gid) {
+		hasLegacyAgentSpecialModeBits(info.Mode()) || !legacyAgentPathOwner(path, uid, gid) {
 		return fmt.Errorf("legacy Agent PKI directory %s has unexpected type, owner or mode", path)
 	}
 	return nil
@@ -144,7 +150,8 @@ func validateLegacyAgentIdentitySlot(path string, rootUID, serviceGID uint32) (l
 			return slot, fmt.Errorf("inspect retired Agent PKI file %s: %w", entry.Name(), err)
 		}
 		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 ||
-			info.Mode().Perm() != mode || !legacyAgentPathOwner(filePath, rootUID, serviceGID) {
+			info.Mode().Perm() != mode || hasLegacyAgentSpecialModeBits(info.Mode()) ||
+			!legacyAgentPathOwner(filePath, rootUID, serviceGID) {
 			return slot, fmt.Errorf("refusing to remove retired Agent PKI file %s with unexpected type, owner or mode", entry.Name())
 		}
 		slot.files = append(slot.files, entry.Name())
