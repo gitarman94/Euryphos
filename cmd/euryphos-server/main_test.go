@@ -57,6 +57,12 @@ func TestValidateExplicitHTTPSListenAddress(t *testing.T) {
 func legacyAgentJobTestRoutes(s *Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", routes(s))
+	// These direct handler mappings are an in-memory test harness for shared
+	// SQL/business logic. They are never registered by routes() or run's HTTPS
+	// listener; production Agent requests reach these handlers only after the
+	// authenticated NATS adapter has bound the device identity to the subject.
+	mux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", s.heartbeat)
+	mux.HandleFunc("POST /api/v1/devices/{id}/inventory", s.inventory)
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.nextJob)
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", s.acceptJob)
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.jobResult)
@@ -1120,14 +1126,25 @@ func TestDuplicateMergePreservesAgentCredential(t *testing.T) {
 	if !strings.Contains(string(candidates),canonical) { t.Fatalf("duplicate candidate not returned: %s",candidates) }
 	performRequest(t,handler,http.MethodPost,"/api/v1/devices/"+source+"/merge","admin-test-token",
 		"{\"canonical_device_id\":\""+canonical+"\"}",http.StatusOK)
-	performRequest(t,handler,http.MethodPost,"/api/v1/devices/"+source+"/heartbeat","source-token",
-		"{\"hostname\":\"merged-host\",\"os_family\":\"linux\"}",http.StatusOK)
+	// Agent device-authenticated HTTPS is retired. A merge must preserve the
+	// independent stored identities as records without transferring or reusing
+	// the source Bearer credential as a canonical-device credential.
+	var sourceCredential, canonicalCredential string
+	if err := db.QueryRow("SELECT COALESCE(token_hash,'') FROM devices WHERE id=?", source).Scan(&sourceCredential); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT COALESCE(token_hash,'') FROM devices WHERE id=?", canonical).Scan(&canonicalCredential); err != nil {
+		t.Fatal(err)
+	}
+	if sourceCredential != hash("source-token") || canonicalCredential != hash("canonical-token") {
+		t.Fatalf("device merge changed credential ownership: source=%q canonical=%q", sourceCredential, canonicalCredential)
+	}
 	var hostname,status,mergedInto string
 	if err:=db.QueryRow("SELECT hostname,status,COALESCE(merged_into,'') FROM devices WHERE id=?",canonical).Scan(&hostname,&status,&mergedInto);err!=nil {
 		t.Fatal(err)
 	}
-	if hostname!="merged-host" || status!="approved" || mergedInto!="" {
-		t.Fatalf("old credential did not route to canonical device: hostname=%q status=%q merged_into=%q",hostname,status,mergedInto)
+	if hostname!="workstation-a" || status!="approved" || mergedInto!="" {
+		t.Fatalf("merge changed canonical identity unexpectedly: hostname=%q status=%q merged_into=%q",hostname,status,mergedInto)
 	}
 	if err:=db.QueryRow("SELECT status,merged_into FROM devices WHERE id=?",source).Scan(&status,&mergedInto);err!=nil {
 		t.Fatal(err)
