@@ -33,7 +33,7 @@ type deviceCertificateRenewalResponse struct {
 	Idempotent                bool   `json:"idempotent"`
 }
 
-func sendDeviceCertificateRenewalRequest(t *testing.T, handler http.Handler, deviceID string, cert deviceMTLSTestPKI, csrPEM []byte, withTLS bool) *httptest.ResponseRecorder {
+func sendDeviceCertificateRenewalRequest(t *testing.T, handler http.Handler, deviceID string, cert deviceCRLTestPKI, csrPEM []byte, withTLS bool) *httptest.ResponseRecorder {
 	t.Helper()
 	body, err := json.Marshal(map[string]string{"csr_pem": string(csrPEM)})
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func newDeliveryExpiryTestServer(t *testing.T, deviceID, deviceToken, ttl string) (*Server, deviceMTLSTestPKI, func()) {
+func newDeliveryExpiryTestServer(t *testing.T, deviceID, deviceToken, ttl string) (*Server, deviceCRLTestPKI, func()) {
 	t.Helper()
 	now := time.Now().UTC()
 	cert := newDeviceMTLSTestPKI(t, deviceID, now)
@@ -43,7 +43,7 @@ func insertDeliveryExpiryTestJob(t *testing.T, db *sql.DB, jobID, deviceID strin
 	}
 }
 
-func deliveryMTLSRequest(method, path string, cert deviceMTLSTestPKI, body string) *http.Request {
+func deliveryMTLSRequest(method, path string, cert deviceCRLTestPKI, body string) *http.Request {
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	request.TLS = &tls.ConnectionState{
 		PeerCertificates: []*x509.Certificate{cert.leaf, cert.issuer, cert.root},

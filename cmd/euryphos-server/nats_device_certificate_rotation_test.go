@@ -99,9 +99,9 @@ func stageNATSDeviceCertificateRotationTest(
 	t *testing.T,
 	server *Server,
 	deviceID string,
-	active deviceMTLSTestPKI,
+	active deviceCRLTestPKI,
 	now time.Time,
-) (deviceMTLSTestPKI, deviceCertificateRenewalResponse) {
+) (deviceCRLTestPKI, deviceCertificateRenewalResponse) {
 	t.Helper()
 	identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
 	request, err := pki.GenerateServiceCSR(identity)

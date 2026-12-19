@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	maxEndpointDeviceCSRBytes = pki.MaxCSRBytes
 	defaultEndpointDeviceCertificateLifetime = 365 * 24 * time.Hour
 	defaultDeviceCertificateRenewalWindow = 90 * 24 * time.Hour
 	deviceCertificateRenewalWindow = defaultDeviceCertificateRenewalWindow

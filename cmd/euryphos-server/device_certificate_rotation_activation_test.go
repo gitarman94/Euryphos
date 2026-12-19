@@ -13,7 +13,7 @@ import (
 	"github.com/gitarman94/euryphos/internal/pki"
 )
 
-func shortLivedDeviceMTLSTestPKI(t *testing.T, deviceID string, now time.Time) deviceMTLSTestPKI {
+func shortLivedDeviceMTLSTestPKI(t *testing.T, deviceID string, now time.Time) deviceCRLTestPKI {
 	t.Helper()
 	cert := newDeviceMTLSTestPKI(t, deviceID, now)
 	identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
@@ -41,7 +41,7 @@ func sendDeviceCertificateRotationRequest(
 	t *testing.T,
 	handler http.Handler,
 	deviceID, endpoint, rotationID, reason string,
-	cert deviceMTLSTestPKI,
+	cert deviceCRLTestPKI,
 ) *httptest.ResponseRecorder {
 	t.Helper()
 	body, err := json.Marshal(map[string]string{
@@ -65,7 +65,7 @@ func sendDeviceCertificateRotationRequest(
 	return result
 }
 
-func stageDeviceCertificateForActivationTest(t *testing.T, server *Server, deviceID string, active deviceMTLSTestPKI, now time.Time) (deviceMTLSTestPKI, deviceCertificateRenewalResponse) {
+func stageDeviceCertificateForActivationTest(t *testing.T, server *Server, deviceID string, active deviceCRLTestPKI, now time.Time) (deviceCRLTestPKI, deviceCertificateRenewalResponse) {
 	t.Helper()
 	server.testNow = func() time.Time { return now }
 	server.deviceCertificateIssuer = func(requestDeviceID string, csrPEM []byte, issuedAt time.Time) ([]byte, error) {
