@@ -774,7 +774,7 @@ func (s *Server) authenticateNATSDevice(ctx context.Context, chain []*x509.Certi
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	issuerPEM, crlPEM, err := s.currentDeviceMTLSRevocationMaterial()
+	issuerPEM, crlPEM, err := s.currentDeviceCertificateRevocationMaterial()
 	if err != nil {
 		return "", fmt.Errorf("load current endpoint-device issuer and CRL: %w", err)
 	}
@@ -798,7 +798,7 @@ func (s *Server) authenticateNATSDevice(ctx context.Context, chain []*x509.Certi
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := s.validateDeviceMTLSRecordContext(ctx, deviceID, leaf); err != nil {
+	if err := s.validateDeviceCertificateRecordContext(ctx, deviceID, leaf); err != nil {
 		return "", fmt.Errorf("endpoint-device certificate is not an active canonical device identity: %w", err)
 	}
 	return deviceID, nil

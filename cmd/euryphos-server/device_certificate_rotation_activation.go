@@ -73,7 +73,7 @@ func (s *Server) deviceMTLSRotationAuth(next http.HandlerFunc) http.HandlerFunc 
 			rotationAPIError(w, http.StatusUnauthorized, "device_client_certificate_issuer_missing")
 			return
 		}
-		issuerPEM, crlPEM, err := s.currentDeviceMTLSRevocationMaterial()
+		issuerPEM, crlPEM, err := s.currentDeviceCertificateRevocationMaterial()
 		if err != nil {
 			rotationAPIError(w, http.StatusServiceUnavailable, "device_certificate_revocation_unavailable")
 			return
