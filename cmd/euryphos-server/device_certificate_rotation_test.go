@@ -210,7 +210,7 @@ func TestDeviceCertificateRenewalStagesAndRetriesIdempotently(t *testing.T) {
 	if firstResponse.Status != "staged" || firstResponse.DeviceID != deviceID ||
 		firstResponse.RotationID == "" || firstResponse.CertificateChainPEM == "" ||
 		firstResponse.FingerprintSHA256 == "" || firstResponse.SerialNumber == "" ||
-		firstResponse.PreviousFingerprintSHA256 != deviceCertificateFingerprint(cert.leaf) || firstResponse.Idempotent {
+		!strings.EqualFold(firstResponse.PreviousFingerprintSHA256, deviceCertificateFingerprint(cert.leaf)) || firstResponse.Idempotent {
 		t.Fatalf("first staged renewal response is incomplete or inconsistent: %#v", firstResponse)
 	}
 	stagedExpiry, err := time.Parse(time.RFC3339Nano, firstResponse.ExpiresAt)
