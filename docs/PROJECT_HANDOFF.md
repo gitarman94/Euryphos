@@ -1,6 +1,6 @@
 # Euryphos — Continuation Handoff
 
-**Snapshot:** 2026-12-18  
+**Snapshot:** 2026-12-19  
 **Server:** [gitarman94/Euryphos](https://github.com/gitarman94/Euryphos)  
 **Agent:** [gitarman94/Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent)  
 **Product status:** early development; not production-ready.
@@ -13,35 +13,31 @@ Before doing any work, read [AGENTS.md](../AGENTS.md), this file and the [Implem
 
 ## Current dependency state
 
-- Server main: 1fe400ef0c945fd66d00d23e394598c2abd5dd7f.
-- PR #190 (pqc-gate0-implementation): open/draft; current head after merging main and fixing the bootstrap-proof permission test is 9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7.
-- PR #192 (p0a-installer-serialization): open/draft, based on the current PR #190 head above. Its synchronized merge head is a4b1c16202929e5a90f45c2197039f25c5d78588; later documentation-only commits may advance its branch head. Verify live GitHub before continuing.
-- The PR stack now includes main's privileged root-owned Setup bootstrap-proof implementation. PR #192 retains the stronger implementation and tests: directory locking, exact-operation expired-proof replacement, read-only proof verification, same-operation proof reissue, hard-link/permission checks and concurrent-consumer/replacement regressions.
-- A Go 1.27.5 runner exposed a portability failure in the new #190 test: os.FileInfo.Sys() did not match the *unix.Stat_t assertion. The test now uses unix.Lstat directly for the directory and proof file, including no-follow/type checks. Fresh exact-head validation is required on #190 and #192 before review.
-- No independent maintainer review is recorded for either PR. Do not self-approve or invent a reviewer.
-- Issue #22 remains the full-system Debian 13/systemd/SELinux-Enforcing gate. Agent enrollment #53 remains blocked behind #22.
+- Server main: `1fe400ef0c945fd66d00d23e394598c2abd5dd7f`.
+- PR #190 (`pqc-gate0-implementation`): open/draft at exact head `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, based on current main. Exact-head push Go [#50203381626](https://github.com/gitarman94/Euryphos/actions/runs/50203381626), PR Go [#50203390104](https://github.com/gitarman94/Euryphos/actions/runs/50203390104), and paired live Agent/NATS lifecycle [#50203390218](https://github.com/gitarman94/Euryphos/actions/runs/50203390218) completed successfully.
+- PR #192 (`p0a-installer-serialization`): open/draft at exact head `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`, based directly on the current #190 head above. Exact-head push Go [#50203624626](https://github.com/gitarman94/Euryphos/actions/runs/50203624626) and PR Go [#50203632139](https://github.com/gitarman94/Euryphos/actions/runs/50203632139) each passed all 11 jobs; paired live Agent/NATS lifecycle [#50203632100](https://github.com/gitarman94/Euryphos/actions/runs/50203632100) passed. This includes the seven-image installer lock matrix, Debian 13/systemd-container installer transaction, Setup-over-hybrid-SSH, SSH-loss/recovery, supply-chain, OpenSSH hybrid/composite interoperability and live NATS lifecycle tests.
+- Neither PR has an independent maintainer review. Both remain draft/open; green automated checks do not approve the PRs or the operator runbook.
+- Server issue [#22](https://github.com/gitarman94/Euryphos/issues/22) remains open for a full Debian 13/systemd VM or bare-metal host with SELinux Enforcing and an actual reboot/recovery. Agent enrollment [#53](https://github.com/gitarman94/Euryphos/issues/53) remains blocked behind #22.
+- Agent main is `85d62384a7e7c5d45b1cef7b16937199c82d4690`. The Server paired lifecycle workflow is pinned to Agent `1b9df1da2cb53c5b7c5364c900ab08d94a8e0cec`; comparison shows six commits ahead and zero behind, all six documentation-only, so the tested Agent runtime source is unchanged. Agent PR #86 remains open/draft with its scanner-tool license gate failing closed; see the Agent handoff.
 
 ## Runnable Setup test candidate
 
-A downloadable Setup test candidate has been built and verified:
-- GitHub artifact: [euryphos-setup-test-candidate, artifact 17183584722](https://github.com/gitarman94/Euryphos/actions/runs/50201502716/artifacts/17183584722).
-- Local copy: Euryphos-Setup-Test-Candidate-2d4648a.zip.
-- Archive SHA-256: b5c9ced828173f193e6166ebd1de0961b27af5f495cfc75949f8115c182a2fa9.
-- Contents: Linux amd64, Windows amd64, macOS arm64, BUILD-INFO.txt, SHA256SUMS.
-- Embedded installer source SHA: 2d4648ab1dba25277b4a4b43d8f9eb9338e5f0fc.
-- A direct Git comparison from that candidate commit to synchronized merge head a4b1c16 shows only three documentation files differ; the executable, installer and PKI source files are unchanged.
-- All internal checksums passed; file types were verified; Linux -h and a local HTTPS Setup UI smoke test passed. The smoke test verified loopback-only binding, HTTPS using the generated temporary root CA, and PEM removal after SIGTERM.
-- Linux requires glibc. Windows/macOS are cross-compiled only and need native runtime qualification.
+A new source-pinned Setup candidate was built from the current exact PR #192 head:
+- GitHub artifact: [euryphos-setup-test-candidate, artifact 17185713088](https://github.com/gitarman94/Euryphos/actions/runs/50203632139/artifacts/17185713088), from PR workflow [#50203632139](https://github.com/gitarman94/Euryphos/actions/runs/50203632139).
+- Archive SHA-256: `36f877fcce3e85483c7b562b42e1cfb8415ffa32642cc660b85169485225637f` (matches the GitHub artifact digest).
+- Contents: Linux amd64, Windows amd64, macOS arm64, BUILD-INFO.txt and SHA256SUMS.
+- Embedded source SHA: `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`, matching the exact PR head. Internal SHA256SUMS checks passed; ELF/Mach-O/PE file types were verified; Linux `-h` passed.
+- Linux is a native amd64 build and dynamically links glibc. Windows amd64 and macOS arm64 are cross-compiled only and are not native runtime qualifications.
 
-This is an unsigned test candidate, not a signed release and not production approval. It is suitable for controlled testing on disposable targets after the independent review/runbook gates. Do not run it against production hosts.
+This is an unsigned test candidate, not a signed release, not a production-approved build, and not evidence of owner-workstation or target-host acceptance. Do not run it against production hosts.
 
-The PR workflow links the exact source commit into Setup with -X main.setupInstallerSourceCommit=<SHA>; the target plan and installer source are pinned rather than fetched from moving main. The tagged-release workflow now builds Setup binaries for Linux/Windows/macOS, checksums them and verifies provenance before publication.
+The PR workflow pins the source commit into Setup with `-X main.setupInstallerSourceCommit=<SHA>`; the target plan and installer source are pinned rather than fetched from moving main. The tagged-release workflow builds Setup binaries for Linux/Windows/macOS, checksums them and verifies provenance before publication.
 
 ## Next action
 
-The first backlog item is independent maintainer review of PR #190, followed by PR #192 on its synchronized base. The current exact-head Go and live-NATS workflows must pass first. No reviewer is assigned and no CODEOWNERS mapping exists; request a real independent Server maintainer rather than treating this as an assistant-only approval.
+Obtain an independent Server maintainer review of PR #190 at `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, followed by PR #192 at `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`. Exact-head Go and live-NATS validation now pass; no independent reviewer is assigned or recorded. Do not self-approve or treat CI as review.
 
-Then follow the backlog order: explicit runbook approval, owner-workstation trust import/removal and Setup restart/reconnect, full-system issue #22, then Agent enrollment #53.
+Then follow the backlog order: explicit runbook approval, owner-workstation trust import/removal and Setup restart/reconnect, full-system issue #22, then Agent enrollment #53. No owner-workstation or full-system host gate is cleared by container CI.
 
 ## Architecture constraints to retain
 
