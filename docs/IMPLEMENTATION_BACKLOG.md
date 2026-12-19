@@ -169,19 +169,21 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 # 3. Agent and product work
 
-## 3.1 Agent software supply-chain license gate — Agent PR #86
+## 3.1 Dependency license gate and scanner toolchain — Agent PR #86
 
-**Next action:** Find a compliant scanner/toolchain for Agent PR #86 or obtain explicit owner disposition; do not modify DEC-086 without authorization.
+**Next action:** Complete the exact-head diagnostic `go-licenses v2.0.1` comparison against the complete module graph, then make a documented no-go or a separately reviewed equivalence proposal. Keep the existing Syft/Grant license gate authoritative and fail-closed.
 
-**Missing:** Agent PR #86 head `0192b12c418870198717cdf6eefe70ddf583e136` now generates complete, exact module/version inventories, but strict policy evaluation still fails for 11 scanner-tool dependencies in both Syft and Grant graphs (10 MPL-2.0 and one BSD-2-Clause-Views). The Agent product graph is 29/29 allowed and govulncheck is 6/6 allowed. The newer upstream tags Syft v1.58.0 and Grant v0.8.1 still include all 11 denied module versions in their tagged `go.mod`; simple version bumps are not a compliant fix. No approved exception or validated replacement is recorded.
+**Missing:** Exact full-module-graph candidate result for Agent and scanner tool dependencies across Linux/Windows/macOS; comparison against the authoritative SBOM package/module inventory and denied-license findings; independent maintainer/security-owner review; explicit owner disposition of the existing 11 denied scanner-tool dependency versions. No license exception or allowlist expansion is approved.
 
-**Dependencies/owner:** Agent PR #86; owner license disposition or an independently validated, checksum-verified compliant scanner/toolchain.
+**Dependencies/owner:** Agent PR #86 (`fix/sbom-license-scan-20261215`), DEC-086 policy `.github/sbom-license-policy.yaml`, and Agent supply-chain workflow. Security owner approval is required before any scanner replacement or policy change. This work does not unblock or reorder Server #190 -> #192 -> #194.
 
-**Validation:** Preserve exact Agent and per-scanner module/version parity; enforce DEC-086 with unknown/unlicensed/denied packages failing closed; verify scanner checksums/provenance, vulnerability scans, builds and zero-package/incomplete-inventory rejection on the exact candidate head.
+**Relevant locations:** Agent `scripts/ci-sbom.sh`, `.github/workflows/go.yml`, `.github/sbom-license-policy.yaml`, `scripts/evaluate-go-licenses.sh`, `scripts/check-go-licenses-coverage.py`, `scripts/test-check-go-licenses-coverage.py`, Agent `LICENSE` (custom first-party EPUL 1.0), Agent `docs/PROJECT_HANDOFF.md`, and PR #86.
 
-**Acceptance evidence:** Clean compliant scan of the Agent product and selected scanner-tool dependencies, exact Agent SHA and retained SBOM/license/vulnerability reports; or explicit owner disposition recorded with scope and rationale. Do not add package ignores or copy Server license allowances.
+**Validation:** Candidate is pinned to `github.com/google/go-licenses/v2@v2.0.1`; candidate code has explicit version/build-info and binary-hash checks, isolated Go module cache, full `go list -m -json all` coverage comparison on Linux/Windows/macOS, verified first-party EPUL separation, and fail-closed third-party license classification. Regression tests cover missing/denied/unknown/unmapped modules, strict policy with no ignores, EPUL handling, stderr diagnostics and module mapping. The candidate is diagnostic only and `continue-on-error`; authoritative Syft/Grant remains unchanged. Its candidate result is not accepted until every module in scope has an allowlisted, known license and SBOM/package equivalence is independently reviewed.
 
-**Next:** Agent encrypted operational database work, subject to its documented schema/key and policy dependencies.
+**Acceptance evidence:** Exact Agent PR head; successful regression tests and candidate output; complete one-to-one coverage of the authoritative module/package inventory; no denied/unknown/missing third-party licenses; binary/provenance evidence; independent security-owner approval. Existing Syft/Grant findings must remain visible until explicitly resolved.
+
+**Next:** If the candidate cannot match full SBOM scope or license classification, record it as unsuitable and continue with the existing authoritative toolchain; do not weaken DEC-086.
 
 ## 3.2 Agent encrypted operational database
 
