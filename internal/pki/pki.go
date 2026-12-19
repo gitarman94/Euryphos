@@ -640,11 +640,17 @@ func (i Identity) Validate() error {
 			return errors.New("browser HTTPS identity must identify Master DNS or IP names only")
 		}
 	case PurposeInternalServiceServer:
+		if i.Service == "agent" {
+			return errors.New("Agent endpoints must use endpoint-device certificates, not internal-service server certificates")
+		}
 		if !validService(i.Service) || i.Service == "nats-auth" || !validIdentifier(i.DeploymentID) || !validIdentifier(i.NodeID) ||
 			len(i.DNSNames)+len(i.IPAddresses) == 0 {
 			return errors.New("internal service server identity is incomplete or invalid")
 		}
 	case PurposeInternalServiceClient:
+		if i.Service == "agent" {
+			return errors.New("Agent endpoints must use endpoint-device certificates, not internal-service client certificates")
+		}
 		if !validService(i.Service) || !validIdentifier(i.DeploymentID) || !validIdentifier(i.NodeID) ||
 			len(i.DNSNames) != 0 || len(i.IPAddresses) != 0 {
 			return errors.New("internal service client identity is incomplete or contains server SANs")
