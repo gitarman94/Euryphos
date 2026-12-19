@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"database/sql"
 	"encoding/hex"
-	"crypto/x509"
-	"fmt"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -104,12 +104,15 @@ func (s *Server) validateDeviceCertificateRecordContext(ctx context.Context, dev
 }
 
 func (s *Server) currentDeviceCertificateRevocationMaterial() ([]byte, []byte, error) {
+	if s == nil {
+		return nil, nil, errors.New("device certificate revocation material server is unavailable")
+	}
 	if s.deviceCRLMaterialOverride != nil {
 		return s.deviceCRLMaterialOverride()
 	}
-	// Re-reading protected files on every API request would create avoidable
-	// filesystem work under fleet load. A two-second cache bounds CRL update
-	// propagation while collapsing concurrent refreshes to one file read.
+	// Re-reading protected files for every authenticated NATS operation would
+	// create avoidable filesystem work under fleet load. A two-second cache
+	// bounds CRL update propagation while collapsing concurrent refreshes to one file read.
 	s.deviceCRLCacheMu.Lock()
 	defer s.deviceCRLCacheMu.Unlock()
 	now := time.Now()
@@ -128,30 +131,19 @@ func (s *Server) currentDeviceCertificateRevocationMaterial() ([]byte, []byte, e
 }
 
 
-// endpointDeviceIDFromCertificate validates a device certificate and extracts its device identifier.
+// parseSingleCertificate accepts exactly one bounded PEM certificate with no
+// non-whitespace preamble, trailing content or additional PEM blocks.
 func parseSingleCertificate(certPEM []byte) (*x509.Certificate, error) {
 	if len(certPEM) == 0 || len(certPEM) > pki.MaxPEMBytes {
 		return nil, errors.New("certificate is empty or oversized")
 	}
-	block, rest := pem.Decode(certPEM)
+	trimmed := bytes.TrimSpace(certPEM)
+	if !bytes.HasPrefix(trimmed, []byte("-----BEGIN CERTIFICATE-----")) {
+		return nil, errors.New("certificate PEM must start with a certificate block")
+	}
+	block, rest := pem.Decode(trimmed)
 	if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 || len(bytes.TrimSpace(rest)) != 0 {
 		return nil, errors.New("certificate PEM must contain exactly one certificate")
-	}
-	return x509.ParseCertificate(block.Bytes)
-}
-
-// parseFirstCertificate parses the first certificate in a PEM chain.
-
-func parseFirstCertificate(chainPEM []byte) (*x509.Certificate, error) {
-	if len(chainPEM) == 0 || len(chainPEM) > pki.MaxPEMBytes {
-		return nil, errors.New("certificate chain is empty or oversized")
-	}
-	block, rest := pem.Decode(chainPEM)
-	if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
-		return nil, errors.New("certificate chain does not start with a certificate")
-	}
-	if len(bytes.TrimSpace(rest)) == 0 {
-		return nil, errors.New("certificate chain does not contain an issuing intermediate")
 	}
 	return x509.ParseCertificate(block.Bytes)
 }
