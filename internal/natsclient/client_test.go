@@ -134,6 +134,46 @@ func TestNewTLSConfigSupportsDedicatedNATSAuthResponderIdentity(t *testing.T) {
 	}
 }
 
+func TestInspectNATSNegotiatedTLSStateRequiresHybridProfileAndBrokerIdentity(t *testing.T) {
+	chain, _ := makeValidBrokerChain(t, "deployment-01", "nats-01")
+	brokerURI := "spiffe://euryphos/deployment-01/nats-01/nats"
+	valid := tls.ConnectionState{
+		HandshakeComplete: true,
+		Version:           tls.VersionTLS13,
+		CipherSuite:       tls.TLS_AES_256_GCM_SHA384,
+		CurveID:           tls.SecP384r1MLKEM1024,
+		PeerCertificates:  chain,
+	}
+	negotiation, err := inspectNATSNegotiatedTLSState(valid, []string{brokerURI})
+	if err != nil {
+		t.Fatalf("valid negotiated Master-to-NATS profile rejected: %v", err)
+	}
+	if negotiation.TLSVersion != "TLS1.3" || negotiation.KeyExchange != "SecP384r1MLKEM1024" ||
+		negotiation.CipherSuite != "TLS_AES_256_GCM_SHA384" || negotiation.PeerIdentity != brokerURI {
+		t.Fatalf("unexpected negotiated TLS summary: %+v", negotiation)
+	}
+
+	tests := []struct {
+		name  string
+		state tls.ConnectionState
+		allow []string
+	}{
+		{name: "incomplete handshake", state: func() tls.ConnectionState { s := valid; s.HandshakeComplete = false; return s }(), allow: []string{brokerURI}},
+		{name: "classical-only key exchange", state: func() tls.ConnectionState { s := valid; s.CurveID = tls.X25519; return s }(), allow: []string{brokerURI}},
+		{name: "wrong TLS version", state: func() tls.ConnectionState { s := valid; s.Version = tls.VersionTLS12; return s }(), allow: []string{brokerURI}},
+		{name: "unexpected broker identity", state: valid, allow: []string{"spiffe://euryphos/deployment-01/other/nats"}},
+		{name: "missing peer certificate", state: func() tls.ConnectionState { s := valid; s.PeerCertificates = nil; return s }(), allow: []string{brokerURI}},
+		{name: "unknown cipher suite", state: func() tls.ConnectionState { s := valid; s.CipherSuite = 0xffff; return s }(), allow: []string{brokerURI}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			if _, err := inspectNATSNegotiatedTLSState(testCase.state, testCase.allow); err == nil {
+				t.Fatal("invalid negotiated Master-to-NATS TLS state was accepted")
+			}
+		})
+	}
+}
+
 func TestVerifyBrokerCertificateRequiresExactProvisionedSPIFFEIdentity(t *testing.T) {
 	chain, rootsPEM := makeValidBrokerChain(t, "deployment-01", "nats-01")
 	roots, err := parseTrustBundle(rootsPEM)
