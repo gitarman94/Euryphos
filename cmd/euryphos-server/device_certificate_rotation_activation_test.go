@@ -138,7 +138,7 @@ func TestDeviceCertificateRotationActivationAndRollback(t *testing.T) {
 	}
 
 	oldCalls := 0
-	oldHandler := server.deviceCertificatePeerAuth(func(w http.ResponseWriter, _ *http.Request) {
+	oldHandler := server.deviceMTLSRotationAuth(func(w http.ResponseWriter, _ *http.Request) {
 		oldCalls++
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -176,7 +176,7 @@ func TestDeviceCertificateRotationActivationAndRollback(t *testing.T) {
 	}
 
 	candidateCalls := 0
-	candidateHandler := server.deviceCertificatePeerAuth(func(w http.ResponseWriter, _ *http.Request) {
+	candidateHandler := server.deviceMTLSRotationAuth(func(w http.ResponseWriter, _ *http.Request) {
 		candidateCalls++
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -205,7 +205,7 @@ func TestDeviceCertificateRotationFinalizeClosesRollbackWindow(t *testing.T) {
 		t.Fatalf("activation status=%d body=%s", activation.Code, activation.Body.String())
 	}
 	finalize := sendDeviceCertificateRotationRequest(t,
-		server.deviceCertificatePeerAuth(server.finalizeDeviceCertificateRotation),
+		server.deviceMTLSRotationAuth(server.finalizeDeviceCertificateRotation),
 		deviceID, "finalize", staged.RotationID, "", candidate)
 	if finalize.Code != http.StatusOK || !strings.Contains(finalize.Body.String(), "\"status\":\"finalized\"") {
 		t.Fatalf("finalize status=%d body=%s", finalize.Code, finalize.Body.String())
@@ -219,7 +219,7 @@ func TestDeviceCertificateRotationFinalizeClosesRollbackWindow(t *testing.T) {
 	}
 
 	oldCalls := 0
-	oldHandler := server.deviceCertificatePeerAuth(func(w http.ResponseWriter, _ *http.Request) {
+	oldHandler := server.deviceMTLSRotationAuth(func(w http.ResponseWriter, _ *http.Request) {
 		oldCalls++
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -231,7 +231,7 @@ func TestDeviceCertificateRotationFinalizeClosesRollbackWindow(t *testing.T) {
 	}
 
 	newCalls := 0
-	newHandler := server.deviceCertificatePeerAuth(func(w http.ResponseWriter, _ *http.Request) {
+	newHandler := server.deviceMTLSRotationAuth(func(w http.ResponseWriter, _ *http.Request) {
 		newCalls++
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -243,7 +243,7 @@ func TestDeviceCertificateRotationFinalizeClosesRollbackWindow(t *testing.T) {
 	}
 
 	retry := sendDeviceCertificateRotationRequest(t,
-		server.deviceCertificatePeerAuth(server.finalizeDeviceCertificateRotation),
+		server.deviceMTLSRotationAuth(server.finalizeDeviceCertificateRotation),
 		deviceID, "finalize", staged.RotationID, "", candidate)
 	if retry.Code != http.StatusOK || !strings.Contains(retry.Body.String(), "\"idempotent\":true") {
 		t.Fatalf("idempotent finalize status=%d body=%s", retry.Code, retry.Body.String())
@@ -269,7 +269,7 @@ func TestDeviceCertificateRotationRejectsPreviousIdentityAfterOverlapDeadline(t 
 	server.testNow = func() time.Time { return now.Add(endpointDeviceCertificateRotationOverlap + time.Second) }
 
 	oldCalls := 0
-	oldHandler := server.deviceCertificatePeerAuth(func(w http.ResponseWriter, _ *http.Request) {
+	oldHandler := server.deviceMTLSRotationAuth(func(w http.ResponseWriter, _ *http.Request) {
 		oldCalls++
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -281,7 +281,7 @@ func TestDeviceCertificateRotationRejectsPreviousIdentityAfterOverlapDeadline(t 
 	}
 
 	newCalls := 0
-	newHandler := server.deviceCertificatePeerAuth(func(w http.ResponseWriter, _ *http.Request) {
+	newHandler := server.deviceMTLSRotationAuth(func(w http.ResponseWriter, _ *http.Request) {
 		newCalls++
 		w.WriteHeader(http.StatusNoContent)
 	})
