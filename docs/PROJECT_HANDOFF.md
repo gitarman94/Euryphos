@@ -436,3 +436,18 @@ Major outstanding project work remains:
 - PQC identity/signature work remains distinct from hybrid TLS key establishment: ECDSA certificate/CRL signing and Ed25519 NKEY/JWT remain classical; ML-DSA and NATS-compatible PQ identity design are not completed. MITM trust profile and enterprise inspection exception design remain open under #183.
 
 Do not start Gate 1 until the Gate 0 closure criteria in issue #183 are evidenced and recorded. Do not infer host qualification from GitHub Actions.
+
+
+## 2026-12-12 owner-approved PQC policy clarification — authoritative
+
+This section records the owner's explicit decision and supersedes any earlier wording in this handoff that suggests private-network TLS exceptions or treats classical TLS as an acceptable inter-server default.
+
+- **PQC is the default requirement for every TLS connection**, without regard to whether the connection is Internet-facing, on a LAN, or inside a private VPC. This includes Agent-to-NATS, Server-to-Server, NATS cluster/route/leaf/gateway links, and other Euryphos TLS legs.
+- TLS must use the approved standardized hybrid post-quantum key-establishment profile, TLS 1.3, and fail closed if the required hybrid group cannot be negotiated. No classical-only TLS fallback or downgrade is permitted.
+- **SSH is a separate, restricted infrastructure-maintenance channel**, controlled by the installer/deployment subsystem and used only for core server-side installation, configuration, update, maintenance and recovery. Agents never use SSH and must never receive SSH credentials or trust material.
+- SSH must use PQC/hybrid key exchange wherever the actual SSH implementation and peer support it. Apply the same PQC-first/no-exception-by-convenience principle. A compatibility exception is allowed only where a demonstrated technology limitation makes PQC impossible for a specific operation or peer; it must be narrowly scoped, explicitly approved, recorded with evidence, compensating controls and a retirement condition. No silent downgrade.
+- A private network, VPC, LAN, or lack of direct Internet access is **not** by itself a cryptographic exception.
+- This policy concerns key establishment as well as the broader PQC migration. Classical certificate signatures, NKEY/JWT signatures, XKeys and package/update signatures remain separately tracked migration work; do not imply that hybrid TLS makes those identity/signature mechanisms post-quantum.
+- The approved direction does not close PQC Gate 0. Gate 0 remains open until the source/runtime inventory, exact algorithm and toolchain evidence, trust/MITM checks, negotiated-parameter and downgrade evidence, and required disposable Debian 13/systemd/SELinux host qualification are complete.
+
+Implementation note: verify actual SSH client/server algorithm support and negotiated KEX on supported deployment targets. Do not describe SSH as PQC merely because a library or one side advertises a hybrid KEX; prove both peers negotiate it and reject classical-only fallback under the production policy.
