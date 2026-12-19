@@ -3698,7 +3698,12 @@ func TestAgentJobHTTPRoutesRemoved(t *testing.T) {
 // not expose any legacy Agent enrollment, heartbeat, inventory or job route.
 // Agent operations are served only through authenticated per-device NATS.
 func TestAgentHTTPSDataPlaneRoutesAreAbsent(t *testing.T) {
-	handler := apiRoutes(&Server{uiPort: "443"})
+	db, err := openDatabase(filepath.Join(t.TempDir(), "agent-data-plane-routes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	handler := apiRoutes(&Server{db: db, uiPort: "443"})
 	for _, test := range []struct {
 		method, path string
 		wantStatus int
