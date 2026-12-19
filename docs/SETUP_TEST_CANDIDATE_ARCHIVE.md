@@ -10,8 +10,9 @@ This register preserves exact-source Setup candidates in GitHub Actions artifact
 - Original artifact archive SHA-256: `b5c9ced828173f193e6166ebd1de0961b27af5f495cfc75949f8115c182a2fa9`.
 - Original artifact retention expiry: 2027-01-01. The original is retained as historical evidence; it must not be treated as the long-term copy.
 - The preservation workflow `.github/workflows/preserve-historical-setup-candidate.yml` downloads this exact artifact, checks the embedded source SHA, verifies every file in `SHA256SUMS`, checks the Linux ELF / Windows PE32+ / macOS Mach-O file types, and republishes the unchanged candidate files as `euryphos-setup-test-candidate-2d4648a-preserved` with 90-day retention.
-- Preserved GitHub Actions artifact: [run #50476974214, artifact 17305391537](https://github.com/gitarman94/Euryphos/actions/runs/50476974214/artifacts/17305391537), named `euryphos-setup-test-candidate-2d4648a-preserved`.
-- Preserved artifact digest: `sha256:8eab871e4410f07e0f60fb0975818c24962eae160d4bde4dfcce9695d82e8744`; size 25,587,123 bytes; not expired; verified expiry `2027-03-19T10:35:31Z`.
+- Canonical preserved GitHub Actions artifact: [run #50477020248, artifact 17305826144](https://github.com/gitarman94/Euryphos/actions/runs/50477020248/artifacts/17305826144), named `euryphos-setup-test-candidate-2d4648a-preserved`.
+- Canonical preserved artifact digest: `sha256:e78142554d5f97bc2d5e249ae327038f56c8989a50d5ca2461a4a2ac9868b93e`; size 25,587,123 bytes; not expired; verified expiry `2027-03-19T10:36:02Z`.
+- A second independently verified preserved copy is [artifact 17305391537](https://github.com/gitarman94/Euryphos/actions/runs/50476974214/artifacts/17305391537), digest `sha256:8eab871e4410f07e0f60fb0975818c24962eae160d4bde4dfcce9695d82e8744`, also retained until `2027-03-19T10:35:31Z`.
 - Internal `SHA256SUMS` manifest SHA-256: `9ad0e9def6018c87856f3a65e7098d2355700057aa963659d302b75a1cdc455c`. The preservation job verified all three binary hashes, the exact embedded source SHA, required filenames and ELF/PE32+/Mach-O formats before uploading.
 - The original artifact `17183584722` remains available until its original 2027-01-01 expiry, but the preserved 90-day copy is now the retained reference.
 
