@@ -1,11 +1,7 @@
 name: Preserve historical Setup test candidate
 
 on:
-  push:
-    branches:
-      - p0a-installer-serialization
-    paths:
-      - docs/SETUP_TEST_CANDIDATE_ARCHIVE.md
+  workflow_dispatch:
 
 permissions:
   actions: read
