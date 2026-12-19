@@ -3682,21 +3682,27 @@ func TestAgentJobHTTPRoutesRemoved(t *testing.T) {
 // Agent operations are served only through authenticated per-device NATS.
 func TestAgentHTTPSDataPlaneRoutesAreAbsent(t *testing.T) {
 	handler := apiRoutes(&Server{uiPort: "443"})
-	for _, test := range []struct{ method, path string }{
-		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate"},
-		{http.MethodPost, "/api/v1/devices/device-1/heartbeat"},
-		{http.MethodPost, "/api/v1/devices/device-1/inventory"},
-		{http.MethodGet, "/api/v1/devices/device-1/jobs/next"},
-		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/accept"},
-		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/result"},
-		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/progress"},
-		{http.MethodGet, "/api/v1/devices/device-1/identity/revocation-list"},
+	for _, test := range []struct {
+		method, path string
+		wantStatus int
+	}{
+		// The administrator's GET certificate-status resource remains available;
+		// a POST to that path must not re-enable legacy Agent CSR issuance.
+		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate/renewal", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/heartbeat", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/inventory", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/devices/device-1/jobs/next", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/accept", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/result", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/progress", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/devices/device-1/identity/revocation-list", http.StatusNotFound},
 	} {
 		request := httptest.NewRequest(test.method, test.path, nil)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
-		if response.Code != http.StatusNotFound {
-			t.Errorf("%s %s status=%d, want 404 (no Agent HTTPS route)", test.method, test.path, response.Code)
+		if response.Code != test.wantStatus {
+			t.Errorf("%s %s status=%d, want %d (retired Agent HTTPS route)", test.method, test.path, response.Code, test.wantStatus)
 		}
 	}
 }
