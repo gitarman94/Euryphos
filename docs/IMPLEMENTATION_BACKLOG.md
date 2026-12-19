@@ -124,17 +124,25 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 **Acceptance evidence:** Reproducible records from exact installed binaries/platforms, with no downgrade or alternate HTTP transport.
 
-## 2.3 NATS-only transport cleanup — Server issue #173
+## 2.3 NATS-only transport retirement — Server issue #173 / Agent PR #87
 
-**Next action:** Audit remaining Agent HTTP URL/client/config and every Server device-mTLS handler caller; remove only code proven unused.
+**Next action:** Finish exact-head Server Go/pinned-NATS validation for Server PR [#194](https://github.com/gitarman94/Euryphos/pull/194), then complete the paired source/config/installer audit before considering #173 ready for closure.
 
-**Missing:** Legacy Agent `ServerURL`/`AgentAPIURL`, HTTP request/client compatibility, installer/config remnants; Server device-mTLS listener/routes pending shared-handler caller audit.
+**Current implementation:** Server PR #194 removes the dedicated Agent mTLS listener, listener settings and TLS identity loading; removes registration of Agent CSR/renewal/heartbeat/inventory/Job/claim/CRL HTTP paths from the browser HTTPS router; deletes the legacy device-mTLS authenticator and HTTP-only integration suite; and moves the shared certificate identity, record-validation and revocation-material functions into `cmd/euryphos-server/device_revocation_material.go` for NATS authentication/rotation consumers. Browser/admin/Setup HTTPS and the administrator GET certificate-status resource remain. The NATS rotation handler still uses an in-memory certificate-proof adapter for activate/rollback; this is not a listener, route or Agent HTTP path.
 
-**Dependencies:** Paired Server+Agent source audit; NATS WSS remains sole Agent management transport.
+Agent PR [#87](https://github.com/gitarman94/Euryphos-Agent/pull/87) removes `ServerURL`/`AgentAPIURL`, the general HTTP request/client path, the dedicated device-mTLS HTTP client and old HTTP transport tests. The paired Server workflow checks out the exact Agent PR source head `10538cca454e82a7cb6f533ea7eda619350d4a11`, not an older main-branch snapshot.
 
-**Validation:** Search callers both repos; add route-absence/config-migration/no-HTTP-attempt/reconnect regressions; Go tests/vet, cross-builds, live pinned-NATS integration.
+**Missing:** Exact-head Server Go validation, live pinned-NATS Agent/certificate lifecycle integration and source review remain pending. The most recent run against Server source head `be2eb3446190d2b6a6e5b9614fe0c7b61fc071d6` failed in compile-only cleanup: the extracted parser was still used by TLS/retired-certificate code and one test handler adapter remained incorrect. The parser and handler call sites have since been corrected on the live branch; validation is running against the newer head. Do not count the previous runs as passes. Setup/install/upgrade/repair configuration and package/source inventories still require final checks.
 
-**Acceptance evidence:** Paired PRs, caller audit, route/compatibility absence tests and live integration.
+**Dependencies:** Keep the Server PR stacked on the active P0-A/installer branch; do not merge or retarget around #190/#192 review and qualification gates. Agent #87 must remain paired with the exact Server workflow pin. CRL max-age and established-session behavior remain owner decisions under #107; do not infer or invent policy values.
+
+**Relevant locations:** Server PR #194, Agent PR #87, `.github/workflows/nats-agent-server-e2e.yml`, `cmd/euryphos-server/main.go`, `main_test.go`, `nats_e2e_test.go`, `device_revocation_material.go`, Agent `main.go`, `device_identity.go`, `nats_*.go`, installer scripts and both repositories' handoff/README files.
+
+**Validation:** Go test/vet/build and cross-platform builds on exact heads; pinned NATS 2.15.3 live integration with actual Agent binary for bootstrap, device identity/ACL, presence, inventory, Job claim/acceptance/start/results/progress, lost ACK/replay/restart, broker restart/offline reconnect and certificate renewal/activation/rollback/finalization; route-absence tests for CSR, renewal, activation, rollback, finalization, heartbeat, inventory, Job polling/claim/result/progress and CRL; exact source scan of both repositories plus installer/config/package migration checks. Confirm the workflow uses the exact current Agent #87 SHA. Hosted CI is not disposable Debian 13/systemd/SELinux host qualification under #22/#53.
+
+**Acceptance evidence:** Both PRs source-pinned; exact-head tests, vet, platform builds, package/SBOM checks and pinned live-NATS integration green; source audit proves no Agent-to-Server HTTP client/request/config/fallback and no Server Agent mTLS listener/route; preserved browser/admin/Setup HTTPS; no installer/config legacy setting remains; issue #173 updated with evidence. No production or host-qualification claim until #22/#53 pass.
+
+**Next:** Once transport retirement is validated, resume the ordered owner/security decisions and remaining platform/host gates. #107 is not to be “resolved” by engineering assumptions.
 
 ## 2.4 CRL freshness and established-session policy — issue #107
 
