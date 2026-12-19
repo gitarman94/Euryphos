@@ -2,7 +2,7 @@
 
 Euryphos is a self-hosted systems-management platform. The Server maintains device inventory, groups, jobs, results and audit records; separately installed Agents report device state and execute authorized work.
 
-**Status:** active development; not production-ready. A complete end-to-end Server installer prototype is not yet proven. The immediate priority is the functional installer in [Server PR #192](https://github.com/gitarman94/Euryphos/pull/192).
+**Status:** active development; not production-ready. Hosted Debian 13/systemd first-install, Setup-over-hybrid-SSH and injected SSH-loss/read-only recovery qualification have passed on Server PR #194's current branch. Full-system VM/bare-metal and owner-workstation qualification and independent review remain outstanding. The functional installer remains in [Server PR #192](https://github.com/gitarman94/Euryphos/pull/192).
 
 ## Supported reference deployment
 
@@ -12,7 +12,7 @@ The only currently supported Server profile is one Linux host running:
 
 Remote databases, separated or multiple brokers, multi-node orchestration and HA are not yet supported by Setup.
 
-Administrators use the Master HTTPS Console/API. Agents initiate outbound device-authenticated NATS WSS/TLS connections to the broker on TCP 443. NATS is the required Agent control plane. Remaining legacy HTTP/configuration compatibility is tracked by [#173](https://github.com/gitarman94/Euryphos/issues/173); Agent HTTPS is not an approved fallback. Agents do not use SSH. SSH is restricted to Setup-to-Server installation and maintenance.
+Administrators use the Master HTTPS Console/API. Agents initiate outbound device-authenticated NATS WSS/TLS connections to the broker on TCP 443. NATS is the required Agent control plane. Legacy Agent HTTP/PKI listener and configuration paths are removed by paired Server PR [#194](https://github.com/gitarman94/Euryphos/pull/194) and Agent PR [#87](https://github.com/gitarman94/Euryphos-Agent/pull/87). Exact-head Go, pinned live-NATS, hybrid/PQC SSH, supply-chain and hosted Debian 13/systemd installer qualification passed on Server `841cf513` / Agent `0b583271`. Issue [#173](https://github.com/gitarman94/Euryphos/issues/173) remains open for independent review and remaining full-system/owner-workstation acceptance; Agent HTTPS is not an approved fallback. Agents do not use SSH. SSH is restricted to Setup-to-Server installation and maintenance.
 
 ## Implemented foundations
 

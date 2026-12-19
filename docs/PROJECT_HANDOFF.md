@@ -13,15 +13,22 @@ Before doing any work, read [AGENTS.md](../AGENTS.md), this file and the [Implem
 
 ## NATS-only Agent transport workstream — issue #173
 
-The paired transport-retirement work is active on Server PR [#194](https://github.com/gitarman94/Euryphos/pull/194) and Agent PR [#87](https://github.com/gitarman94/Euryphos-Agent/pull/87). The Server paired workflow checks out the exact Agent PR head rather than an older main-branch snapshot.
+The paired implementation is on Server PR [#194](https://github.com/gitarman94/Euryphos/pull/194) at `841cf5137c76fc8c0684c2b608b3ed42b60a3d39` and Agent PR [#87](https://github.com/gitarman94/Euryphos-Agent/pull/87) at `0b583271e84c4253f93f3f0c80373fa1a54cefe3`. The Server workflow `.github/workflows/nats-agent-server-e2e.yml` pins that exact Agent PR head. Both PRs remain open and unmerged.
 
-- Agent implementation/test checkpoint: `656c30a41661bfc34b33825c994cc3f316ee2a38`. The installer rejects all retired Server URL/API URL flags and environment settings, including `EURYPHOS_ALLOW_INSECURE_HTTP`; migration strips legacy JSON keys while preserving device identity. Unsafe symlinked/non-regular config files and symlinked config directories fail closed. Regression coverage verifies that symlink targets are not modified and no NATS environment file is written through a directory symlink. The exact-head push run passed the installer qualification harness and NATS-only transport guard; remaining Go tests, live NATS, platform builds and PR workflow must be checked at the latest branch head.
-- Server PR #194 removes the dedicated Agent mTLS listener, TLS identity loader and obsolete Agent HTTP routes while preserving browser/admin/Setup HTTPS and administrator certificate-status GET. Shared endpoint-device certificate identity, database record and revocation validation remain available for NATS authentication, rotation and CRL operations.
-- Setup activation/recovery routes, the old Agent mTLS helper/UI and Agent internal-service certificate purposes are retired. The root-only `retire-legacy-agent-config --pre-start` systemd step removes only the legacy `EURYPHOS_AGENT_MTLS_*` environment settings, protected activation journal and the two validated Agent service-identity PKI directories. The previous recovery command name is only a cleanup alias.
-- The paired Server NATS workflow is pinned to Agent PR #87 source commit `656c30a41661bfc34b33825c994cc3f316ee2a38`. Server Go, supply-chain, installer matrix, hybrid/composite SSH interop and pinned live-NATS runs are executing on the synchronized Server branch; check the exact latest head before reporting success.
-- The source audit found no Agent runtime/installer references to the retired Server URL settings, HTTP request/client or HTTPS fallback in the inspected files. Full repository/package/config audit remains part of #173 acceptance.
+- Server removes the Agent mTLS listener and Agent HTTP data/control routes, unused device-bearer HTTP authenticator and obsolete listener TLS identity loader. Browser/Admin/Setup HTTPS and administrator certificate-status GET remain.
+- Agent removes Server URL/API URL settings, general HTTP request/client code, dedicated device-mTLS HTTP client and old HTTP transport tests. Installer/upgrade/repair rejects or removes retired URL settings and preserves the NATS device identity.
+- Setup activation/recovery routes, old provisioning UI/helper and Agent internal-service certificate purposes are removed. Agent identity is `PurposeEndpointDevice` only; Master and NATS service identities remain. ProtectedStore no longer creates/requires legacy Agent service slots.
+- The systemd pre-start migration securely removes old Agent listener env keys, activation journal and the exact two old PKI key/CSR/certificate slots after strict owner/mode/type/name/symlink prevalidation. The old recovery CLI name is only a cleanup compatibility alias.
+- NATS certificate rotation proof remains an in-memory handler adapter invoked from authenticated NATS control messages; it does not expose Agent HTTPS or a fallback.
 
-Issue #173 remains open until exact-head Agent/Server Go checks, pinned live-NATS integration, route/source/config/installer/package audits and issue evidence are complete. Hosted CI does not satisfy full-system Debian 13/systemd/SELinux qualification under #22/#53. CRL max-age and established-session behavior remain owner decisions under #107.
+**Exact-head hosted validation passed on this pair:**
+- Server Go tests/vet, Linux release packaging, Server and PKI-helper builds, static protected-NATS/HTTP enrollment security guards and workstation Setup build/ML-DSA TLS/Chromium trust qualification: Server run [#50494532751](https://github.com/gitarman94/Euryphos/actions/runs/50494532751).
+- Paired pinned-NATS Agent/certificate lifecycle integration: [#50494532671](https://github.com/gitarman94/Euryphos/actions/runs/50494532671).
+- Agent PR/push Go validation: [#50494507926](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50494507926), [#50494505956](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50494505956).
+- Debian 13/systemd first install/readiness and legacy-state migration, Setup-over-hybrid/composite-SSH, injected SSH loss/read-only recovery, OpenSSH hybrid/PQC, supply-chain/SBOM and all seven installer prerequisite images: Server run #50494532751.
+
+Issue #173 remains open pending independent maintainer review, full-system Debian 13/systemd/SELinux VM or bare-metal qualification, owner-workstation trust import/removal and Setup restart/reconnect, external enrollment, and remaining whole-repository/package/config review. Full-system gates remain under #22/#53. CRL max-age and established-session behavior remain owner decisions under #107.
+
 
 ## Current dependency state
 
