@@ -44,7 +44,7 @@ func TestRetiredDeviceCertificateInventoryOnlyListsFinalizedNonRolledBackIdentit
 	}
 
 	finalize := sendDeviceCertificateRotationRequest(t,
-		server.deviceMTLSAuth(server.finalizeDeviceCertificateRotation),
+		server.finalizeDeviceCertificateRotation,
 		deviceID, "finalize", staged.RotationID, "", candidate)
 	if finalize.Code != http.StatusOK {
 		t.Fatalf("finalize status=%d body=%s", finalize.Code, finalize.Body.String())
@@ -133,7 +133,7 @@ func TestRetiredDeviceCertificateInventoryIsAdminOnlyAndBoundsPagination(t *test
 		deviceID, "activation", staged.RotationID, "", candidate); result.Code != http.StatusOK {
 		t.Fatalf("activation status=%d body=%s", result.Code, result.Body.String())
 	}
-	if result := sendDeviceCertificateRotationRequest(t, server.deviceMTLSAuth(server.finalizeDeviceCertificateRotation),
+	if result := sendDeviceCertificateRotationRequest(t, server.finalizeDeviceCertificateRotation,
 		deviceID, "finalize", staged.RotationID, "", candidate); result.Code != http.StatusOK {
 		t.Fatalf("finalize status=%d body=%s", result.Code, result.Body.String())
 	}
