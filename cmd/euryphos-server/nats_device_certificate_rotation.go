@@ -357,7 +357,7 @@ func natsDeviceCertificateRotationControlResponse(
 		} else {
 			handler = s.rollbackDeviceCertificateRotation
 		}
-		s.deviceMTLSRotationAuth(handler).ServeHTTP(recorder, httpRequest)
+		s.deviceCertificateRotationPeerAuth(handler).ServeHTTP(recorder, httpRequest)
 	}
 
 	var result natsDeviceCertificateRotationControlResult
