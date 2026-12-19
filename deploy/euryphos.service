@@ -19,9 +19,9 @@ ExecStartPre=+/opt/euryphos/current/euryphos-pki recover-master-activation
 # Consume a one-use Setup permit bound to the approved enabled environment; without it,
 # interrupted/rebooted activation restores the prior disabled environment.
 ExecStartPre=+/opt/euryphos/current/euryphos-pki recover-master-nats --pre-start
-# Restore the previous Agent mTLS listener settings before startup if an
-# approved dedicated-listener activation was interrupted.
-ExecStartPre=+/opt/euryphos/current/euryphos-pki recover-agent-mtls-activation --pre-start
+# Remove obsolete Agent mTLS listener settings and any root-owned
+# interrupted activation journal left by an older release. This is idempotent.
+ExecStartPre=+/opt/euryphos/current/euryphos-pki retire-legacy-agent-config --pre-start
 ExecStart=/opt/euryphos/current/euryphos-server
 Restart=on-failure
 RestartSec=5s
