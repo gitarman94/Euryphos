@@ -60,6 +60,130 @@ func TestRemoveLegacyAgentMTLSEnvironmentRejectsEmptyResult(t *testing.T) {
 	}
 }
 
+
+func createLegacyAgentPKISlotFixture(t *testing.T) (string, uint32, uint32, uint32) {
+	t.Helper()
+	base := t.TempDir()
+	pkiRoot := filepath.Join(base, "pki")
+	services := filepath.Join(pkiRoot, "services")
+	for _, directory := range []string{pkiRoot, services} {
+		if err := os.Mkdir(directory, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, slot := range []string{"agent-internal_service_server", "agent-internal_service_client"} {
+		directory := filepath.Join(services, slot)
+		if err := os.Mkdir(directory, 0750); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"tls.key", "tls.csr", "tls.crt"} {
+			if err := os.WriteFile(filepath.Join(directory, name), []byte("legacy-"+name), 0640); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return pkiRoot, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid())
+}
+
+func TestRemoveLegacyAgentMTLSIdentitySlotsRemovesOnlyKnownProtectedFiles(t *testing.T) {
+	pkiRoot, rootUID, rootGID, serviceGID := createLegacyAgentPKISlotFixture(t)
+	removed, err := removeLegacyAgentMTLSIdentitySlots(pkiRoot, rootUID, rootGID, serviceGID)
+	if err != nil {
+		t.Fatalf("remove known Agent PKI slots: %v", err)
+	}
+	if removed != 2 {
+		t.Fatalf("removed identity directories=%d, want 2", removed)
+	}
+	for _, slot := range []string{"agent-internal_service_server", "agent-internal_service_client"} {
+		path := filepath.Join(pkiRoot, "services", slot)
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("legacy slot %s still exists or could not be inspected: %v", slot, err)
+		}
+	}
+	removed, err = removeLegacyAgentMTLSIdentitySlots(pkiRoot, rootUID, rootGID, serviceGID)
+	if err != nil || removed != 0 {
+		t.Fatalf("second retirement should be idempotent: removed=%d err=%v", removed, err)
+	}
+}
+
+func TestRemoveLegacyAgentMTLSIdentitySlotsPrevalidatesBeforeDeleting(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		mutate func(t *testing.T, slot string)
+	}{
+		{
+			name: "unexpected entry",
+			mutate: func(t *testing.T, slot string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(slot, "unexpected.key"), []byte("must remain"), 0640); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "symlink",
+			mutate: func(t *testing.T, slot string) {
+				t.Helper()
+				if err := os.Remove(filepath.Join(slot, "tls.csr")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("tls.key", filepath.Join(slot, "tls.csr")); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "wrong file mode",
+			mutate: func(t *testing.T, slot string) {
+				t.Helper()
+				if err := os.Chmod(filepath.Join(slot, "tls.key"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "wrong directory mode",
+			mutate: func(t *testing.T, slot string) {
+				t.Helper()
+				if err := os.Chmod(slot, 0700); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			pkiRoot, rootUID, rootGID, serviceGID := createLegacyAgentPKISlotFixture(t)
+			first := filepath.Join(pkiRoot, "services", "agent-internal_service_server")
+			second := filepath.Join(pkiRoot, "services", "agent-internal_service_client")
+			test.mutate(t, second)
+			if removed, err := removeLegacyAgentMTLSIdentitySlots(pkiRoot, rootUID, rootGID, serviceGID); err == nil || removed != 0 {
+				t.Fatalf("unsafe legacy slot layout was removed: removed=%d err=%v", removed, err)
+			}
+			if _, err := os.Lstat(first); err != nil {
+				t.Fatalf("valid first slot was deleted before second-slot validation: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(first, "tls.key")); err != nil {
+				t.Fatalf("first slot key was deleted before full prevalidation: %v", err)
+			}
+		})
+	}
+}
+
+func TestRemoveLegacyAgentMTLSIdentitySlotsRejectsUnsafeParents(t *testing.T) {
+	base := t.TempDir()
+	actual := filepath.Join(base, "actual")
+	if err := os.Mkdir(actual, 0755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "pki-link")
+	if err := os.Symlink(actual, link); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := removeLegacyAgentMTLSIdentitySlots(link, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid())); err == nil || removed != 0 {
+		t.Fatalf("symlinked PKI root was accepted: removed=%d err=%v", removed, err)
+	}
+}
+
 func TestRetireLegacyAgentMTLSJournalPathIsDedicated(t *testing.T) {
 	if legacyAgentMTLSActivationJournalPath != "/etc/euryphos/agent-mtls-activation.pending" {
 		t.Fatalf("unexpected legacy journal path: %q", legacyAgentMTLSActivationJournalPath)
