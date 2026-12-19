@@ -64,18 +64,18 @@ NATS_ENABLED="$(systemctl is-enabled euryphos-nats.service 2>/dev/null || true)"
 # real installed service so ExecStartPre performs the cleanup.
 echo "[ci] Qualifying upgrade retirement of legacy Agent listener state through systemd ExecStartPre."
 systemctl stop euryphos.service || fail "could not stop Master before seeding legacy Agent state"
-printf '\\nEURYPHOS_AGENT_MTLS_ENABLED=true\\nEURYPHOS_AGENT_MTLS_LISTEN=:8443\\nEURYPHOS_AGENT_MTLS_SERVER_NAME=agent.example.test\\n' \\
+printf '\nEURYPHOS_AGENT_MTLS_ENABLED=true\nEURYPHOS_AGENT_MTLS_LISTEN=:8443\nEURYPHOS_AGENT_MTLS_SERVER_NAME=agent.example.test\n' \
   >> /etc/euryphos/euryphos.env
 for legacy_slot in agent-internal_service_server agent-internal_service_client; do
   legacy_path="/etc/euryphos/pki/services/$legacy_slot"
   install -d -o root -g euryphos -m 0750 "$legacy_path"
   for legacy_file in tls.key tls.csr tls.crt; do
-    printf 'legacy Agent listener material must be retired: %s/%s\\n' "$legacy_slot" "$legacy_file" > "$legacy_path/$legacy_file"
+    printf 'legacy Agent listener material must be retired: %s/%s\n' "$legacy_slot" "$legacy_file" > "$legacy_path/$legacy_file"
     chown root:euryphos "$legacy_path/$legacy_file"
     chmod 0640 "$legacy_path/$legacy_file"
   done
 done
-printf '%s\\n' '{"state":"legacy_agent_listener_activation_pending"}' > /etc/euryphos/agent-mtls-activation.pending
+printf '%s\n' '{"state":"legacy_agent_listener_activation_pending"}' > /etc/euryphos/agent-mtls-activation.pending
 chown root:root /etc/euryphos/agent-mtls-activation.pending
 chmod 0600 /etc/euryphos/agent-mtls-activation.pending
 [[ "$(stat -c '%U:%G %a' /etc/euryphos/agent-mtls-activation.pending)" == "root:root 600" ]] || fail "legacy activation journal fixture has incorrect protection"
