@@ -122,7 +122,17 @@ func (s *Server) validateDeviceCertificateRotationPeer(ctx context.Context, devi
 		return sql.ErrNoRows
 	}
 	if strings.EqualFold(fingerprint, candidateFingerprint) && strings.EqualFold(serial, candidateSerial) {
-		return nil
+		// A staged replacement may authenticate only to complete activation.
+		// Once activated it remains valid only while it is still the current
+		// database identity. In particular, rollback must revoke the candidate
+		// immediately even though its rotation row remains for audit/history.
+		if rotationStatus == "staged" ||
+			(rotationStatus == "activated" &&
+				strings.EqualFold(activeFingerprint, candidateFingerprint) &&
+				strings.EqualFold(activeSerial, candidateSerial)) {
+			return nil
+		}
+		return sql.ErrNoRows
 	}
 	if !strings.EqualFold(fingerprint, previousFingerprint) {
 		return sql.ErrNoRows
