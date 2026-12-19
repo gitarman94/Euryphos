@@ -1808,29 +1808,6 @@ func auditEvent(ctx context.Context, exec auditExecutor, r *http.Request, actorT
 	return err
 }
 
-// deviceAuth authenticates an Agent request using its device credential.
-func (s *Server) deviceAuth(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var storedHash, status, mergedInto string
-		err := s.db.QueryRowContext(r.Context(), "SELECT COALESCE(token_hash, ''), status, COALESCE(merged_into, '') FROM devices WHERE id = ?", r.PathValue("id")).Scan(&storedHash, &status, &mergedInto)
-		validStatus := status == "approved" || (status == "merged" && mergedInto != "")
-		if err != nil || !validStatus || !constantHashMatch(storedHash, token(r)) {
-			_ = auditEvent(r.Context(), s.db, r, "device", r.PathValue("id"), "auth.device.failure", "denied", "device", r.PathValue("id"), nil)
-			write(w, http.StatusUnauthorized, response{"error": "unauthorized"})
-			return
-		}
-		if mergedInto != "" {
-			var canonicalStatus string
-			if err := s.db.QueryRowContext(r.Context(), "SELECT status FROM devices WHERE id = ?", mergedInto).Scan(&canonicalStatus); err != nil || canonicalStatus != "approved" {
-				write(w, http.StatusUnauthorized, response{"error": "device_merged_target_unavailable"})
-				return
-			}
-			r.SetPathValue("id", mergedInto)
-		}
-		next(w, r)
-	}
-}
-
 // approve approves an enrolled device and records the change.
 func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
@@ -4310,11 +4287,6 @@ func write(w http.ResponseWriter, status int, value any) {
 func bearer(r *http.Request, expected string) bool {
 	header := r.Header.Get("Authorization")
 	return strings.HasPrefix(header, "Bearer ") && constantString(strings.TrimPrefix(header, "Bearer "), expected)
-}
-
-// token returns the credential token associated with a request.
-func token(r *http.Request) string {
-	return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 }
 
 // constantString compares strings without data-dependent timing.
