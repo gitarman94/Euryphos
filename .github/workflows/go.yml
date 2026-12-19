@@ -487,7 +487,7 @@ jobs:
               -ldflags "-X main.setupInstallerSourceCommit=${EURYPHOS_SETUP_SOURCE_SHA}" \
               -o "$GITHUB_WORKSPACE/euryphos-setup" ./cmd/euryphos-setup
             build_info="$(go version -m "$GITHUB_WORKSPACE/euryphos-setup")"
-            printf '%s\\n' "$build_info"
+            printf '%s\n' "$build_info"
             grep -Fq "build vcs.revision=${GITHUB_SHA}" <<<"$build_info"
             grep -Fq "build vcs.modified=false" <<<"$build_info"
             test -z "$(git status --porcelain --untracked-files=all)"
