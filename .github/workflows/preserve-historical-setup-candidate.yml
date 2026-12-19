@@ -1,0 +1,65 @@
+name: Preserve historical Setup test candidate
+
+on:
+  push:
+    branches:
+      - p0a-installer-serialization
+    paths:
+      - docs/SETUP_TEST_CANDIDATE_ARCHIVE.md
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  preserve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository documentation
+        uses: actions/checkout@v4
+
+      - name: Download and verify the prior-chat candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          candidate_dir="${RUNNER_TEMP}/legacy-setup-test-candidate"
+          mkdir -m 0700 -p "$candidate_dir"
+          gh run download 50201502716 \
+            --repo "$GITHUB_REPOSITORY" \
+            --name euryphos-setup-test-candidate \
+            --dir "$candidate_dir"
+
+          cd "$candidate_dir"
+          for required in \
+            BUILD-INFO.txt SHA256SUMS \
+            euryphos-setup-linux-amd64 \
+            euryphos-setup-windows-amd64.exe \
+            euryphos-setup-macos-arm64; do
+            [[ -s "$required" ]] || {
+              echo "Missing expected candidate file: $required" >&2
+              exit 1
+            }
+          done
+
+          grep -Fqx \
+            "Source commit pinned by the binary: 2d4648ab1dba25277b4a4b43d8f9eb9338e5f0fc" \
+            BUILD-INFO.txt
+          sha256sum --check SHA256SUMS
+          file euryphos-setup-linux-amd64 euryphos-setup-windows-amd64.exe euryphos-setup-macos-arm64
+          file euryphos-setup-linux-amd64 | grep -Fq ELF
+          file euryphos-setup-windows-amd64.exe | grep -Fq 'PE32+'
+          file euryphos-setup-macos-arm64 | grep -Fq 'Mach-O'
+
+          echo "PASS: previous-chat Setup candidate source pin, files, SHA256SUMS and binary formats verified."
+          sha256sum SHA256SUMS
+
+      - name: Re-publish the historical candidate with extended retention
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-setup-test-candidate-2d4648a-preserved
+          path: ${{ runner.temp }}/legacy-setup-test-candidate/
+          if-no-files-found: error
+          retention-days: 90
