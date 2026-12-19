@@ -541,8 +541,7 @@ jobs:
           Repository: ${GITHUB_REPOSITORY}
           Installer source commit pinned by the binary: ${EURYPHOS_SETUP_SOURCE_SHA}
           Build source commit (Go VCS revision): ${GITHUB_SHA}
-Build tree clean: true
-Build workflow run commit: ${GITHUB_SHA}
+          Build tree clean: true
           Event: ${GITHUB_EVENT_NAME}
           Run: ${GITHUB_RUN_ID}
           Linux binary: Linux amd64 (native CI build)
