@@ -15,7 +15,7 @@ Before doing any work, read [AGENTS.md](../AGENTS.md), this file and the [Implem
 
 The paired retirement implementation is active on Server PR [#194](https://github.com/gitarman94/Euryphos/pull/194), branch `feat/nats-only-server-transport-20261219`, and Agent PR [#87](https://github.com/gitarman94/Euryphos-Agent/pull/87), branch `feat/nats-only-transport-retirement-20261219`.
 
-- Server source head at this handoff update: `5d346b3b4f7167972e1bcf7a263331327508878f`. Agent PR #87 source head: `10538cca454e82a7cb6f533ea7eda619350d4a11`.
+- Server source head at this handoff update: `a76541e0631fe9b6c380488d5e323f444f4e2e59`. Agent PR #87 source head: `ed4a36ecfd35fc9ca7bced647f6b6a44c6d7ae7f`.
 - The Server paired workflow is pinned to that exact Agent #87 SHA. The NATS workflow and Server Go workflows are being rerun for the latest Server source. Earlier exact-head attempts exposed test/compile issues; do not record them as passing. Check live run conclusions before making any validation claim.
 - Server removes the dedicated Agent mTLS listener and Agent device HTTP route registration while retaining the browser/admin/Setup HTTPS listener and administrator GET certificate-status endpoint. Shared certificate identity/record and revocation-material validation is retained in `device_revocation_material.go` for NATS authentication and rotation. NATS certificate activate/rollback proof adapters are in-memory handler adapters, not an Agent HTTP route or listener.
 - Agent #87 removes legacy Server URL/Agent API URL settings, generic HTTP request/client code and the device-mTLS HTTP client. Its Go checks passed on the exact #87 head; the paired Server pinned-NATS end-to-end test is the cross-repository validation gate.
