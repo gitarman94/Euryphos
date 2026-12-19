@@ -67,11 +67,11 @@ type Server struct {
 	startedAt               time.Time
 	deviceCertificateIssuer      func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error)
 	testNow                      func() time.Time // Test-only clock for deterministic expiry boundary coverage.
-	deviceMTLSRevocationMaterial  func() (issuerPEM, crlPEM []byte, err error) // Test override; production uses the short-lived protected-file cache.
-	deviceMTLSCacheMu             sync.Mutex
-	deviceMTLSCacheUntil          time.Time
-	deviceMTLSCachedIssuerPEM     []byte
-	deviceMTLSCachedCRLPEM        []byte
+	deviceCRLMaterialOverride  func() (issuerPEM, crlPEM []byte, err error) // Test override; production uses the short-lived protected-file cache.
+	deviceCRLCacheMu             sync.Mutex
+	deviceCRLCacheUntil          time.Time
+	deviceCRLCachedIssuerPEM     []byte
+	deviceCRLCachedCRLPEM        []byte
 	// Test-only protected proof-store override; production uses the fixed root-owned /run path.
 	initialSetupBootstrapProofDirectory string
 	initialSetupBootstrapProofOwnerUID uint32
@@ -211,28 +211,6 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("load and validate the mandatory Master HTTPS identity: %w", err)
 	}
-	agentMTLSEnabled, err := parseOptionalBoolean(os.Getenv("EURYPHOS_AGENT_MTLS_ENABLED"))
-	if err != nil {
-		return fmt.Errorf("invalid EURYPHOS_AGENT_MTLS_ENABLED setting: %w", err)
-	}
-	agentMTLSAddr := env("EURYPHOS_AGENT_MTLS_LISTEN", ":8443")
-	if err := validateNoPort80Listener(agentMTLSAddr, "8443"); err != nil { return err }
-	var agentMTLSTLSConfig *tls.Config
-	if agentMTLSEnabled {
-		serverName := strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_MTLS_SERVER_NAME"))
-		deploymentID := strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_MTLS_DEPLOYMENT_ID"))
-		nodeID := env("EURYPHOS_AGENT_MTLS_NODE_ID", "api")
-		if serverName == "" || deploymentID == "" {
-			return errors.New("EURYPHOS_AGENT_MTLS_SERVER_NAME and EURYPHOS_AGENT_MTLS_DEPLOYMENT_ID are required when Agent mTLS is enabled")
-		}
-		agentMTLSTLSConfig, err = loadAgentAPIMTLSConfig(deploymentID, nodeID, serverName, time.Now().UTC())
-		if err != nil {
-			return fmt.Errorf("load and validate dedicated Agent API mTLS identity: %w", err)
-		}
-	}
-	if agentMTLSEnabled && agentMTLSAddr == httpsAddr {
-		return errors.New("EURYPHOS_AGENT_MTLS_LISTEN must use an address separate from the mandatory HTTPS application listener")
-	}
 	if natsEnabled {
 		// Complete all remaining configuration checks before opening the
 		// responder connection, so an early startup failure cannot leak it.
@@ -287,15 +265,6 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("listen for mandatory Euryphos HTTPS on %s: %w", httpsAddr, err)
 	}
-	var agentMTLSListener net.Listener
-	if agentMTLSEnabled {
-		agentMTLSListener, err = net.Listen(serverListenNetwork, agentMTLSAddr)
-		if err != nil {
-			_ = httpsListener.Close()
-			return fmt.Errorf("listen for Agent API mTLS on %s: %w", agentMTLSAddr, err)
-		}
-	}
-
 	serverTimeouts := func(addr string, handler http.Handler) *http.Server {
 		return &http.Server{
 			Addr:              addr,
@@ -311,24 +280,15 @@ func run() error {
 		server *http.Server
 		serve  func() error
 	}
-	serving := make([]servingServer, 0, 2)
+	serving := make([]servingServer, 0, 1)
 	browserServer := serverTimeouts(httpsAddr, browserHTTPSRoutes(s))
 	httpsListener = tls.NewListener(httpsListener, browserTLSConfig)
 	serving = append(serving, servingServer{
 		name: "mandatory HTTPS application listener", server: browserServer,
 		serve: func() error { return browserServer.Serve(httpsListener) },
 	})
-	log.Printf("Euryphos console, browser API, Agent machine API, enrollment and Setup endpoints listening with HTTPS on %s (SQLite: %s)",
+	log.Printf("Euryphos console, browser API, and Setup endpoints listening with HTTPS on %s (SQLite: %s)",
 		httpsAddr, env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
-	if agentMTLSEnabled {
-		agentMTLSServer := serverTimeouts(agentMTLSAddr, deviceMTLSRoutes(s))
-		mtlsListener := tls.NewListener(agentMTLSListener, agentMTLSTLSConfig)
-		serving = append(serving, servingServer{
-			name: "Agent API mTLS listener", server: agentMTLSServer,
-			serve: func() error { return agentMTLSServer.Serve(mtlsListener) },
-		})
-		log.Printf("Euryphos Agent API mTLS listener enabled on %s; device bearer credentials are not accepted on this listener", agentMTLSAddr)
-	}
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
