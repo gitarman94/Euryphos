@@ -191,10 +191,13 @@ func TestSetupInternalServiceIdentitySeparatesPurposeAndRequiresDeploymentBindin
 		t.Fatalf("unexpected NATS server identity: %#v", natsServer)
 	}
 	for _, purpose := range []pki.Purpose{pki.PurposeInternalServiceServer, pki.PurposeInternalServiceClient} {
-		_, err := setupInternalServiceIdentity(setupPKIServiceIdentityRequest{
+		request := setupPKIServiceIdentityRequest{
 			Service: "agent", Purpose: purpose, DeploymentID: "deployment-01", NodeID: "api",
-			DNSNames: []string{"agent.example.test"},
-		})
+		}
+		if purpose == pki.PurposeInternalServiceServer {
+			request.DNSNames = []string{"agent.example.test"}
+		}
+		_, err := setupInternalServiceIdentity(request)
 		if err == nil {
 			t.Fatalf("Setup accepted retired Agent internal-service identity purpose %q", purpose)
 		}
