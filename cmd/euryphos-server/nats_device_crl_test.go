@@ -3,14 +3,14 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
-	"crypto/tls"
-	"net/http"
-	"net/http/httptest"
 	"errors"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +95,47 @@ func newDeviceCRLRequest(deviceID string, cert deviceCRLTestPKI, withCertificate
 		}
 	}
 	return request
+}
+
+func TestParseSingleCertificateRequiresExactPEMBlock(t *testing.T) {
+	now := time.Now().UTC()
+	cert := newDeviceCRLTestPKI(t, "device_exact_pem", now)
+	leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.leaf.Raw})
+	additionalCertificatePEM := append(append([]byte(nil), cert.issuerPEM...), leafPEM...)
+	oversized := make([]byte, pki.MaxPEMBytes+1)
+	for index := range oversized {
+		oversized[index] = 'x'
+	}
+
+	for _, test := range []struct {
+		name    string
+		payload []byte
+		wantErr bool
+	}{
+		{name: "valid certificate", payload: cert.issuerPEM},
+		{name: "surrounding whitespace", payload: append([]byte(" \n"), append(cert.issuerPEM, []byte("\n \t")...)...)},
+		{name: "leading content", payload: append([]byte("untrusted preamble\n"), cert.issuerPEM...), wantErr: true},
+		{name: "trailing content", payload: append(append([]byte(nil), cert.issuerPEM...), []byte("untrusted trailer\n")...), wantErr: true},
+		{name: "additional certificate", payload: additionalCertificatePEM, wantErr: true},
+		{name: "wrong PEM block type", payload: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("private")}), wantErr: true},
+		{name: "oversized input", payload: oversized, wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			parsed, err := parseSingleCertificate(test.payload)
+			if test.wantErr {
+				if err == nil {
+					t.Fatalf("parseSingleCertificate accepted invalid PEM")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseSingleCertificate rejected valid PEM: %v", err)
+			}
+			if parsed == nil || parsed.SerialNumber.Cmp(cert.issuer.SerialNumber) != 0 {
+				t.Fatal("parsed certificate does not match the exact input certificate")
+			}
+		})
+	}
 }
 
 func TestAuthenticateNATSDeviceFailsClosedForInvalidCRLMaterial(t *testing.T) {
