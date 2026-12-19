@@ -128,14 +128,11 @@ func TestSetupPKIHelperCommandIsAllowlisted(t *testing.T) {
 		}
 	}
 	for _, operation := range []string{"activate-agent-mtls", "recover-agent-mtls-activation"} {
-		command, err := setupPKIHelperCommand(operation, true)
-		if err != nil {
-			t.Fatalf("Agent mTLS helper operation %q rejected: %v", operation, err)
-		}
-		if command != "sudo -n /opt/euryphos/current/euryphos-pki "+operation {
-			t.Fatalf("unexpected command for %q: %q", operation, command)
+		if _, err := setupPKIHelperCommand(operation, true); err == nil {
+			t.Fatalf("retired Agent mTLS helper operation %q remains available through Setup", operation)
 		}
 	}
+
 	for _, unsafe := range []string{"root-create", "sign-intermediate", "create-master-csr; id"} {
 		if _, err := setupPKIHelperCommand(unsafe, false); err == nil {
 			t.Errorf("unsupported helper operation %q was accepted", unsafe)
@@ -193,18 +190,16 @@ func TestSetupInternalServiceIdentitySeparatesPurposeAndRequiresDeploymentBindin
 	if natsServer.Service != "nats" || len(natsServer.DNSNames) != 1 {
 		t.Fatalf("unexpected NATS server identity: %#v", natsServer)
 	}
-	agentServer, err := setupInternalServiceIdentity(setupPKIServiceIdentityRequest{
-		Service: "agent", Purpose: pki.PurposeInternalServiceServer,
-		DeploymentID: "deployment-01", NodeID: "api",
-		DNSNames: []string{"agent.example.test"},
-	})
-	if err != nil {
-		t.Fatalf("valid Agent API server identity rejected by Setup PKI workflow: %v", err)
+	for _, purpose := range []pki.Purpose{pki.PurposeInternalServiceServer, pki.PurposeInternalServiceClient} {
+		_, err := setupInternalServiceIdentity(setupPKIServiceIdentityRequest{
+			Service: "agent", Purpose: purpose, DeploymentID: "deployment-01", NodeID: "api",
+			DNSNames: []string{"agent.example.test"},
+		})
+		if err == nil {
+			t.Fatalf("Setup accepted retired Agent internal-service identity purpose %q", purpose)
+		}
 	}
-	if agentServer.Service != "agent" || agentServer.Purpose != pki.PurposeInternalServiceServer ||
-		len(agentServer.DNSNames) != 1 || agentServer.DNSNames[0] != "agent.example.test" {
-		t.Fatalf("unexpected Agent API server identity: %#v", agentServer)
-	}
+
 	cases := []setupPKIServiceIdentityRequest{
 		{Service: "nats", Purpose: pki.PurposeInternalServiceClient, DeploymentID: "deployment-01", NodeID: "master-01", DNSNames: []string{"nats.example.test"}},
 		{Service: "sql", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", DNSNames: []string{"sql.example.test"}},
