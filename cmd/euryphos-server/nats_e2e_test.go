@@ -373,7 +373,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 			}
 			return ctx.Err()
 		},
-		deviceMTLSRevocationMaterial: func() ([]byte, []byte, error) {
+		deviceCRLMaterialOverride: func() ([]byte, []byte, error) {
 			return intermediateCertificate, currentCRL, nil
 		},
 	}
@@ -1505,7 +1505,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 			}
 			return ctx.Err()
 		},
-		deviceMTLSRevocationMaterial: func() ([]byte, []byte, error) {
+		deviceCRLMaterialOverride: func() ([]byte, []byte, error) {
 			return intermediateCertificate, currentCRL, nil
 		},
 	}
@@ -2469,7 +2469,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server.deviceMTLSRevocationMaterial = func() ([]byte, []byte, error) {
+	server.deviceCRLMaterialOverride = func() ([]byte, []byte, error) {
 		return intermediateCertificate, revokedCRL, nil
 	}
 	crlRevokedCommand := exec.Command(agentBinary, "--config", agentConfigPath, "--nats-auth-check")

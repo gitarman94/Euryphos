@@ -57,10 +57,10 @@ func TestValidateExplicitHTTPSListenAddress(t *testing.T) {
 func legacyAgentJobTestRoutes(s *Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", routes(s))
-	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceAuth(s.nextJob))
-	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", s.deviceAuth(s.acceptJob))
-	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.deviceAuth(s.jobResult))
-	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", s.deviceAuth(s.jobProgress))
+	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.nextJob)
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", s.acceptJob)
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.jobResult)
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", s.jobProgress)
 	return mux
 }
 
@@ -3675,3 +3675,28 @@ func TestAgentJobHTTPRoutesRemoved(t *testing.T) {
 	}
 }
 
+
+
+// TestAgentHTTPSDataPlaneRoutesAreAbsent ensures the browser/API listener does
+// not expose any legacy Agent enrollment, heartbeat, inventory or job route.
+// Agent operations are served only through authenticated per-device NATS.
+func TestAgentHTTPSDataPlaneRoutesAreAbsent(t *testing.T) {
+	handler := apiRoutes(&Server{uiPort: "443"})
+	for _, test := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate"},
+		{http.MethodPost, "/api/v1/devices/device-1/heartbeat"},
+		{http.MethodPost, "/api/v1/devices/device-1/inventory"},
+		{http.MethodGet, "/api/v1/devices/device-1/jobs/next"},
+		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/accept"},
+		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/result"},
+		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/progress"},
+		{http.MethodGet, "/api/v1/devices/device-1/identity/revocation-list"},
+	} {
+		request := httptest.NewRequest(test.method, test.path, nil)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusNotFound {
+			t.Errorf("%s %s status=%d, want 404 (no Agent HTTPS route)", test.method, test.path, response.Code)
+		}
+	}
+}
