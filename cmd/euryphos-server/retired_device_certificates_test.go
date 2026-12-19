@@ -44,7 +44,7 @@ func TestRetiredDeviceCertificateInventoryOnlyListsFinalizedNonRolledBackIdentit
 	}
 
 	finalize := sendDeviceCertificateRotationRequest(t,
-		server.finalizeDeviceCertificateRotation,
+		http.HandlerFunc(server.finalizeDeviceCertificateRotation),
 		deviceID, "finalize", staged.RotationID, "", candidate)
 	if finalize.Code != http.StatusOK {
 		t.Fatalf("finalize status=%d body=%s", finalize.Code, finalize.Body.String())
