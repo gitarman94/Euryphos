@@ -18,19 +18,19 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 ## 1.1 Independent maintainer review of PR #190 and PR #192
 
-**Next action:** Obtain review from a Server maintainer who is not the PR author. Review #190 first at `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, then #192 at `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732` against that exact base.
+**Next action:** Obtain review by a Server maintainer who is not the PR author. Review #190 at `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, then #192 at current head `0132e92d724434d5b14c1bb2567e2fa02429049e`, based on that exact #190 head. Last functional application/source-and-test change in #192: `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`; subsequent commits are CI/workflow or docs only. Review the full diff through current head.
 
-**Missing:** No independent submitted review is recorded. Both PRs remain draft/open; do not self-approve or infer approval from green CI.
+**Missing:** No independent submitted review. Both PRs remain draft/open; do not self-approve or infer approval from green CI.
 
-**Review scope:** #190: TLS 1.3/hybrid PQC enforcement, TLS consumer inventory, OpenSSH KEX/composite host-user signature restrictions and downgrade rejection. #192: installer lock/mutation semantics, package bootstrap boundary, SSH host-key verification, source/installer digest pinning, privileged PKI proof custody/redemption, initial-CRL audit journal, restart/replay/tamper behavior, bearer framing/tmpfs storage, activation/rollback, active-installer inspection guard and recovery.
+**Review scope:** #190 TLS 1.3/hybrid PQC enforcement, TLS consumer inventory, OpenSSH hybrid KEX/composite host-user signature restrictions and downgrade rejection. #192 installer lock/mutation, package bootstrap, SSH host-key verification, source/installer digest pinning, privileged PKI proof custody/redemption, initial-CRL journal, restart/replay/tamper behavior, bearer framing/tmpfs storage, activation/rollback, active-installer inspection/recovery and clean-source Setup build provenance.
 
-**Dependencies/owner:** Independent Server maintainer with repository access. The owner must arrange review; do not invent a reviewer.
+**Dependencies/owner:** Independent Server maintainer with repository access. Owner must arrange review; do not invent a reviewer.
 
-**Validation:** Inspect the exact source SHAs and test coverage, verify the current exact-head Go/security, hybrid OpenSSH interoperability and live pinned-NATS results, and resolve blocking comments without weakening security checks.
+**Validation:** Verify exact SHAs and tests. PR run [#50478616026](https://github.com/gitarman94/Euryphos/actions/runs/50478616026) and paired NATS [#50478616016](https://github.com/gitarman94/Euryphos/actions/runs/50478616016) passed, including Debian 13/systemd install, actual Setup-over-hybrid-SSH and SSH-loss/read-only-recovery. Candidate [17305423956](https://github.com/gitarman94/Euryphos/actions/runs/50478616026/artifacts/17305423956) is pinned to `0132e92d724434d5b14c1bb2567e2fa02429049e`. Resolve blockers without weakening security checks.
 
-**Acceptance evidence:** GitHub review(s) on #190/#192, blockers resolved, exact reviewed SHAs and explicit approval.
+**Acceptance evidence:** GitHub reviews on #190/#192, blockers resolved, exact reviewed SHAs and explicit approval.
 
-**Next:** Finalize operator runbook against the reviewed SHA.
+**Next:** Finalize operator runbook against reviewed SHA.
 
 ## 1.2 Independent approval of the installer operator runbook
 

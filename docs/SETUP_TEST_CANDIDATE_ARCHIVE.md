@@ -16,14 +16,28 @@ This register preserves exact-source Setup candidates in GitHub Actions artifact
 - Internal `SHA256SUMS` manifest SHA-256: `9ad0e9def6018c87856f3a65e7098d2355700057aa963659d302b75a1cdc455c`. The preservation job verified all three binary hashes, the exact embedded source SHA, required filenames and ELF/PE32+/Mach-O formats before uploading.
 - The original artifact `17183584722` remains available until its original 2027-01-01 expiry, but the preserved 90-day copy is now the retained reference.
 
-## Subsequent candidate
+## Earlier source/test candidate — functional source head `449cfe8`
 
-- Source SHA: `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`.
-- Workflow: [PR Go validation #50203632139](https://github.com/gitarman94/Euryphos/actions/runs/50203632139).
-- GitHub Actions artifact: `euryphos-setup-test-candidate`, ID `17185713088`.
-- Archive SHA-256: `36f877fcce3e85483c7b562b42e1cfb8415ffa32642cc660b85169485225637f`.
-- This candidate is source-pinned to its exact Server PR #192 source/test head. Internal checksums, platform file formats, Linux help execution and isolated Linux HTTPS/TLS runtime checks are recorded in `docs/INSTALLER_OPERATOR_RUNBOOK.md`.
-- The later Go workflow changes candidate-artifact retention from 14 to 90 days; the exact-head successor run will publish a refreshed artifact under the 90-day policy. Its artifact ID, digest and source SHA are recorded below when available.
+- Source SHA `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`; workflow [#50203632139](https://github.com/gitarman94/Euryphos/actions/runs/50203632139), artifact [17185713088](https://github.com/gitarman94/Euryphos/actions/runs/50203632139/artifacts/17185713088).
+- Archive SHA-256 `36f877fcce3e85483c7b562b42e1cfb8415ffa32642cc660b85169485225637f`; internal manifest SHA-256 `5a401a923ea4d2e304032b35062fe9e248ade07ecd69a2b448e3c329e227f984`.
+- Hashes/formats and Linux help passed; Go metadata reported `vcs.modified=true`. Retain as historical evidence, not clean-source canonical.
+
+## Intermediate documentation/workflow candidate — source pin `30e7d3d`
+
+- Source `30e7d3d61dedeb40abd6b7d0525b258ef1368974`; run [#50477175432](https://github.com/gitarman94/Euryphos/actions/runs/50477175432); artifact [17305466984](https://github.com/gitarman94/Euryphos/actions/runs/50477175432/artifacts/17305466984).
+- Archive SHA-256 `e9be072e7b5c8f69ca433d983cc0b8565655c8d5c3762a1b824ff66d6ef3125b`; internal manifest SHA-256 `fbb14999320154f18a82b8cf23bc084fe0afd7c57e53bcfb0caca45d0756895f`.
+- Internal hashes/formats/Linux help passed; Go metadata used a synthetic merge revision and `vcs.modified=true`. Historical only.
+
+## Current clean-source candidate — source pin `0132e92`
+
+- Source `0132e92d724434d5b14c1bb2567e2fa02429049e`; functional application/source-and-test code unchanged from `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`; intervening commits are CI/workflow only.
+- Successful run [#50478616026](https://github.com/gitarman94/Euryphos/actions/runs/50478616026), artifact [17305423956](https://github.com/gitarman94/Euryphos/actions/runs/50478616026/artifacts/17305423956), 25,587,125 bytes, 90-day retention.
+- Archive SHA-256 `79078e3deb1763d4864cd43ad6c9e0d5521405804600e07139822e5d8871374c`; internal manifest SHA-256 `dd6b3942f352185c955e785ee5599448a85458e52ccf33fd8d49fbee8d931c03`.
+- PR event merge tree `faa207c3039bbc75d5dbfe8131cbf0ff236426bb` was proven tree-identical to source `0132e92`; CI then built from an independent clean clone.
+- Go 1.27.5 metadata on all platforms reports exact `0132e92d724434d5b14c1bb2567e2fa02429049e` and `vcs.modified=false`.
+- Independent archive check: all binary hashes pass; Linux ELF x86-64, Windows PE32+, macOS Mach-O arm64; Linux `-h` succeeds.
+- PR validate/vet, supply-chain, OpenSSH hybrid/composite, seven lock images, browser ML-DSA TLS/Chromium, Debian 13/systemd first install, Setup-over-SSH and SSH-loss/read-only recovery passed; paired live NATS passed.
+- **Unsigned disposable test candidate only.** Windows/macOS were cross-compiled, not natively executed. Not a signed release or production approval.
 
 ## Retention and preservation rules
 
@@ -37,4 +51,4 @@ This register preserves exact-source Setup candidates in GitHub Actions artifact
 
 **PASS — completed 2026-12-19.** The repository [preservation workflow](https://github.com/gitarman94/Euryphos/actions/runs/50477020248) downloaded the original run #50201502716 artifact, verified the exact embedded source SHA, checked each of the three binary hashes against the included `SHA256SUMS`, confirmed Linux ELF / Windows PE32+ / macOS Mach-O file types, and uploaded the preserved artifact [17305826144](https://github.com/gitarman94/Euryphos/actions/runs/50477020248/artifacts/17305826144). A second independently verified copy is artifact [17305391537](https://github.com/gitarman94/Euryphos/actions/runs/50476974214/artifacts/17305391537). Both copies are unexpired and have a verified 90-day expiry on 2027-03-19.
 
-The preservation workflow is now manual-dispatch only to avoid creating duplicate artifacts when this register is edited. Future Setup candidates built by `.github/workflows/go.yml` use 90-day retention instead of 14 days. The first successor build artifact under that updated policy will be recorded here after its exact-head workflow finishes.
+The preservation workflow is now manual-dispatch only to avoid creating duplicate artifacts when this register is edited. Future Setup candidates built by `.github/workflows/go.yml` use 90-day retention instead of 14 days. The current clean-source successor artifact is recorded above. Earlier checksum-valid artifacts with `vcs.modified=true` remain preserved as historical candidates; do not overwrite or delete them.
