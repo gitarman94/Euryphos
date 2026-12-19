@@ -529,6 +529,12 @@ jobs:
             ldflags="-X main.setupInstallerSourceCommit=${EURYPHOS_SETUP_SOURCE_SHA}"
             GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=true -ldflags "${ldflags}" -o "$RUNNER_TEMP/euryphos-setup.exe" ./cmd/euryphos-setup
             GOOS=darwin GOARCH=arm64 go build -trimpath -buildvcs=true -ldflags "${ldflags}" -o "$RUNNER_TEMP/euryphos-setup-macos" ./cmd/euryphos-setup
+            for binary in "$RUNNER_TEMP/euryphos-setup.exe" "$RUNNER_TEMP/euryphos-setup-macos"; do
+              build_info="$(go version -m "$binary")"
+              printf '%s\n' "$build_info"
+              grep -Eq "[[:space:]]build[[:space:]]vcs.revision=${GITHUB_SHA}$" <<<"$build_info"
+              grep -Eq "[[:space:]]build[[:space:]]vcs.modified=false$" <<<"$build_info"
+            done
             test -z "$(git status --porcelain --untracked-files=all)"
           )
 
