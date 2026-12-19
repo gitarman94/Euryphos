@@ -27,11 +27,6 @@ func newNATSDeliveryExpiryTestServer(t *testing.T, deviceID, deviceToken, ttl st
 
 func insertNATSDeliveryExpiryTestJob(t *testing.T, db *sql.DB, jobID, deviceID string) {
 	t.Helper()
-	if _, err := db.Exec("INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')", jobID, deviceID, "inventory.refresh", "{}"); err == nil {
-		// The four-column form is retained below; this guard makes a malformed
-		// accidental fixture shape fail with the actual SQL error.
-		t.Fatal("unexpectedly inserted a malformed delivery-expiry job row")
-	}
 	if _, err := db.Exec("INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')", jobID, "inventory.refresh", "{}"); err != nil {
 		t.Fatal(err)
 	}
