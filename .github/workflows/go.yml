@@ -536,7 +536,7 @@ jobs:
           name: euryphos-setup-test-candidate
           path: ${{ runner.temp }}/euryphos-setup-test-candidate/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
 
       - name: Upload resolved module metadata
         if: always()
