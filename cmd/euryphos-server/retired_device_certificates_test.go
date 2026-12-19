@@ -133,7 +133,7 @@ func TestRetiredDeviceCertificateInventoryIsAdminOnlyAndBoundsPagination(t *test
 		deviceID, "activation", staged.RotationID, "", candidate); result.Code != http.StatusOK {
 		t.Fatalf("activation status=%d body=%s", result.Code, result.Body.String())
 	}
-	if result := sendDeviceCertificateRotationRequest(t, server.finalizeDeviceCertificateRotation,
+	if result := sendDeviceCertificateRotationRequest(t, http.HandlerFunc(server.finalizeDeviceCertificateRotation),
 		deviceID, "finalize", staged.RotationID, "", candidate); result.Code != http.StatusOK {
 		t.Fatalf("finalize status=%d body=%s", result.Code, result.Body.String())
 	}
