@@ -297,7 +297,11 @@ func TestProtectedStoreKeepsInternalServiceIdentitiesInSeparateSlots(t *testing.
 		DeploymentID: "deployment-01", NodeID: "agent-api",
 		DNSNames: []string{"agent.example.test"},
 	}
-	for _, identity := range []Identity{masterClient, agentServer, natsServer, natsClient} {
+	natsAuthClient := Identity{
+		Purpose: PurposeInternalServiceClient, Service: "nats-auth",
+		DeploymentID: "deployment-01", NodeID: "master-01",
+	}
+	for _, identity := range []Identity{masterClient, agentServer, natsServer, natsClient, natsAuthClient} {
 		request, err := GenerateServiceCSR(identity)
 		if err != nil {
 			t.Fatalf("generate %s/%s CSR: %v", identity.Service, identity.Purpose, err)
@@ -362,6 +366,25 @@ func TestProtectedStoreKeepsInternalServiceIdentitiesInSeparateSlots(t *testing.
 	}
 }
 
+func TestProtectedStoreRejectsNATSAuthIdentityDirectoryPermissionDrift(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0700); err != nil { t.Fatal(err) }
+	store, err := NewProtectedStore(filepath.Join(parent,"pki"),uint32(os.Getuid()),uint32(os.Getgid()),uint32(os.Getgid()))
+	if err != nil { t.Fatal(err) }
+	identity := Identity{Purpose:PurposeInternalServiceClient,Service:"nats-auth",DeploymentID:"deployment-01",NodeID:"master-01"}
+	request, err := GenerateServiceCSR(identity)
+	if err != nil { t.Fatal(err) }
+	defer zeroBytes(request.PrivateKeyPEM)
+	if err := store.StoreIdentityKey(identity,request.PrivateKeyPEM); err != nil { t.Fatal(err) }
+	if err := store.StoreIdentityCSR(identity,request.CSRPEM); err != nil { t.Fatal(err) }
+	directory, err := store.identityDirectory(identity)
+	if err != nil { t.Fatal(err) }
+	if err := os.Chmod(directory,0700); err != nil { t.Fatal(err) }
+	if _, err := store.ReadIdentityKey(identity); err == nil {
+		t.Fatal("NATS auth responder key remained readable after its identity directory permissions drifted")
+	}
+}
+
 func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
 	base := t.TempDir()
 	masterGID := uint32(os.Getgid())
@@ -376,6 +399,7 @@ func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
 	agentServer := Identity{Purpose: PurposeInternalServiceServer, Service: "agent", DeploymentID: "d1", NodeID: "api", DNSNames: []string{"agent.example.test"}}
 	natsServer := Identity{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "d1", NodeID: "m1", DNSNames: []string{"nats.example.test"}}
 	natsClient := Identity{Purpose: PurposeInternalServiceClient, Service: "nats", DeploymentID: "d1", NodeID: "m1"}
+	natsAuthClient := Identity{Purpose: PurposeInternalServiceClient, Service: "nats-auth", DeploymentID: "d1", NodeID: "m1"}
 	for _, test := range []struct {
 		identity Identity
 		want     uint32
@@ -384,6 +408,7 @@ func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
 		{agentServer, masterGID},
 		{natsServer, natsGID},
 		{natsClient, natsGID},
+		{natsAuthClient, masterGID},
 	} {
 		got, err := store.identityGroup(test.identity)
 		if err != nil {

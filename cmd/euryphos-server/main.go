@@ -51,6 +51,7 @@ type Server struct {
 	natsBootstrapSessionsMu    sync.Mutex
 	natsBootstrapSessions      map[string]natsBootstrapSession
 	testAdminToken          string // Set only by tests; production startup never configures a bearer administrator.
+	initialSetupNATSReadinessOverride func() bool // Test-only readiness seam; production leaves nil.
 	agentBootstrapTokenHash string
 	onlineGrace             time.Duration
 	jobStaleAfter           time.Duration
@@ -71,6 +72,10 @@ type Server struct {
 	deviceMTLSCacheUntil          time.Time
 	deviceMTLSCachedIssuerPEM     []byte
 	deviceMTLSCachedCRLPEM        []byte
+	// Test-only protected proof-store override; production uses the fixed root-owned /run path.
+	initialSetupBootstrapProofDirectory string
+	initialSetupBootstrapProofOwnerUID uint32
+	initialSetupBootstrapProofServiceGID uint32
 }
 
 type response map[string]any
@@ -1740,6 +1745,19 @@ func (s *Server) messagingReady() bool {
 		s.natsAuthEncryptionKey != nil,
 		s.natsAuthCalloutClosed,
 	)
+}
+
+// initialSetupNATSReady permits first-administrator creation only after the
+// operational Master and isolated NATS auth-responder mTLS connections are ready.
+// Tests may supply a readiness seam; production always uses the live predicate.
+func (s *Server) initialSetupNATSReady() bool {
+	if s == nil {
+		return false
+	}
+	if s.initialSetupNATSReadinessOverride != nil {
+		return s.initialSetupNATSReadinessOverride()
+	}
+	return s.messagingReady()
 }
 
 // natsMessagingComponentsReady keeps the dual-connection readiness predicate

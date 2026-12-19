@@ -514,32 +514,62 @@ const (
 	targetExistingMarker     = "__EURYPHOS_EXISTING__="
 )
 
+// targetInspectionFacts contains the exact values emitted by inspectTarget's
+// marker-prefixed remote shell command. Markers include the trailing "=" so
+// captureValue returns the value, not a leading delimiter.
+type targetInspectionFacts struct {
+	UID                  string
+	SudoUID              string
+	Distribution         string
+	Version              string
+	SystemdPath          string
+	APTPath              string
+	DNFPath              string
+	SELinuxMode          string
+	ExistingInstallation string
+}
+
+func parseTargetInspectionFacts(output string) targetInspectionFacts {
+	return targetInspectionFacts{
+		UID:                  captureValue(output, targetUIDMarker),
+		SudoUID:              captureValue(output, targetSudoUIDMarker),
+		Distribution:         captureValue(output, targetPlatformIDMarker),
+		Version:              captureValue(output, targetPlatformVersionMarker),
+		SystemdPath:          captureValue(output, targetSystemdMarker),
+		APTPath:              captureValue(output, targetAPTMarker),
+		DNFPath:              captureValue(output, targetDNFMarker),
+		SELinuxMode:          captureValue(output, targetSELinuxModeMarker),
+		ExistingInstallation: captureValue(output, targetExistingMarker),
+	}
+}
+
 // inspectTarget collects the remote host facts required by Setup.
 func inspectTarget(client *ssh.Client, host string, port int, username string) (targetState, bool, error) {
 	command := "set -eu; " +
-		"printf '" + targetUIDMarker + "'; id -u; " +
-		"printf '" + targetSudoUIDMarker + "'; sudo -n id -u 2>/dev/null || true; " +
+		"printf '__EURYPHOS_UID__='; id -u; " +
+		"printf '__EURYPHOS_SUDO_UID__='; sudo -n id -u 2>/dev/null || true; " +
 		". /etc/os-release; " +
-		"printf '" + targetPlatformIDMarker + "%s\\n' \"${ID:-}\"; " +
-		"printf '" + targetPlatformVersionMarker + "%s\\n' \"${VERSION_ID:-}\"; " +
-		"printf '" + targetSystemdMarker + "'; command -v systemctl || true; " +
-		"printf '" + targetAPTMarker + "'; command -v apt-get || true; " +
-		"printf '" + targetDNFMarker + "'; command -v dnf || true; " +
-		"printf '" + targetSELinuxModeMarker + "'; if command -v getenforce >/dev/null 2>&1; then getenforce; else echo unavailable; fi; " +
-		"printf '" + targetExistingMarker + "'; if [ -x /opt/euryphos/current/euryphos-server ] || [ -f /etc/systemd/system/euryphos.service ] || [ -s /var/lib/euryphos/deployment/manifest.json ]; then echo yes; else echo no; fi"
+		"printf '__EURYPHOS_PLATFORM_ID__=%s\\n' \"${ID:-}\"; " +
+		"printf '__EURYPHOS_PLATFORM_VERSION__=%s\\n' \"${VERSION_ID:-}\"; " +
+		"printf '__EURYPHOS_SYSTEMD__='; command -v systemctl || true; " +
+		"printf '__EURYPHOS_APT__='; command -v apt-get || true; " +
+		"printf '__EURYPHOS_DNF__='; command -v dnf || true; " +
+		"printf '__EURYPHOS_SELINUX_MODE__='; if command -v getenforce >/dev/null 2>&1; then getenforce; else echo unavailable; fi; " +
+		"printf '__EURYPHOS_EXISTING__='; if [ -x /opt/euryphos/current/euryphos-server ] || [ -f /etc/systemd/system/euryphos.service ] || [ -s /var/lib/euryphos/deployment/manifest.json ]; then echo yes; else echo no; fi"
 	output, err := remoteOutput(client, command)
 	if err != nil {
 		return targetState{}, false, fmt.Errorf("could not inspect the remote server: %w", err)
 	}
-	uid := captureValue(output, targetUIDMarker)
-	sudoUID := captureValue(output, targetSudoUIDMarker)
+	facts := parseTargetInspectionFacts(output)
+	uid := facts.UID
+	sudoUID := facts.SudoUID
 	canRoot := uid == "0" || sudoUID == "0"
-	id := captureValue(output, targetPlatformIDMarker)
-	version := captureValue(output, targetPlatformVersionMarker)
-	hasSystemd := strings.HasPrefix(captureValue(output, targetSystemdMarker), "/")
-	hasAPT := strings.HasPrefix(captureValue(output, targetAPTMarker), "/")
-	hasDNF := strings.HasPrefix(captureValue(output, targetDNFMarker), "/")
-	selinuxMode := captureValue(output, targetSELinuxModeMarker)
+	id := facts.Distribution
+	version := facts.Version
+	hasSystemd := strings.HasPrefix(facts.SystemdPath, "/")
+	hasAPT := strings.HasPrefix(facts.APTPath, "/")
+	hasDNF := strings.HasPrefix(facts.DNFPath, "/")
+	selinuxMode := facts.SELinuxMode
 	osName, packageManager, platformErr := classifySetupTarget(id, version, hasSystemd, hasAPT, hasDNF, selinuxMode)
 	if platformErr != nil {
 		return targetState{}, false, platformErr
@@ -555,7 +585,7 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 	if !canRoot {
 		return targetState{}, false, errors.New("the SSH account must be root or have non-interactive sudo access to root")
 	}
-	existing := captureValue(output, targetExistingMarker) == "yes"
+	existing := facts.ExistingInstallation == "yes"
 	state := targetState{
 		Host: host, Port: port, Username: username, OS: osName,
 		Distribution: id, Version: version, PackageManager: packageManager,

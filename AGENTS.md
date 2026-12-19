@@ -25,7 +25,7 @@ Do not ask the owner to repeat an already documented decision, requirement, cons
 `docs/IMPLEMENTATION_BACKLOG.md` contains only work that remains to be done.
 
 Every active task must state:
-1. **Next action** — the concrete code, test, review, decision or host operation.
+1. **Next action** — the concrete code, test, review, decision or host operation to perform.
 2. **Missing** — the exact gap that prevents acceptance.
 3. **Dependencies/owner** — what must happen first and who or what must provide it.
 4. **Relevant locations** — repositories, files, functions, issues or PRs involved.

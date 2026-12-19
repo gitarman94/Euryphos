@@ -4,12 +4,18 @@ package main
 
 import (
 	"bytes"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gitarman94/euryphos/internal/pki"
 	"golang.org/x/sys/unix"
 )
 
@@ -125,26 +131,109 @@ func TestDecodeMasterNATSActivationRequestRequiresBothFingerprints(t *testing.T)
 	}
 }
 
-func TestMasterAPIHealthURLUsesLoopbackAndConfiguredPort(t *testing.T) {
-	for _, tc := range []struct {
+func TestMasterNATSHTTPSHealthTargetUsesProtectedHTTPSIdentityAndLocalDial(t *testing.T) {
+	cases := []struct {
 		name string
 		env []byte
-		want string
+		wantURL string
+		wantDial string
+		wantName string
 		bad bool
 	}{
-		{name:"default", want:"http://127.0.0.1:80/api/health"},
-		{name:"configured", env:[]byte("EURYPHOS_API_LISTEN=0.0.0.0:18080\n"), want:"http://127.0.0.1:18080/api/health"},
-		{name:"ipv6 listener", env:[]byte("EURYPHOS_API_LISTEN=[::]:18443\n"), want:"http://127.0.0.1:18443/api/health"},
-		{name:"invalid listener", env:[]byte("EURYPHOS_API_LISTEN=not-a-listener\n"), bad:true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := masterAPIHealthURL(tc.env)
-			if tc.bad {
-				if err == nil { t.Fatalf("expected invalid listener to fail, got %q", got) }
-				return
+		{name:"configured DNS identity", env:[]byte("EURYPHOS_HTTPS_LISTEN=192.0.2.20:18443\nEURYPHOS_HTTPS_SERVER_NAME=master.example.test\n"), wantURL:"https://master.example.test:18443/api/health", wantDial:"192.0.2.20:18443", wantName:"master.example.test"},
+		{name:"IP SAN identity", env:[]byte("EURYPHOS_HTTPS_LISTEN=192.0.2.20:443\nEURYPHOS_HTTPS_SERVER_NAME=192.0.2.20\n"), wantURL:"https://192.0.2.20:443/api/health", wantDial:"192.0.2.20:443", wantName:"192.0.2.20"},
+		{name:"invalid listener", env:[]byte("EURYPHOS_HTTPS_LISTEN=not-a-listener\nEURYPHOS_HTTPS_SERVER_NAME=master.example.test\n"), bad:true},
+		{name:"wildcard listener", env:[]byte("EURYPHOS_HTTPS_LISTEN=0.0.0.0:18443\nEURYPHOS_HTTPS_SERVER_NAME=master.example.test\n"), bad:true},
+		{name:"HTTP port prohibited", env:[]byte("EURYPHOS_HTTPS_LISTEN=192.0.2.20:80\nEURYPHOS_HTTPS_SERVER_NAME=master.example.test\n"), bad:true},
+		{name:"missing server identity", env:[]byte("EURYPHOS_HTTPS_LISTEN=192.0.2.20:18443\n"), bad:true},
+		{name:"duplicate listener", env:[]byte("EURYPHOS_HTTPS_LISTEN=192.0.2.20:18443\nEURYPHOS_HTTPS_LISTEN=192.0.2.21:18443\nEURYPHOS_HTTPS_SERVER_NAME=master.example.test\n"), bad:true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name,func(t *testing.T){
+			got,err:=masterNATSHTTPSHealthTarget(tc.env)
+			if tc.bad { if err==nil {t.Fatalf("invalid HTTPS health target was accepted: %#v",got)}; return }
+			if err!=nil {t.Fatal(err)}
+			if got.URL!=tc.wantURL || got.DialAddress!=tc.wantDial || got.ServerName!=tc.wantName {
+				t.Fatalf("HTTPS health target=%#v; want URL=%q DialAddress=%q ServerName=%q",got,tc.wantURL,tc.wantDial,tc.wantName)
 			}
+		})
+	}
+}
+
+func TestMasterNATSHTTPSHealthTLSConfigValidatesSelfSignedAndCAIssuedIdentities(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	identity := pki.Identity{
+		Purpose:pki.PurposeBrowserHTTPS,
+		Service:"master",
+		DNSNames:[]string{"master.example.test"},
+	}
+	for _, mode := range []string{"self-signed", "ca-issued"} {
+		t.Run(mode, func(t *testing.T) {
+			parent := t.TempDir()
+			if err := os.Chmod(parent, 0700); err != nil { t.Fatal(err) }
+			rootPath := parent + "/pki"
+			store, err := pki.NewProtectedStore(rootPath, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
 			if err != nil { t.Fatal(err) }
-			if got != tc.want { t.Fatalf("health URL = %q, want %q", got, tc.want) }
+			var certificateChain, privateKey []byte
+			if mode == "self-signed" {
+				material, err := pki.GenerateSelfSignedBrowserCertificate(identity, now)
+				if err != nil { t.Fatal(err) }
+				privateKey = material.PrivateKeyPEM
+				certificateChain = material.CertificatePEM
+			} else {
+				root, err := pki.GenerateRootCA(now)
+				if err != nil { t.Fatal(err) }
+				defer zero(root.PrivateKeyPEM)
+				intermediate, err := pki.GenerateIntermediateCSR()
+				if err != nil { t.Fatal(err) }
+				defer zero(intermediate.PrivateKeyPEM)
+				intermediateCertificate, err := pki.SignIntermediateCSR(root.CertificatePEM, root.PrivateKeyPEM, intermediate.CSRPEM, now)
+				if err != nil { t.Fatal(err) }
+				if err := store.StoreIntermediateKey(intermediate.PrivateKeyPEM); err != nil { t.Fatal(err) }
+				caChain := append(append([]byte(nil), intermediateCertificate...), root.CertificatePEM...)
+				if err := store.StoreCAChain(caChain, intermediate.PrivateKeyPEM, now); err != nil { t.Fatal(err) }
+				if err := store.StoreTrustedRoots(root.CertificatePEM, now); err != nil { t.Fatal(err) }
+				request, err := pki.GenerateServiceCSR(identity)
+				if err != nil { t.Fatal(err) }
+				privateKey = request.PrivateKeyPEM
+				leaf, err := pki.IssueServiceCertificate(intermediateCertificate, intermediate.PrivateKeyPEM, request.CSRPEM, identity, now)
+				if err != nil { t.Fatal(err) }
+				certificateChain = append(append([]byte(nil), leaf...), intermediateCertificate...)
+			}
+			defer zero(privateKey)
+			if err := store.StoreMasterKey(privateKey); err != nil { t.Fatal(err) }
+			if err := store.StoreMasterCertificate(certificateChain); err != nil { t.Fatal(err) }
+
+			config, fingerprint, err := masterNATSHTTPSHealthTLSConfig(store, "master.example.test", now)
+			if err != nil { t.Fatalf("build pinned Master HTTPS health TLS config: %v", err) }
+			if config.MinVersion != tls.VersionTLS13 || config.MaxVersion != tls.VersionTLS13 ||
+				len(config.CurvePreferences) != 1 || config.CurvePreferences[0] != tls.X25519MLKEM768 ||
+				config.ServerName != "master.example.test" || config.RootCAs == nil {
+				t.Fatalf("unexpected HTTPS health TLS profile: %#v", config)
+			}
+			pair, err := tls.X509KeyPair(certificateChain, privateKey)
+			if err != nil { t.Fatal(err) }
+			leaf, err := x509.ParseCertificate(pair.Certificate[0])
+			if err != nil { t.Fatal(err) }
+			sum := sha256.Sum256(leaf.Raw)
+			if !strings.EqualFold(fingerprint, hex.EncodeToString(sum[:])) {
+				t.Fatalf("pinned fingerprint %q does not identify the installed leaf", fingerprint)
+			}
+			intermediates := x509.NewCertPool()
+			for _, raw := range pair.Certificate[1:] {
+				intermediate, parseErr := x509.ParseCertificate(raw)
+				if parseErr != nil { t.Fatal(parseErr) }
+				intermediates.AddCert(intermediate)
+			}
+			if _, err := leaf.Verify(x509.VerifyOptions{
+				Roots:config.RootCAs, Intermediates:intermediates, DNSName:"master.example.test",
+				CurrentTime:now, KeyUsages:[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+			}); err != nil {
+				t.Fatalf("health TLS roots do not verify the exact serving identity: %v", err)
+			}
+			if _, _, err := masterNATSHTTPSHealthTLSConfig(store, "wrong.example.test", now); err == nil {
+				t.Fatal("Master HTTPS leaf was accepted for a different DNS identity")
+			}
 		})
 	}
 }
@@ -234,5 +323,27 @@ func TestMasterNATSActivationJournalPreservesArbitraryPriorEnvironmentBytes(t *t
 	if err != nil { t.Fatal(err) }
 	if !bytes.Equal(decoded.PreviousEnvironment, prior) {
 		t.Fatalf("journal changed prior environment bytes: got %q want %q", decoded.PreviousEnvironment, prior)
+	}
+}
+
+func TestMasterNATSPreStartPermitBindsEnabledEnvironment(t *testing.T) {
+	previous := []byte("EURYPHOS_NATS_ENABLED=false\\n")
+	enabled, err := setMasterNATSSetting(previous, "true")
+	if err != nil { t.Fatal(err) }
+	journal := masterNATSActivationJournal{
+		Version:1, DeploymentID:"deployment-01", NodeID:"master-01",
+		ServerFingerprint:strings.Repeat("a",64), ClientFingerprint:strings.Repeat("b",64),
+		PreviousEnvironment:previous, PreviousUnitFileState:"enabled", PreviousActiveState:"active",
+		CreatedAt:time.Date(2026,12,16,12,0,0,0,time.UTC),
+	}
+	journalBytes, err := json.Marshal(journal)
+	if err != nil { t.Fatal(err) }
+	permit, err := encodeActivationPermit(journalBytes, enabled, journal.CreatedAt)
+	if err != nil { t.Fatal(err) }
+	if err := validateActivationPermit(permit, journalBytes, enabled, journal.CreatedAt); err != nil {
+		t.Fatalf("approved enabled environment did not satisfy the pre-start permit: %v",err)
+	}
+	if err := validateActivationPermit(permit, journalBytes, previous, journal.CreatedAt); !errors.Is(err,errActivationPermitContextMismatch) {
+		t.Fatalf("prior disabled environment was not distinguished from the approved activation environment: %v",err)
 	}
 }

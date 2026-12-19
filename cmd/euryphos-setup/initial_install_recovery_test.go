@@ -498,6 +498,58 @@ esac
 	}
 }
 
+func TestInitialInstallArtifactInspectionBlocksAnActiveInstallerProcess(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is unavailable; CI validates the remote inspection script on Linux")
+	}
+	if _, err := os.Stat("/proc/self/cmdline"); err != nil {
+		t.Skip("procfs is unavailable")
+	}
+
+	const startMarker = "# BEGIN active Setup bootstrap process guard"
+	const endMarker = "# END active Setup bootstrap process guard"
+	start := strings.Index(initialInstallArtifactsScript, startMarker)
+	end := strings.Index(initialInstallArtifactsScript, endMarker)
+	if start < 0 || end <= start {
+		t.Fatal("artifact scanner does not contain the active-installer process guard")
+	}
+	guard := initialInstallArtifactsScript[start : end+len(endMarker)]
+
+	installerPath := filepath.Join("/tmp", "euryphos-setup-test-"+strconv.Itoa(os.Getpid())+".sh")
+	if err := os.WriteFile(installerPath, []byte("#!/usr/bin/env bash\nsleep 30\n"), 0700); err != nil {
+		t.Fatalf("write active installer fixture: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(installerPath) })
+	installer := exec.Command(bash, installerPath, "install")
+	if err := installer.Start(); err != nil {
+		t.Fatalf("start active installer fixture: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = installer.Process.Kill()
+		_ = installer.Wait()
+	})
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		cmdline, readErr := os.ReadFile(filepath.Join("/proc", strconv.Itoa(installer.Process.Pid), "cmdline"))
+		if readErr == nil && strings.Contains(string(cmdline), installerPath) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cmdline, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(installer.Process.Pid), "cmdline"))
+	if err != nil || !strings.Contains(string(cmdline), installerPath) {
+		t.Fatal("active installer process did not become visible through procfs")
+	}
+
+	check := exec.Command(bash, "-c", guard)
+	output, err := check.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "a Setup bootstrap script process is still active") {
+		t.Fatalf("artifact scanner did not fail closed for a running installer: err=%v output=%s", err, output)
+	}
+}
+
 func TestInitialInstallArtifactInspectionScriptHasValidBashSyntax(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {

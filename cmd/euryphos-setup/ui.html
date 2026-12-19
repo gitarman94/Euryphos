@@ -2467,29 +2467,31 @@ async function installIntermediateChain(){
 }
 
 let inspectedPKICRLStatus="";
+let inspectedPKIAuditRecoveryRequired=false;
 async function inspectPKICRL(){
  const button=document.getElementById("pki-crl-inspect-button");button.disabled=true;
  const box=document.getElementById("pki-crl-status");box.textContent="Reading protected CRL metadata from the verified target…";box.className="notice";
  document.getElementById("pki-crl-ensure-button").disabled=true;
  try{
   const result=await api("/api/pki/crl");
-  const data=result.data;inspectedPKICRLStatus=data.status;
-  box.textContent="Status: "+data.status+" · issuer: "+(data.issuer||"not available")+" · CRL number: "+(data.number||"not initialized")+" · next update: "+(data.next_update?new Date(data.next_update).toLocaleString():"not available")+" · revoked entries: "+(data.revoked_count??0);
-  box.className="notice "+(data.status==="current"?"good":data.refresh_available?"warn":"bad");
-  document.getElementById("pki-crl-ensure-button").disabled=!data.refresh_available;
- }catch(e){inspectedPKICRLStatus="";box.textContent=e.message;box.className="notice bad"}
+  const data=result.data;inspectedPKICRLStatus=data.status;inspectedPKIAuditRecoveryRequired=data.audit_recovery_required===true;
+  box.textContent="Status: "+data.status+" · issuer: "+(data.issuer||"not available")+" · CRL number: "+(data.number||"not initialized")+" · next update: "+(data.next_update?new Date(data.next_update).toLocaleString():"not available")+" · revoked entries: "+(data.revoked_count??0)+(inspectedPKIAuditRecoveryRequired?" · initial-CRL audit recovery pending for operation "+(data.audit_recovery_operation_id||"unknown"):"");
+  box.className="notice "+(inspectedPKIAuditRecoveryRequired?"warn":data.status==="current"?"good":data.refresh_available?"warn":"bad");
+  document.getElementById("pki-crl-ensure-button").disabled=!data.refresh_available&&!inspectedPKIAuditRecoveryRequired;
+ }catch(e){inspectedPKICRLStatus="";inspectedPKIAuditRecoveryRequired=false;box.textContent=e.message;box.className="notice bad"}
  finally{button.disabled=false}
 }
 async function ensurePKICRL(){
  const button=document.getElementById("pki-crl-ensure-button");button.disabled=true;
  const box=document.getElementById("pki-crl-status");
- if(inspectedPKICRLStatus!=="not_initialized"&&inspectedPKICRLStatus!=="stale"){box.textContent="Inspect the target again; current, invalid or unavailable CRLs cannot be overwritten.";box.className="notice warn";return}
- if(!confirm("Initialize the missing internal CRL or refresh the expired, signature-valid CRL? Existing revoked certificates will remain revoked. This affects new TLS handshakes only.")){button.disabled=false;return}
- box.textContent="Requesting root-only CRL initialization/refresh and verifying the resulting signed CRL…";box.className="notice";
+ if(!inspectedPKIAuditRecoveryRequired&&inspectedPKICRLStatus!=="not_initialized"&&inspectedPKICRLStatus!=="stale"){box.textContent="Inspect the target again; current, invalid or unavailable CRLs cannot be overwritten.";box.className="notice warn";button.disabled=false;return}
+ const prompt=inspectedPKIAuditRecoveryRequired?"Resume the original initial-CRL audit operation using a fresh root-helper proof bound to the same verified SSH target and host-key fingerprint? No new CRL operation will be created.":"Initialize the missing internal CRL or refresh the expired, signature-valid CRL? Existing revoked certificates will remain revoked. This affects new TLS handshakes only.";
+ if(!confirm(prompt)){button.disabled=false;return}
+ box.textContent=inspectedPKIAuditRecoveryRequired?"Reauthorizing the original initial-CRL audit operation and verifying the protected CRL before reconciliation…":"Requesting root-only CRL initialization/refresh and verifying the resulting signed CRL…";box.className="notice";
  try{
   const result=await api("/api/pki/ensure-crl",{});
-  box.textContent="CRL "+result.data.status+" successfully. Number: "+result.data.number+" · next update: "+new Date(result.data.next_update).toLocaleString()+" · revoked entries preserved: "+result.data.revoked_count;
-  box.className="notice good";inspectedPKICRLStatus="current";
+  box.textContent=(result.data.status==="reconciled"?"Initial CRL audit recovery completed. ":"CRL "+result.data.status+" successfully. ")+"Number: "+result.data.number+" · next update: "+new Date(result.data.next_update).toLocaleString()+" · revoked entries preserved: "+result.data.revoked_count;
+  box.className="notice good";inspectedPKICRLStatus="current";inspectedPKIAuditRecoveryRequired=false;
  }catch(e){box.textContent=e.message;box.className="notice bad"}
  finally{button.disabled=false}
 }

@@ -20,6 +20,25 @@ type authorizeInitialSetupCRLRequest struct {
 	OperationID string `json:"operation_id"`
 	TargetHost string `json:"target_host"`
 	HostKeyFingerprint string `json:"host_key_fingerprint"`
+	Reauthorize bool `json:"reauthorize,omitempty"`
+}
+
+// decodeAuthorizeInitialSetupCRLRequest accepts only the bounded, exact
+// operation/target/fingerprint tuple sent by Setup over its verified SSH session.
+func decodeAuthorizeInitialSetupCRLRequest(payload []byte) (authorizeInitialSetupCRLRequest, error) {
+	var request authorizeInitialSetupCRLRequest
+	if len(payload) == 0 || len(payload) > maxRequestBytes {
+		return request, errors.New("initial Setup CRL authorization request is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		return request, fmt.Errorf("decode initial Setup CRL authorization request: %w", err)
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return request, errors.New("initial Setup CRL authorization request contains trailing JSON")
+	}
+	return request, nil
 }
 
 // runAuthorizeInitialSetupCRL creates a short-lived root-owned proof that a
@@ -38,15 +57,11 @@ func runAuthorizeInitialSetupCRL(args []string) error {
 	if len(payload) == 0 || len(payload) > maxRequestBytes {
 		return errors.New("initial Setup CRL authorization request is empty or oversized")
 	}
-	decoder := json.NewDecoder(bytes.NewReader(payload))
-	decoder.DisallowUnknownFields()
-	var request authorizeInitialSetupCRLRequest
-	if err := decoder.Decode(&request); err != nil {
-		return fmt.Errorf("decode initial Setup CRL authorization request: %w", err)
+	request, err := decodeAuthorizeInitialSetupCRLRequest(payload)
+	if err != nil {
+		return err
 	}
-	if decoder.Decode(new(any)) != io.EOF {
-		return errors.New("initial Setup CRL authorization request contains trailing JSON")
-	}
+
 	group, err := user.LookupGroup("euryphos")
 	if err != nil {
 		return fmt.Errorf("look up the Euryphos service group for bootstrap proof access: %w", err)
@@ -55,10 +70,18 @@ func runAuthorizeInitialSetupCRL(args []string) error {
 	if err != nil {
 		return errors.New("the Euryphos service group has an invalid numeric ID")
 	}
-	proof, err := pki.CreateSetupBootstrapProofAt(
-		pki.SetupBootstrapProofDirectory, 0, uint32(gid),
-		request.OperationID, request.TargetHost, request.HostKeyFingerprint, time.Now().UTC(),
-	)
+	var proof pki.SetupBootstrapProof
+	if request.Reauthorize {
+		proof, err = pki.ReissueSetupBootstrapProofAt(
+			pki.SetupBootstrapProofDirectory, 0, uint32(gid),
+			request.OperationID, request.TargetHost, request.HostKeyFingerprint, time.Now().UTC(),
+		)
+	} else {
+		proof, err = pki.CreateSetupBootstrapProofAt(
+			pki.SetupBootstrapProofDirectory, 0, uint32(gid),
+			request.OperationID, request.TargetHost, request.HostKeyFingerprint, time.Now().UTC(),
+		)
+	}
 	if err != nil {
 		return fmt.Errorf("create privileged initial Setup CRL bootstrap proof: %w", err)
 	}

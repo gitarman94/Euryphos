@@ -49,10 +49,14 @@ func redeemMaintenanceSetupHandoffOverSSH(client *ssh.Client, code string) (setu
 	if client == nil || !setupMaintenanceHandoffCodePattern.MatchString(code) {
 		return setupHandoffRedemption{}, 0, errors.New("a connected verified SSH session and valid handoff code are required")
 	}
-	curl := "curl --silent --show-error --fail --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
-		"--header \"Authorization: Bearer " + code + "\" --header \"Accept: application/json\" " +
+	requestPayload, err := remoteMasterHTTPSBearerPayload(code, nil)
+	if err != nil {
+		return setupHandoffRedemption{}, 0, err
+	}
+	curl := "curl --config \"$authorization_file\" --silent --show-error --fail --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
+		"--header \"Accept: application/json\" " +
 		"\"https://$url_host:$https_port/api/v1/setup/handoff/redeem\""
-	body, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommand(curl), nil, 64<<10)
+	body, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommandWithBearer(curl), requestPayload, 64<<10)
 	if err != nil {
 		return setupHandoffRedemption{}, 0, fmt.Errorf("redeem Maintenance handoff over verified HTTPS: %w", err)
 	}
@@ -108,10 +112,14 @@ func fetchMaintenanceRetiredDeviceCertificatesOverSSH(client *ssh.Client, token 
 		}
 		query += "&rotation_id=" + rotationID
 	}
-	curl := "curl --silent --show-error --fail --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
-		"--header \"Authorization: Bearer " + token + "\" --header \"Accept: application/json\" " +
+	requestPayload, err := remoteMasterHTTPSBearerPayload(token, nil)
+	if err != nil {
+		return result, err
+	}
+	curl := "curl --config \"$authorization_file\" --silent --show-error --fail --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
+		"--header \"Accept: application/json\" " +
 		"\"https://$url_host:$https_port/api/v1/setup/pki-inventory/retired-device-certificates" + query + "\""
-	body, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommand(curl), nil, 1<<20)
+	body, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommandWithBearer(curl), requestPayload, 1<<20)
 	if err != nil {
 		return result, fmt.Errorf("fetch retired endpoint certificate inventory over verified HTTPS: %w", err)
 	}
@@ -198,10 +206,12 @@ func postMaintenancePKIAuditOverSSH(client *ssh.Client, token string, event setu
 	}
 	payload, err := json.Marshal(event)
 	if err != nil { return setupPKIAuditReceipt{}, err }
-	curl := "curl --silent --show-error --fail --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
-		"--header \"Authorization: Bearer " + token + "\" --header \"Accept: application/json\" --header \"Content-Type: application/json\" " +
+	requestPayload, err := remoteMasterHTTPSBearerPayload(token, payload)
+	if err != nil { return setupPKIAuditReceipt{}, err }
+	curl := "curl --config \"$authorization_file\" --silent --show-error --fail --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
+		"--header \"Accept: application/json\" --header \"Content-Type: application/json\" " +
 		"--data-binary @- \"https://$url_host:$https_port/api/v1/setup/pki-audit/receipt\""
-	body, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommand(curl), payload, 64<<10)
+	body, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommandWithBearer(curl), requestPayload, 64<<10)
 	if err != nil {
 		return setupPKIAuditReceipt{}, fmt.Errorf("submit PKI audit receipt over verified HTTPS: %w", err)
 	}

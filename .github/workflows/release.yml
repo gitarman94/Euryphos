@@ -56,6 +56,49 @@ jobs:
         run: |
           scripts/package-release.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/euryphos-release"
 
+      - name: Build source-pinned workstation Setup release binaries
+        env:
+          EURYPHOS_SETUP_SOURCE_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source_sha="$EURYPHOS_SETUP_SOURCE_SHA"
+          [[ "$source_sha" =~ ^[[:xdigit:]]{40}$ ]] || {
+            echo "Tag resolved to an invalid source commit SHA." >&2
+            exit 1
+          }
+          output="$RUNNER_TEMP/euryphos-release"
+          ldflags="-s -w -X main.setupInstallerSourceCommit=$source_sha"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=auto \
+            go build -trimpath -ldflags "$ldflags" \
+              -o "$output/euryphos-setup-linux-amd64" ./cmd/euryphos-setup
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 GOTOOLCHAIN=auto \
+            go build -trimpath -ldflags "$ldflags" \
+              -o "$output/euryphos-setup-windows-amd64.exe" ./cmd/euryphos-setup
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 GOTOOLCHAIN=auto \
+            go build -trimpath -ldflags "$ldflags" \
+              -o "$output/euryphos-setup-macos-arm64" ./cmd/euryphos-setup
+          cat > "$output/SETUP-BUILD-INFO.txt" <<EOF
+          Repository: $GITHUB_REPOSITORY
+          Release tag: $GITHUB_REF_NAME
+          Source commit pinned by Setup: $source_sha
+          Linux binary: Linux amd64 (native release runner build)
+          Windows binary: Windows amd64 (cross-compiled; native execution qualification is separate)
+          macOS binary: macOS arm64 (cross-compiled; native execution qualification is separate)
+          EOF
+          (
+            cd "$output"
+            sha256sum \
+              euryphos-setup-linux-amd64 \
+              euryphos-setup-windows-amd64.exe \
+              euryphos-setup-macos-arm64 \
+              SETUP-BUILD-INFO.txt > SETUP-SHA256SUMS
+            sha256sum --check SETUP-SHA256SUMS
+            file euryphos-setup-linux-amd64 euryphos-setup-windows-amd64.exe euryphos-setup-macos-arm64
+            ./euryphos-setup-linux-amd64 -h >/dev/null 2>&1
+          )
+
+
       - name: Generate signed build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -85,7 +128,12 @@ jobs:
             euryphos-linux-arm64.tar.gz \
             euryphos-linux-amd64.rpm \
             euryphos-linux-arm64.rpm \
-            SHA256SUMS; do
+            SHA256SUMS \
+            euryphos-setup-linux-amd64 \
+            euryphos-setup-windows-amd64.exe \
+            euryphos-setup-macos-arm64 \
+            SETUP-BUILD-INFO.txt \
+            SETUP-SHA256SUMS; do
             asset_path="$RUNNER_TEMP/euryphos-release/$asset"
             [[ -s "$asset_path" ]] || {
               echo "Expected release asset is missing or empty: $asset" >&2
@@ -111,6 +159,11 @@ jobs:
             "$RUNNER_TEMP/euryphos-release/euryphos-linux-amd64.rpm"
             "$RUNNER_TEMP/euryphos-release/euryphos-linux-arm64.rpm"
             "$RUNNER_TEMP/euryphos-release/SHA256SUMS"
+            "$RUNNER_TEMP/euryphos-release/euryphos-setup-linux-amd64"
+            "$RUNNER_TEMP/euryphos-release/euryphos-setup-windows-amd64.exe"
+            "$RUNNER_TEMP/euryphos-release/euryphos-setup-macos-arm64"
+            "$RUNNER_TEMP/euryphos-release/SETUP-BUILD-INFO.txt"
+            "$RUNNER_TEMP/euryphos-release/SETUP-SHA256SUMS"
             --verify-tag
             --title "$GITHUB_REF_NAME"
             --generate-notes

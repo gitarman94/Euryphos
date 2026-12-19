@@ -37,7 +37,13 @@ func setupHandoffTestServer(t *testing.T) (*Server, http.Handler, *sql.DB) {
 	if err := os.WriteFile(manifestPath, manifest, 0600); err != nil {
 		t.Fatal(err)
 	}
-	server := &Server{db: db, testAdminToken: "handoff-admin-test", deploymentManifestPath: manifestPath}
+	proofDir := filepath.Join(t.TempDir(), "initial-crl-proofs")
+	server := &Server{
+		db: db, testAdminToken: "handoff-admin-test", deploymentManifestPath: manifestPath,
+		initialSetupBootstrapProofDirectory: proofDir,
+		initialSetupBootstrapProofOwnerUID: uint32(os.Geteuid()),
+		initialSetupBootstrapProofServiceGID: uint32(os.Getegid()),
+	}
 	return server, securityHeaders(apiRoutes(server)), db
 }
 

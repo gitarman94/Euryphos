@@ -46,6 +46,8 @@ type setupApp struct {
 	renewalJournalError string
 	revocationJournal *setupPKIRevocationJournalStore
 	revocationJournalError string
+	bootstrapCRLAuditJournal *setupPKIBootstrapCRLAuditJournalStore
+	bootstrapCRLAuditJournalError string
 	journalError   string
 	operationID    string
 	releaseVerifier *setupReleaseVerifier
@@ -55,6 +57,13 @@ type setupApp struct {
 
 var setupAdminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{3,64}$")
 var setupCommitPattern = regexp.MustCompile("^[a-fA-F0-9]{40}$")
+
+// setupInstallerSourceCommit is normally empty, so release builds resolve
+// the current main commit. Qualification builds may pin Setup and the
+// downloaded installer to the same reviewed source commit with:
+// -ldflags "-X main.setupInstallerSourceCommit=<full-commit-sha>".
+// This is a build-time setting, not a runtime environment override.
+var setupInstallerSourceCommit string
 var setupPlanIDPattern = regexp.MustCompile("^[a-f0-9]{32}$")
 var setupPlanDigestPattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
@@ -174,7 +183,13 @@ case "$https_port" in ""|*[!0-9]*) echo "Invalid configured HTTPS listener port"
   echo "HTTPS listener must use a valid non-80 TCP port" >&2; exit 43;
 }
 trust_bundle="$(mktemp)"
-trap 'rm -f "$trust_bundle"' EXIT HUP INT TERM
+cleanup() {
+  rm -f "$trust_bundle"
+  if [ -n "${authorization_file:-}" ]; then
+    rm -f "$authorization_file"
+  fi
+}
+trap cleanup EXIT HUP INT TERM
 /opt/euryphos/current/euryphos-pki export-master-certificate > "$trust_bundle"
 [ -s "$trust_bundle" ] || { echo "Master HTTPS trust material is unavailable" >&2; exit 44; }
 chmod 0600 "$trust_bundle"
@@ -184,6 +199,52 @@ export trust_bundle https_port url_host connect_to
 ` + curlCommand
 	quoted := strings.ReplaceAll(script, "'", "'\\''")
 	return "sudo -n sh -c '" + quoted + "'"
+}
+
+// remoteMasterHTTPSCommandWithBearer receives the one-operation bearer on stdin,
+// writes it to a private curl config file, and keeps it out of both the SSH
+// command string and curl's process arguments. The shared command cleanup trap
+// removes the config file on success, failure or signal.
+func remoteMasterHTTPSCommandWithBearer(curlCommand string) string {
+	authorizationPrelude := `[ -d /dev/shm ] && [ ! -L /dev/shm ] || { echo "Private HTTPS authorization tmpfs is unavailable" >&2; exit 48; }
+authorization_fs="$(stat -f -c %T /dev/shm 2>/dev/null)" || { echo "Cannot verify HTTPS authorization filesystem" >&2; exit 49; }
+[ "$authorization_fs" = "tmpfs" ] || { echo "HTTPS authorization storage is not tmpfs" >&2; exit 50; }
+authorization_owner="$(stat -c %u /dev/shm 2>/dev/null)" || { echo "Cannot verify HTTPS authorization directory owner" >&2; exit 51; }
+[ "$authorization_owner" = "0" ] || { echo "HTTPS authorization directory is not root-owned" >&2; exit 52; }
+authorization_mode="$(stat -c %a /dev/shm 2>/dev/null)" || { echo "Cannot verify HTTPS authorization directory permissions" >&2; exit 53; }
+case "$authorization_mode" in
+  ""|*[!0-7]*) echo "Invalid HTTPS authorization directory permissions" >&2; exit 54 ;;
+esac
+authorization_mode_value=$((0$authorization_mode))
+if [ $((authorization_mode_value & 0022)) -ne 0 ] && [ $((authorization_mode_value & 01000)) -eq 0 ]; then
+  echo "HTTPS authorization directory is writable without sticky protection" >&2
+  exit 55
+fi
+authorization_file="$(mktemp /dev/shm/euryphos-authorization.XXXXXX)"
+chmod 0600 "$authorization_file"
+IFS= read -r authorization_token || { echo "Missing HTTPS bearer credential" >&2; exit 45; }
+case "$authorization_token" in
+  ""|*[!a-f0-9]*) echo "Invalid HTTPS bearer credential" >&2; exit 46 ;;
+esac
+[ "${#authorization_token}" -eq 64 ] || { echo "Invalid HTTPS bearer credential length" >&2; exit 47; }
+printf 'header = "Authorization: Bearer %s"\n' "$authorization_token" > "$authorization_file"
+unset authorization_token
+` + curlCommand
+	return remoteMasterHTTPSCommand(authorizationPrelude)
+}
+
+// remoteMasterHTTPSBearerPayload frames a bearer credential as the first line
+// of the SSH stdin stream. The remaining bytes are the HTTPS request body.
+// Credentials are never interpolated into a remote shell or process argument.
+func remoteMasterHTTPSBearerPayload(token string, payload []byte) ([]byte, error) {
+	if !setupMaintenanceHandoffCodePattern.MatchString(token) {
+		return nil, errors.New("valid scoped HTTPS bearer credential is required")
+	}
+	request := make([]byte, 0, len(token)+1+len(payload))
+	request = append(request, token...)
+	request = append(request, '\n')
+	request = append(request, payload...)
+	return request, nil
 }
 
 // calculateSetupPlanDigest calculates the digest of a validated Setup plan.
@@ -228,9 +289,11 @@ func newSetupApp(token string) *setupApp {
 	journal, err := openSetupJournalStore()
 	renewalJournal, renewalErr := openSetupPKIRenewalJournalStore()
 	revocationJournal, revocationErr := openSetupPKIRevocationJournalStore()
-	app := &setupApp{token: token, logs: []string{}, journal: journal, renewalJournal: renewalJournal, renewalJournalError: "", revocationJournal: revocationJournal, releaseVerifier: newSetupReleaseVerifier()}
+	bootstrapCRLAuditJournal, bootstrapCRLAuditErr := openSetupPKIBootstrapCRLAuditJournalStore()
+	app := &setupApp{token: token, logs: []string{}, journal: journal, renewalJournal: renewalJournal, renewalJournalError: "", revocationJournal: revocationJournal, bootstrapCRLAuditJournal: bootstrapCRLAuditJournal, releaseVerifier: newSetupReleaseVerifier()}
 	if renewalErr != nil { app.renewalJournalError = renewalErr.Error() }
 	if revocationErr != nil { app.revocationJournalError = revocationErr.Error() }
+	if bootstrapCRLAuditErr != nil { app.bootstrapCRLAuditJournalError = bootstrapCRLAuditErr.Error() }
 	if err != nil {
 		app.journalError = err.Error()
 	}
@@ -580,7 +643,7 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
 	a.appendLog("Resolving and downloading the exact installer revision for deployment review.")
-	sha, err := currentMainSHA(ctx)
+	sha, err := resolveSetupInstallerSourceCommit(ctx, setupInstallerSourceCommit, currentMainSHA)
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
@@ -971,11 +1034,31 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 
 // runInitialInstall runs the initial installation workflow.
 func (a *setupApp) runInitialInstall(plan *setupPlan) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+	defer cancel()
+	a.runInitialInstallWithContext(ctx, plan)
+}
+
+// runInitialInstallWithContext applies one deadline to the entire remote
+// transaction, including installer transfer, execution, health checks and
+// protected manifest verification. Closing the SSH client on cancellation
+// unblocks SSH channel operations that do not accept a context directly.
+func (a *setupApp) runInitialInstallWithContext(ctx context.Context, plan *setupPlan) {
 	defer func() {
 		a.mu.Lock()
 		a.installing = false
 		a.mu.Unlock()
 	}()
+	if plan == nil {
+		a.setError(errors.New("initial-install plan is missing"))
+		return
+	}
+	if plan.targetRef != nil && plan.targetRef.client != nil {
+		stopSSHClose := context.AfterFunc(ctx, func() {
+			_ = plan.targetRef.client.Close()
+		})
+		defer stopSSHClose()
+	}
 	if err := a.updateOperation(plan.ID, func(op *setupOperation) error {
 		if op.Status != setupOperationApproved {
 			return errors.New("operation was not durably approved")
@@ -990,9 +1073,13 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 		a.setError(err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
-	defer cancel()
 	if err := a.executeInitialInstall(ctx, plan); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			a.markTargetDisconnectedOnTimeout(plan.targetRef, ctxErr)
+			err = fmt.Errorf("initial installation was canceled or exceeded its bounded execution window: %w", ctxErr)
+		} else {
+			a.markTargetDisconnectedIfSSHUnavailable(plan.targetRef)
+		}
 		a.setError(err)
 		a.appendLog("Installation stopped before final verification. Inspect the remote host before any retry.")
 		_ = a.updateOperation(plan.ID, func(op *setupOperation) error {
@@ -1011,9 +1098,24 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 		})
 		return
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		a.markTargetDisconnectedOnTimeout(plan.targetRef, ctxErr)
+		a.setError(fmt.Errorf("initial installation was canceled before manifest verification: %w", ctxErr))
+		_ = a.updateOperation(plan.ID, func(op *setupOperation) error {
+			op.Status = setupOperationNeedsInspection
+			op.RequiresInspection = true
+			op.LastError = "The installer returned, but the Setup execution context ended before manifest verification."
+			return nil
+		})
+		return
+	}
 	// Read the installer-generated deployment/node UUIDs from the fixed-path,
 	// root-owned and validated manifest before exposing the PKI controls.
 	manifest, manifestErr := inspectRemoteDeploymentManifest(plan.targetRef.client, plan.targetRef.useSudo)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		a.markTargetDisconnectedOnTimeout(plan.targetRef, ctxErr)
+		manifestErr = fmt.Errorf("initial installation manifest verification was canceled or exceeded its bounded execution window: %w", ctxErr)
+	}
 	if manifestErr == nil {
 		master, ok := setupManifestMasterNode(manifest)
 		if !ok || manifest.Profile != "single-node-sqlite" {
@@ -1126,7 +1228,11 @@ func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) e
 		return fmt.Errorf("record installer execution start: %w", err)
 	}
 
-	command := "chmod 700 " + tempName + " && "
+	// Re-verify the exact reviewed installer bytes on the target before
+	// execution. SSH protects transport in transit; this check also detects a
+	// truncated, replaced or modified staged file before invoking its shell.
+	command := "test -f '" + tempName + "' && test ! -L '" + tempName + "' && chmod 700 -- '" + tempName + "' && "
+	command += "printf '%s  %s\\n' '" + plan.InstallerSHA256 + "' '" + tempName + "' | sha256sum --check --status && "
 	prefix := "env EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha + " EURYPHOS_HTTPS_LISTEN=" + plan.ManagementHTTPSListen + " bash " + tempName + " install"
 	if useSudo {
 		command += "sudo -n " + prefix
@@ -1206,6 +1312,27 @@ func currentMainSHA(ctx context.Context) (string, error) {
 	return data.SHA, nil
 }
 
+// resolveSetupInstallerSourceCommit returns the immutable installer source
+// revision used by a deployment plan. Normal builds track main at plan creation;
+// an explicitly pinned qualification build must use its exact compiled commit.
+// Invalid pins fail closed and never fall back to main.
+func resolveSetupInstallerSourceCommit(
+	ctx context.Context,
+	pinned string,
+	resolveMain func(context.Context) (string, error),
+) (string, error) {
+	if pinned != "" {
+		if !setupCommitPattern.MatchString(pinned) {
+			return "", errors.New("Setup build contains an invalid pinned installer source commit")
+		}
+		return strings.ToLower(pinned), nil
+	}
+	if resolveMain == nil {
+		return "", errors.New("Setup has no default installer source resolver")
+	}
+	return resolveMain(ctx)
+}
+
 // downloadInstaller downloads the verified installer artifact.
 func downloadInstaller(ctx context.Context, sha string) ([]byte, error) {
 	if len(sha) != 40 {
@@ -1264,7 +1391,7 @@ func (a *setupApp) statusSnapshot() setupStatus {
 	}
 	if a.target != nil {
 		snapshot.Target = a.target.state
-		snapshot.Connected = a.target.client != nil
+		snapshot.Connected = a.target.client != nil && a.target.state.Connected
 	}
 	if snapshot.Logs == nil {
 		snapshot.Logs = []string{}
