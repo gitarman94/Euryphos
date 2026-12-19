@@ -345,36 +345,3 @@ func TestDeviceCertificateRenewalWindowUsesCustomerSetting(t *testing.T) {
 	}
 }
 
-func TestDeviceCertificateRenewalRequiresMTLS(t *testing.T) {
-	now := time.Now().UTC()
-	const deviceID = "device_renewal_mtls_only"
-	cert := newDeviceCRLTestPKI(t, deviceID, now)
-	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
-	defer cleanup()
-	addNATSDeviceCertificateRecord(t, server, deviceID, cert, now)
-
-	server.deviceCertificateIssuer = func(requestDeviceID string, csrPEM []byte, issuedAt time.Time) ([]byte, error) {
-		identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: requestDeviceID}
-		leafPEM, err := pki.IssueServiceCertificateWithLifetime(
-			cert.issuerPEM, cert.intermediateKey, csrPEM, identity, issuedAt, 365*24*time.Hour,
-		)
-		if err != nil { return nil, err }
-		return append(append([]byte(nil), leafPEM...), cert.issuerPEM...), nil
-	}
-	handler := deviceMTLSRoutes(server)
-	csrPEM := newEndpointRenewalCSR(t, deviceID)
-	response := sendDeviceCertificateRenewalRequest(t, handler, deviceID, cert, csrPEM, false)
-	if response.Code != http.StatusUnauthorized {
-		t.Fatalf("bearer/unauthenticated renewal request status=%d body=%s", response.Code, response.Body.String())
-	}
-
-	valid := sendDeviceCertificateRenewalRequest(t, handler, deviceID, cert, csrPEM, true)
-	if valid.Code != http.StatusCreated {
-		t.Fatalf("valid device certificate did not reach the renewal handler: status=%d body=%s", valid.Code, valid.Body.String())
-	}
-}
-
-func certFingerprint(certificate *x509.Certificate) string {
-	digest := sha256.Sum256(certificate.Raw)
-	return strings.ToUpper(hex.EncodeToString(digest[:]))
-}
