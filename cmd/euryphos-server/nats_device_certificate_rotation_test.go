@@ -258,7 +258,7 @@ func TestNATSDeviceCertificateRotationControlRequiresOwnedSubjectAndPrivateReply
 func TestNATSDeviceCertificateRotationControlActivationAndFinalize(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	const deviceID = "device_nats_rotation_finalize"
-	active := shortLivedDeviceMTLSTestPKI(t, deviceID, now)
+	active := shortLivedDeviceCertificateTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
@@ -312,7 +312,7 @@ func TestNATSDeviceCertificateRotationControlActivationAndFinalize(t *testing.T)
 func TestNATSDeviceCertificateRotationControlRollbackUsesPreviousProof(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	const deviceID = "device_nats_rotation_rollback"
-	active := shortLivedDeviceMTLSTestPKI(t, deviceID, now)
+	active := shortLivedDeviceCertificateTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
@@ -349,7 +349,7 @@ func TestNATSDeviceCertificateRotationControlRollbackUsesPreviousProof(t *testin
 func TestNATSDeviceCertificateRotationControlRejectsMismatchedProofOfPossession(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	const deviceID = "device_nats_rotation_bad_proof"
-	active := shortLivedDeviceMTLSTestPKI(t, deviceID, now)
+	active := shortLivedDeviceCertificateTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
@@ -436,7 +436,7 @@ func TestNATSDeviceCertificateRotationControlRequestReply(t *testing.T) {
 	const deviceID = "22222222-2222-4222-8222-222222222222"
 	subject := natsDeviceSubjectRoot + deviceID + ".results"
 	now := time.Now().UTC().Truncate(time.Second)
-	active := shortLivedDeviceMTLSTestPKI(t, deviceID, now)
+	active := shortLivedDeviceCertificateTestPKI(t, deviceID, now)
 	server, cleanupServer := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanupServer()
 	server.testNow = func() time.Time { return now }
