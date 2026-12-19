@@ -35,4 +35,6 @@ This register preserves exact-source Setup candidates in GitHub Actions artifact
 
 ## Preservation workflow result
 
-Pending. See [Preservation workflow](../actions/workflows/preserve-historical-setup-candidate.yml) after the documentation commit triggers it.
+**PASS — completed 2026-12-19.** The repository [preservation workflow](https://github.com/gitarman94/Euryphos/actions/runs/50477020248) downloaded the original run #50201502716 artifact, verified the exact embedded source SHA, checked each of the three binary hashes against the included `SHA256SUMS`, confirmed Linux ELF / Windows PE32+ / macOS Mach-O file types, and uploaded the preserved artifact [17305826144](https://github.com/gitarman94/Euryphos/actions/runs/50477020248/artifacts/17305826144). A second independently verified copy is artifact [17305391537](https://github.com/gitarman94/Euryphos/actions/runs/50476974214/artifacts/17305391537). Both copies are unexpired and have a verified 90-day expiry on 2027-03-19.
+
+The preservation workflow is now manual-dispatch only to avoid creating duplicate artifacts when this register is edited. Future Setup candidates built by `.github/workflows/go.yml` use 90-day retention instead of 14 days. The first successor build artifact under that updated policy will be recorded here after its exact-head workflow finishes.
