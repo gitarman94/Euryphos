@@ -3704,8 +3704,10 @@ func TestAgentHTTPSDataPlaneRoutesAreAbsent(t *testing.T) {
 		wantStatus int
 	}{
 		// The administrator's GET certificate-status resource remains available;
-		// a POST to that path must not re-enable legacy Agent CSR issuance.
+		// it is not a device CSR or enrollment transport and remains admin-protected.
+		{http.MethodGet, "/api/v1/devices/device-1/identity/certificate", http.StatusUnauthorized},
 		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/v1/enrollment", http.StatusNotFound},
 		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate/renewal", http.StatusNotFound},
 		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate/activation", http.StatusNotFound},
 		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate/rollback", http.StatusNotFound},
