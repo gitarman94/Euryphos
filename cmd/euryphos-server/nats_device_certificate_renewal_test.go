@@ -141,10 +141,10 @@ func TestNATSDeviceCertificateRenewalStageRequiresOwnedSubjectAndPrivateReply(t 
 func TestNATSDeviceCertificateRenewalStageUsesServerRulesAndIsIdempotent(t *testing.T) {
 	now := time.Now().UTC()
 	const deviceID = "device-renewal-nats-01"
-	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	cert := newDeviceCRLTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
-	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, cert, now)
 	activeExpiry := now.Add(10 * 24 * time.Hour)
 	if _, err := server.db.Exec(
 		"UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
