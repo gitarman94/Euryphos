@@ -58,6 +58,39 @@ NATS_ENABLED="$(systemctl is-enabled euryphos-nats.service 2>/dev/null || true)"
 [[ "$NATS_ACTIVE" == "inactive" ]] || fail "NATS must remain staged and inactive before PKI activation (state=$NATS_ACTIVE)"
 [[ "$NATS_ENABLED" == "disabled" ]] || fail "NATS must remain disabled before PKI activation (state=$NATS_ENABLED)"
 
+# Qualify the production systemd pre-start migration against a simulated
+# pre-NATS-only installation. Seed only the exact old Agent listener settings,
+# activation journal and root:euryphos PKI identity slots, then restart the
+# real installed service so ExecStartPre performs the cleanup.
+echo "[ci] Qualifying upgrade retirement of legacy Agent listener state through systemd ExecStartPre."
+systemctl stop euryphos.service || fail "could not stop Master before seeding legacy Agent state"
+printf '\\nEURYPHOS_AGENT_MTLS_ENABLED=true\\nEURYPHOS_AGENT_MTLS_LISTEN=:8443\\nEURYPHOS_AGENT_MTLS_SERVER_NAME=agent.example.test\\n' \\
+  >> /etc/euryphos/euryphos.env
+for legacy_slot in agent-internal_service_server agent-internal_service_client; do
+  legacy_path="/etc/euryphos/pki/services/$legacy_slot"
+  install -d -o root -g euryphos -m 0750 "$legacy_path"
+  for legacy_file in tls.key tls.csr tls.crt; do
+    printf 'legacy Agent listener material must be retired: %s/%s\\n' "$legacy_slot" "$legacy_file" > "$legacy_path/$legacy_file"
+    chown root:euryphos "$legacy_path/$legacy_file"
+    chmod 0640 "$legacy_path/$legacy_file"
+  done
+done
+printf '%s\\n' '{"state":"legacy_agent_listener_activation_pending"}' > /etc/euryphos/agent-mtls-activation.pending
+chown root:root /etc/euryphos/agent-mtls-activation.pending
+chmod 0600 /etc/euryphos/agent-mtls-activation.pending
+[[ "$(stat -c '%U:%G %a' /etc/euryphos/agent-mtls-activation.pending)" == "root:root 600" ]] || fail "legacy activation journal fixture has incorrect protection"
+systemctl start euryphos.service || fail "Master service failed to start after legacy Agent state migration"
+systemctl is-active --quiet euryphos.service || fail "Master service did not restart after legacy Agent state migration"
+if grep -q '^EURYPHOS_AGENT_MTLS_' /etc/euryphos/euryphos.env; then
+  fail "systemd pre-start left retired EURYPHOS_AGENT_MTLS_* settings in the protected environment"
+fi
+[[ ! -e /etc/euryphos/agent-mtls-activation.pending ]] || fail "systemd pre-start did not remove the legacy Agent activation journal"
+for legacy_slot in agent-internal_service_server agent-internal_service_client; do
+  [[ ! -e "/etc/euryphos/pki/services/$legacy_slot" ]] || fail "systemd pre-start did not remove legacy PKI slot $legacy_slot"
+done
+[[ -s /etc/euryphos/pki/services/master/tls.crt ]] || fail "legacy Agent PKI cleanup removed the Master browser HTTPS identity"
+[[ -s /etc/euryphos/pki/services/nats-internal_service_server/tls.crt ]] || fail "legacy Agent PKI cleanup removed the NATS server identity"
+
 NATS_BINARY=/opt/euryphos/components/nats/v2.15.3/nats-server
 [[ -x "$NATS_BINARY" ]] || fail "the pinned NATS runtime binary was not installed"
 "$NATS_BINARY" --version 2>&1 | grep -Fq "v2.15.3" || fail "the NATS runtime version does not match the pinned v2.15.3 release"
