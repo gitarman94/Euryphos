@@ -20,6 +20,8 @@ A source-pinned, downloadable workstation test candidate is available from PR wo
 
 This is an unsigned test candidate, not a tagged release, signed artifact or production authorization. Do not run it against a production host. It does not prove the owner's workstation trust lifecycle or a full-system host install.
 
+The earlier candidate from the previous development chat (source `2d4648ab1dba25277b4a4b43d8f9eb9338e5f0fc`) is also preserved in GitHub Actions as [artifact 17305391537](https://github.com/gitarman94/Euryphos/actions/runs/50476974214/artifacts/17305391537), named `euryphos-setup-test-candidate-2d4648a-preserved`, with 90-day retention. Its embedded source pin and all three binary checksums/file formats were verified before re-upload. The two candidates are tracked separately in [SETUP_TEST_CANDIDATE_ARCHIVE.md](SETUP_TEST_CANDIDATE_ARCHIVE.md).
+
 To verify an extracted copy, inspect BUILD-INFO.txt, run `sha256sum --check SHA256SUMS`, check the Linux file type with `file`, and run `./euryphos-setup-linux-amd64 -h`. The binary must embed `-X main.setupInstallerSourceCommit=<exact 40-character SHA>`. For PR builds that is the PR-head SHA; for push builds it is the pushed SHA. A binary with an empty source pin can fetch from moving main and is not an acceptable candidate.
 
 ## 1. What the installer currently is
