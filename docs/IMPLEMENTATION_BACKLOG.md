@@ -18,7 +18,7 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 ## 1.1 Independent maintainer review of PR #190 and PR #192
 
-**Next action:** Obtain review by a Server maintainer who is not the PR author. Review #190 at `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, then #192 at current head `0132e92d724434d5b14c1bb2567e2fa02429049e`, based on that exact #190 head. Last functional application/source-and-test change in #192: `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`; subsequent commits are CI/workflow or docs only. Review the full diff through current head.
+**Next action:** Obtain review by a Server maintainer who is not the PR author. Review #190 at `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, then review #192 at the live PR head shown by GitHub, based on that exact #190 head. The last fully validated code/workflow checkpoint is `0132e92d724434d5b14c1bb2567e2fa02429049e`; subsequent handoff synchronization is documentation-only. Last functional application/source-and-test change: `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`. Review the full diff through the live head.
 
 **Missing:** No independent submitted review. Both PRs remain draft/open; do not self-approve or infer approval from green CI.
 
