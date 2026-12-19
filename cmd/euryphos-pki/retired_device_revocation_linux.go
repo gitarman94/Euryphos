@@ -261,7 +261,7 @@ func revokeRetiredEndpointIdentityFromStore(db *sql.DB, store *pki.ProtectedStor
 }
 
 // endpointDeviceIDFromRetiredCertificate checks the exact endpoint-device
-// certificate profile used by the Agent mTLS listener.
+// certificate profile used by authenticated NATS device sessions.
 func endpointDeviceIDFromRetiredCertificate(leaf *x509.Certificate) (string, error) {
 	if leaf == nil || leaf.IsCA || !leaf.BasicConstraintsValid ||
 		leaf.KeyUsage != x509.KeyUsageDigitalSignature ||
