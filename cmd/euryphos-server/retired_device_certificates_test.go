@@ -16,7 +16,7 @@ func TestRetiredDeviceCertificateInventoryOnlyListsFinalizedNonRolledBackIdentit
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
-	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 
 	candidate, staged := stageDeviceCertificateForActivationTest(t, server, deviceID, active, now)
 	activation := sendDeviceCertificateRotationRequest(t,
@@ -86,7 +86,7 @@ func TestRetiredDeviceCertificateInventoryExcludesRolledBackRotation(t *testing.
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
-	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 
 	candidate, staged := stageDeviceCertificateForActivationTest(t, server, deviceID, active, now)
 	activation := sendDeviceCertificateRotationRequest(t,
@@ -127,7 +127,7 @@ func TestRetiredDeviceCertificateInventoryIsAdminOnlyAndBoundsPagination(t *test
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
-	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 	candidate, staged := stageDeviceCertificateForActivationTest(t, server, deviceID, active, now)
 	if result := sendDeviceCertificateRotationRequest(t, server.deviceMTLSRotationAuth(server.activateDeviceCertificateRotation),
 		deviceID, "activation", staged.RotationID, "", candidate); result.Code != http.StatusOK {
