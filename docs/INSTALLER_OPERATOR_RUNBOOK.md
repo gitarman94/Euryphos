@@ -4,22 +4,22 @@
 
 This is the qualification procedure for one disposable Linux Server host. It does not replace installer implementation, independent review or owner-workstation qualification.
 
-PR #190 is open/draft at 9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7, based on main 1fe400ef0c945fd66d00d23e394598c2abd5dd7f. PR #192 is open/draft, based on the updated #190 head; its synchronized merge head is a4b1c16202929e5a90f45c2197039f25c5d78588. Verify current branch heads and exact-head CI live before any execution.
+PR #190 is open/draft at exact head 9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7, based on main 1fe400ef0c945fd66d00d23e394598c2abd5dd7f. PR #192 is open/draft at exact head 449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732, based directly on that #190 head. Exact-head push/PR Go and paired live-NATS workflows pass for both PRs; see the current evidence register below. Neither PR has an independent maintainer review.
 
 The #190 merge incorporated the root-owned Setup bootstrap-proof files from main. PR #192 retains stricter proof semantics: locked create/expiry replacement/consume operations, same-binding proof reissue after Setup loses the in-memory bearer, read-only proof verification by Master, and adversarial permission/hard-link/concurrency checks. The exact-head test failure exposed an os.FileInfo.Sys() type assertion mismatch. It has been corrected to use unix.Lstat and enforce no-follow directory/file types; new exact-head checks must pass before review.
 
 ## Downloadable Setup test candidate
 
-A source-pinned, downloadable workstation test candidate is available from PR workflow [#50201502716](https://github.com/gitarman94/Euryphos/actions/runs/50201502716), artifact [17183584722](https://github.com/gitarman94/Euryphos/actions/runs/50201502716/artifacts/17183584722).
+A source-pinned, downloadable workstation test candidate is available from PR workflow [#50203632139](https://github.com/gitarman94/Euryphos/actions/runs/50203632139), artifact [17185713088](https://github.com/gitarman94/Euryphos/actions/runs/50203632139/artifacts/17185713088).
 
-- Archive SHA-256: b5c9ced828173f193e6166ebd1de0961b27af5f495cfc75949f8115c182a2fa9.
+- Archive SHA-256: `36f877fcce3e85483c7b562b42e1cfb8415ffa32642cc660b85169485225637f` (matches the GitHub artifact digest).
 - Files: Linux amd64, Windows amd64, macOS arm64, BUILD-INFO.txt, SHA256SUMS.
-- Embedded source SHA: 2d4648ab1dba25277b4a4b43d8f9eb9338e5f0fc. A direct compare to synchronized PR #192 merge head a4b1c16 shows only documentation files differ; Setup, installer, PKI and other source files are unchanged.
-- All internal checksums and file types were verified. Linux -h and a local HTTPS Setup UI startup/cleanup smoke test passed. Linux requires glibc. Windows/macOS are cross-compiled only.
+- Embedded source SHA: `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`, exactly matching the PR #192 head.
+- All internal checksums passed; ELF/Mach-O/PE file types were verified; Linux `-h` passed. Linux is a native amd64 build and dynamically links glibc. Windows/macOS are cross-compiled only and are not native runtime qualifications.
 
-This is an unsigned test candidate, not a tagged release, signed artifact or production authorization. Do not run it against a production host.
+This is an unsigned test candidate, not a tagged release, signed artifact or production authorization. Do not run it against a production host. It does not prove the owner's workstation trust lifecycle or a full-system host install.
 
-To verify an extracted copy, inspect BUILD-INFO.txt, run sha256sum --check SHA256SUMS, check the Linux file type with file, and run ./euryphos-setup-linux-amd64 -h. The binary must embed -X main.setupInstallerSourceCommit=<exact 40-character SHA>. For PR builds that is the PR-head SHA; for push builds it is the pushed SHA. A binary with an empty source pin can fetch from moving main and is not an acceptable candidate.
+To verify an extracted copy, inspect BUILD-INFO.txt, run `sha256sum --check SHA256SUMS`, check the Linux file type with `file`, and run `./euryphos-setup-linux-amd64 -h`. The binary must embed `-X main.setupInstallerSourceCommit=<exact 40-character SHA>`. For PR builds that is the PR-head SHA; for push builds it is the pushed SHA. A binary with an empty source pin can fetch from moving main and is not an acceptable candidate.
 
 ## 1. What the installer currently is
 
@@ -487,12 +487,12 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 
 Do not begin owner or production execution while this runbook is DRAFT.
 
-The PR stack has been synchronized to current main. #190 contains the current root-owned initial Setup proof implementation; #192 is based on the updated #190 head and retains the more extensive proof locking/reissue/read-only verification and race tests. The exact-head test failure found after synchronization was an os.FileInfo.Sys() type assertion mismatch; #190 now uses direct unix.Lstat checks. Exact-head Go and live-NATS validation for the corrected #190 and synchronized #192 heads must pass before independent review.
+The PR stack is at exact validated heads: #190 `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7` and #192 `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`. #190 push/PR Go workflows and paired live-NATS integration passed. #192 push/PR Go workflows each passed all 11 jobs, and paired live-NATS integration passed. This automated evidence includes the installer prerequisite matrix, Debian 13/systemd-container transaction, Setup-over-hybrid-SSH, SSH-loss/recovery, supply-chain and OpenSSH hybrid/composite checks. It is hosted CI/fixture evidence only.
 
-The downloadable Setup candidate described above has passed checksum/type/startup and local HTTPS smoke checks, but it is not a signed release and does not qualify the owner's browser trust store or any target host.
+The downloadable candidate above is source-pinned to exact #192 head 449cfe8d. Its internal checksums and file types were verified and Linux `-h` passed. It is unsigned; Windows/macOS are cross-compiled only. The candidate does not qualify owner workstation trust, real OS/browser trust removal, target SELinux behavior, full service identities or actual reboot/recovery.
 
 The next execution order is:
-1. Independent maintainer review of PR #190, then PR #192 and this runbook.
+1. Independent maintainer review of PR #190, then PR #192 and this runbook at the exact heads above.
 2. Explicit approval of this DRAFT runbook.
 3. Owner-workstation browser trust import/removal, fingerprint verification and Setup restart/reconnect.
 4. Issue #22 full-system Debian 13/systemd VM or bare-metal install with SELinux Enforcing, failure/rollback/interruption and actual reboot/recovery.
@@ -500,15 +500,15 @@ The next execution order is:
 
 The actual owner-workstation qualification has not been performed. No full-system Debian 13/systemd VM or bare-metal host qualification has been performed. Container CI, Proxmox LXC and isolated systemd fixture runs are not substitutes. No production execution is authorized.
 
-## Approval and qualification evidence register — 2026-12-18
+## Approval and qualification evidence register — 2026-12-19
 
 This runbook cannot approve itself. An independent Server maintainer must review the exact PR #190/#192 code and this runbook, then explicitly approve disposable-host execution.
 
 | Gate | Required evidence | Status | Reviewer / evidence reference |
 |---|---|---|---|
-| Exact-source Setup candidate | Source pin, checksum manifest, platform files and Linux startup/runtime smoke | **PASS — TEST CANDIDATE ONLY** | PR workflow [#50201502716](https://github.com/gitarman94/Euryphos/actions/runs/50201502716), artifact [17183584722](https://github.com/gitarman94/Euryphos/actions/runs/50201502716/artifacts/17183584722); archive SHA-256 recorded above. |
-| PR #190 exact-head validation | Go tests/vet, static/security checks, hybrid OpenSSH interoperability and live NATS | **PENDING — CORRECTED HEAD** | #190 head 9e8b94a; use its latest exact-head workflow, not predecessor runs. |
-| PR #192 exact-head validation | Go tests/vet, Debian 13/systemd direct install, Setup-over-SSH, SSH-loss recovery, supply-chain, OpenSSH hybrid/composite and NATS | **PENDING — SYNCHRONIZED HEAD** | #192 source tree includes #190 base; use its latest exact-head workflow. |
+| Exact-source Setup candidate | Exact source pin, archive checksum, internal manifest and Linux binary smoke | **PASS — TEST CANDIDATE ONLY** | PR workflow [#50203632139](https://github.com/gitarman94/Euryphos/actions/runs/50203632139), artifact [17185713088](https://github.com/gitarman94/Euryphos/actions/runs/50203632139/artifacts/17185713088); archive SHA-256 recorded above. |
+| PR #190 exact-head validation | Go tests/vet, static/security checks, hybrid OpenSSH interoperability and live NATS | **PASS — EXACT HEAD** | #190 `9e8b94a`: push [#50203381626](https://github.com/gitarman94/Euryphos/actions/runs/50203381626), PR [#50203390104](https://github.com/gitarman94/Euryphos/actions/runs/50203390104), paired live NATS [#50203390218](https://github.com/gitarman94/Euryphos/actions/runs/50203390218); all jobs successful. |
+| PR #192 exact-head validation | Go tests/vet, Debian 13/systemd-container direct install, Setup-over-SSH, SSH-loss recovery, supply-chain, OpenSSH hybrid/composite and NATS | **PASS — EXACT HEAD** | #192 `449cfe8d`: push [#50203624626](https://github.com/gitarman94/Euryphos/actions/runs/50203624626), PR [#50203632139](https://github.com/gitarman94/Euryphos/actions/runs/50203632139), paired live NATS [#50203632100](https://github.com/gitarman94/Euryphos/actions/runs/50203632100); each Go workflow passed all 11 jobs, paired integration passed. |
 | Independent maintainer review | Review #190 then #192, including proof custody/reissue, audit replay/tamper, installer mutation/lock and recovery | **PENDING** | No review submitted. |
 | Explicit runbook approval | Independent approval of exact document and source SHA; approve disposable-host execution only | **PENDING** | Runbook remains DRAFT. |
 | Owner-workstation trust/reconnect | Actual browser root import/removal, fingerprint, Setup restart/reconnect and journal recovery | **PENDING** | Not executed. |
