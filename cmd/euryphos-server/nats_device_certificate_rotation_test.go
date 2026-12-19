@@ -293,10 +293,10 @@ func TestNATSDeviceCertificateRotationControlActivationAndFinalize(t *testing.T)
 	if finalizedAt == "" {
 		t.Fatal("NATS finalization timestamp was not persisted")
 	}
-	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, active.leaf); err == nil {
+	if err := server.validateDeviceCertificateRecordContext(context.Background(), deviceID, active.leaf); err == nil {
 		t.Fatal("previous device certificate remained authorized after NATS finalization")
 	}
-	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, candidate.leaf); err != nil {
+	if err := server.validateDeviceCertificateRecordContext(context.Background(), deviceID, candidate.leaf); err != nil {
 		t.Fatalf("replacement certificate was not authorized after NATS finalization: %v", err)
 	}
 	retry := sendNATSDeviceCertificateRotationControlTestRequest(
@@ -327,7 +327,7 @@ func TestNATSDeviceCertificateRotationControlRollbackUsesPreviousProof(t *testin
 	if activation.Response == nil || activation.Response.Status != "activated" {
 		t.Fatalf("NATS activation failed: %+v", activation)
 	}
-	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, active.leaf); err != nil {
+	if err := server.validateDeviceCertificateRecordContext(context.Background(), deviceID, active.leaf); err != nil {
 		t.Fatalf("previous identity was not authorized during rollback overlap: %v", err)
 	}
 	rollback := sendNATSDeviceCertificateRotationControlTestRequest(
@@ -338,10 +338,10 @@ func TestNATSDeviceCertificateRotationControlRollbackUsesPreviousProof(t *testin
 	if rollback.Response == nil || rollback.Response.Status != "rolled_back" {
 		t.Fatalf("NATS rollback failed: %+v", rollback)
 	}
-	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, active.leaf); err != nil {
+	if err := server.validateDeviceCertificateRecordContext(context.Background(), deviceID, active.leaf); err != nil {
 		t.Fatalf("previous certificate was not restored after NATS rollback: %v", err)
 	}
-	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, candidate.leaf); err == nil {
+	if err := server.validateDeviceCertificateRecordContext(context.Background(), deviceID, candidate.leaf); err == nil {
 		t.Fatal("rolled-back candidate certificate remained authorized")
 	}
 }
@@ -545,10 +545,10 @@ func TestNATSDeviceCertificateRotationControlRequestReply(t *testing.T) {
 	if status != "activated" || finalizedAt == "" {
 		t.Fatalf("live NATS finalization was not persisted: status=%q finalized_at=%q", status, finalizedAt)
 	}
-	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, secondCandidate.leaf); err != nil {
+	if err := server.validateDeviceCertificateRecordContext(context.Background(), deviceID, secondCandidate.leaf); err != nil {
 		t.Fatalf("replacement certificate not authorized after live NATS finalization: %v", err)
 	}
-	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, active.leaf); err == nil {
+	if err := server.validateDeviceCertificateRecordContext(context.Background(), deviceID, active.leaf); err == nil {
 		t.Fatal("previous certificate remained authorized after live NATS finalization")
 	}
 }
