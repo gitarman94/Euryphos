@@ -155,7 +155,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 
 <hr>
 <h2>Internal service identities</h2>
-<p class="help">Provision distinct internal service identities for Master-to-NATS authentication, the NATS auth-callout responder, and the NATS server listener. Enter the deployment and node IDs exactly as recorded for this deployment. Server identities require DNS/IP SANs; client identities do not use endpoint SANs. Keys are generated and retained on the target Master. The Configure NATS action provisions or verifies the dedicated responder identity before writing broker configuration.</p>
+<p class="help">Provision distinct internal service identities for Master-to-NATS authentication, the NATS auth-callout responder, and the NATS server listener. Agent endpoints use endpoint-device certificates exclusively and never use an internal-service HTTPS identity. Enter the deployment and node IDs exactly as recorded for this deployment. Server identities require DNS/IP SANs; client identities do not use endpoint SANs. Keys are generated and retained on the target Master. The Configure NATS action provisions or verifies the dedicated responder identity before writing broker configuration.</p>
 <div class="notice warn">NATS is installed but remains disabled/stopped by default. It is required for a ready deployment. Configure the protected single-node mTLS policy only after both Master client and NATS server identities are installed. Activation is a separate fingerprint-confirmed transaction; failed or interrupted activation is rolled back or blocked until explicit recovery. The cluster client slot is preparatory only; multi-node operation remains unavailable.</div>
 <div class="grid">
 <div class="field full"><label for="pki-service-role">Internal service role</label><select id="pki-service-role">
@@ -163,7 +163,6 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <option value="nats-auth|internal_service_client">NATS auth-callout responder identity (required)</option>
 <option value="nats|internal_service_server">NATS server identity</option>
 <option value="nats|internal_service_client">NATS cluster client identity (future cluster)</option>
-<option value="agent|internal_service_server">Dedicated Agent API mTLS server identity</option>
 </select></div>
 <div class="field"><label for="pki-service-deployment-id">Deployment ID</label><input id="pki-service-deployment-id" maxlength="128" placeholder="deployment identifier"></div>
 <div class="field"><label for="pki-service-node-id">Node ID</label><input id="pki-service-node-id" maxlength="128" placeholder="node identifier"></div>
