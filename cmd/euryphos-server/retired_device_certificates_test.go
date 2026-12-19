@@ -12,7 +12,7 @@ import (
 func TestRetiredDeviceCertificateInventoryOnlyListsFinalizedNonRolledBackIdentities(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	const deviceID = "device_retired_certificate_inventory"
-	active := shortLivedDeviceMTLSTestPKI(t, deviceID, now)
+	active := shortLivedDeviceCertificateTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
@@ -20,7 +20,7 @@ func TestRetiredDeviceCertificateInventoryOnlyListsFinalizedNonRolledBackIdentit
 
 	candidate, staged := stageDeviceCertificateForActivationTest(t, server, deviceID, active, now)
 	activation := sendDeviceCertificateRotationRequest(t,
-		server.deviceMTLSRotationAuth(server.activateDeviceCertificateRotation),
+		server.deviceCertificateRotationPeerAuth(server.activateDeviceCertificateRotation),
 		deviceID, "activation", staged.RotationID, "", candidate)
 	if activation.Code != http.StatusOK {
 		t.Fatalf("activation status=%d body=%s", activation.Code, activation.Body.String())
@@ -82,7 +82,7 @@ func TestRetiredDeviceCertificateInventoryOnlyListsFinalizedNonRolledBackIdentit
 func TestRetiredDeviceCertificateInventoryExcludesRolledBackRotation(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	const deviceID = "device_rolled_back_certificate_inventory"
-	active := shortLivedDeviceMTLSTestPKI(t, deviceID, now)
+	active := shortLivedDeviceCertificateTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
@@ -90,13 +90,13 @@ func TestRetiredDeviceCertificateInventoryExcludesRolledBackRotation(t *testing.
 
 	candidate, staged := stageDeviceCertificateForActivationTest(t, server, deviceID, active, now)
 	activation := sendDeviceCertificateRotationRequest(t,
-		server.deviceMTLSRotationAuth(server.activateDeviceCertificateRotation),
+		server.deviceCertificateRotationPeerAuth(server.activateDeviceCertificateRotation),
 		deviceID, "activation", staged.RotationID, "", candidate)
 	if activation.Code != http.StatusOK {
 		t.Fatalf("activation status=%d body=%s", activation.Code, activation.Body.String())
 	}
 	rollback := sendDeviceCertificateRotationRequest(t,
-		server.deviceMTLSRotationAuth(server.rollbackDeviceCertificateRotation),
+		server.deviceCertificateRotationPeerAuth(server.rollbackDeviceCertificateRotation),
 		deviceID, "rollback", staged.RotationID, "NATS replacement identity did not reconnect.", active)
 	if rollback.Code != http.StatusOK {
 		t.Fatalf("rollback status=%d body=%s", rollback.Code, rollback.Body.String())
@@ -123,13 +123,13 @@ func TestRetiredDeviceCertificateInventoryExcludesRolledBackRotation(t *testing.
 func TestRetiredDeviceCertificateInventoryIsAdminOnlyAndBoundsPagination(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	const deviceID = "device_retired_certificate_admin_only"
-	active := shortLivedDeviceMTLSTestPKI(t, deviceID, now)
+	active := shortLivedDeviceCertificateTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	server.testNow = func() time.Time { return now }
 	addNATSDeviceCertificateRecord(t, server, deviceID, active, now)
 	candidate, staged := stageDeviceCertificateForActivationTest(t, server, deviceID, active, now)
-	if result := sendDeviceCertificateRotationRequest(t, server.deviceMTLSRotationAuth(server.activateDeviceCertificateRotation),
+	if result := sendDeviceCertificateRotationRequest(t, server.deviceCertificateRotationPeerAuth(server.activateDeviceCertificateRotation),
 		deviceID, "activation", staged.RotationID, "", candidate); result.Code != http.StatusOK {
 		t.Fatalf("activation status=%d body=%s", result.Code, result.Body.String())
 	}
