@@ -1,6 +1,6 @@
 # Euryphos — Pending Work Queue
 
-**Status date:** 2026-12-18
+**Status date:** 2026-12-19
 
 **Purpose:** This document contains only unfinished work. It is not a progress report, implementation inventory or CI diary. Completed tasks are removed from this queue; durable evidence belongs on the owning GitHub issue/PR. The current repository snapshot and the one next action belong in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).
 
@@ -18,7 +18,7 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 ## 1.1 Independent maintainer review of PR #190 and PR #192
 
-**Next action:** Obtain review from a Server maintainer who is not the PR author. Review #190 first, then #192 against that exact base.
+**Next action:** Obtain review from a Server maintainer who is not the PR author. Review #190 first at `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, then #192 at `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732` against that exact base.
 
 **Missing:** No independent submitted review is recorded. Both PRs remain draft/open; do not self-approve or infer approval from green CI.
 
@@ -26,7 +26,7 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 **Dependencies/owner:** Independent Server maintainer with repository access. The owner must arrange review; do not invent a reviewer.
 
-**Validation:** Review exact source SHAs and test failures/coverage; resolve all blocking comments without weakening security checks.
+**Validation:** Inspect the exact source SHAs and test coverage. Exact-head automated validation has passed for #190 (push, PR and paired live NATS) and #192 (push, PR and paired live NATS, including the installer/recovery and supply-chain jobs); these runs do not replace independent review. Resolve blocking comments without weakening security checks.
 
 **Acceptance evidence:** GitHub review(s) on #190/#192, blockers resolved, exact reviewed SHAs and explicit approval.
 
@@ -166,15 +166,17 @@ Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enro
 
 ## 3.1 Agent software supply-chain license gate — Agent PR #86
 
-**Next action:** Resolve 11 Syft/Grant scanner-tool dependencies denied by the Agent DEC-086 allow-list without weakening license enforcement.
+**Next action:** Find a compliant scanner/toolchain for Agent PR #86 or obtain explicit owner disposition; do not modify DEC-086 without authorization.
 
-**Missing:** Scanner/tool dependencies remain unapproved.
+**Missing:** Agent PR #86 head `0192b12c418870198717cdf6eefe70ddf583e136` now generates complete, exact module/version inventories, but strict policy evaluation still fails for 11 scanner-tool dependencies in both Syft and Grant graphs (10 MPL-2.0 and one BSD-2-Clause-Views). The Agent product graph is 29/29 allowed and govulncheck is 6/6 allowed. The newer upstream tags Syft v1.58.0 and Grant v0.8.1 still include all 11 denied module versions in their tagged `go.mod`; simple version bumps are not a compliant fix. No approved exception or validated replacement is recorded.
 
-**Dependencies/owner:** Agent PR #86; owner license disposition or compliant scanner/toolchain.
+**Dependencies/owner:** Agent PR #86; owner license disposition or an independently validated, checksum-verified compliant scanner/toolchain.
 
-**Validation:** Agent SBOM, exact module/version coverage, license policy, vulnerability scans and builds. Verify zero-package scanner output cannot pass.
+**Validation:** Preserve exact Agent and per-scanner module/version parity; enforce DEC-086 with unknown/unlicensed/denied packages failing closed; verify scanner checksums/provenance, vulnerability scans, builds and zero-package/incomplete-inventory rejection on the exact candidate head.
 
-**Acceptance evidence:** Owner disposition or clean compliant scan, exact Agent SHA and SBOM/license reports.
+**Acceptance evidence:** Clean compliant scan of the Agent product and selected scanner-tool dependencies, exact Agent SHA and retained SBOM/license/vulnerability reports; or explicit owner disposition recorded with scope and rationale. Do not add package ignores or copy Server license allowances.
+
+**Next:** Agent encrypted operational database work, subject to its documented schema/key and policy dependencies.
 
 ## 3.2 Agent encrypted operational database
 
