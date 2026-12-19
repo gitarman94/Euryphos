@@ -156,7 +156,7 @@ func validateLegacyAgentIdentitySlot(path string, rootUID, serviceGID uint32) (l
 // service identity directories. It validates every slot and every file before
 // deleting anything, rejecting unexpected entries, symlinks, owners or modes.
 func removeLegacyAgentMTLSIdentitySlots(pkiRoot string, rootUID, rootGID, serviceGID uint32) (int, error) {
-	info, err := os.Lstat(pkiRoot)
+	_, err := os.Lstat(pkiRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
