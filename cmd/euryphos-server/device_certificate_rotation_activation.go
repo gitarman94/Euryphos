@@ -47,10 +47,10 @@ func decodeDeviceCertificateRotationRequest(w http.ResponseWriter, r *http.Reque
 	return rotationID, reason, true
 }
 
-// deviceMTLSRotationAuth authenticates a staged replacement identity or the
+// deviceCertificateRotationPeerAuth authenticates a staged replacement identity or the
 // previous identity during its recorded rollback window. TLS chain validation,
 // exact device URI validation and the current signed CRL remain mandatory.
-func (s *Server) deviceMTLSRotationAuth(next http.HandlerFunc) http.HandlerFunc {
+func (s *Server) deviceCertificateRotationPeerAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 ||
 			len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) < 2 {
