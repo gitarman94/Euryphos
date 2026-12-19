@@ -133,6 +133,39 @@ func (s *Server) currentDeviceCertificateRevocationMaterial() ([]byte, []byte, e
 
 // parseSingleCertificate accepts exactly one bounded PEM certificate with no
 // non-whitespace preamble, trailing content or additional PEM blocks.
+// parseFirstCertificate parses a strictly encoded PEM chain and returns its leaf.
+// It rejects non-certificate blocks, headers, preambles, trailing garbage and
+// chains without at least a leaf and issuing certificate.
+func parseFirstCertificate(chainPEM []byte) (*x509.Certificate, error) {
+	if len(chainPEM) == 0 || len(chainPEM) > pki.MaxPEMBytes {
+		return nil, errors.New("certificate chain is empty or oversized")
+	}
+	remaining := bytes.TrimSpace(chainPEM)
+	if !bytes.HasPrefix(remaining, []byte("-----BEGIN CERTIFICATE-----")) {
+		return nil, errors.New("certificate chain must start with a certificate block")
+	}
+	var certificates []*x509.Certificate
+	for len(remaining) > 0 {
+		if !bytes.HasPrefix(remaining, []byte("-----BEGIN CERTIFICATE-----")) {
+			return nil, errors.New("certificate chain contains non-certificate data")
+		}
+		block, rest := pem.Decode(remaining)
+		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
+			return nil, errors.New("certificate chain contains an invalid PEM block")
+		}
+		certificate, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parse certificate chain member: %w", err)
+		}
+		certificates = append(certificates, certificate)
+		remaining = bytes.TrimSpace(rest)
+	}
+	if len(certificates) < 2 {
+		return nil, errors.New("certificate chain does not contain an issuing certificate")
+	}
+	return certificates[0], nil
+}
+
 func parseSingleCertificate(certPEM []byte) (*x509.Certificate, error) {
 	if len(certPEM) == 0 || len(certPEM) > pki.MaxPEMBytes {
 		return nil, errors.New("certificate is empty or oversized")
