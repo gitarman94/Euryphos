@@ -3690,9 +3690,13 @@ func TestAgentHTTPSDataPlaneRoutesAreAbsent(t *testing.T) {
 		// a POST to that path must not re-enable legacy Agent CSR issuance.
 		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate/renewal", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate/activation", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate/rollback", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/identity/certificate/finalize", http.StatusNotFound},
 		{http.MethodPost, "/api/v1/devices/device-1/heartbeat", http.StatusNotFound},
 		{http.MethodPost, "/api/v1/devices/device-1/inventory", http.StatusNotFound},
 		{http.MethodGet, "/api/v1/devices/device-1/jobs/next", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/devices/device-1/jobs/job-1/claims/claim-1", http.StatusNotFound},
 		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/accept", http.StatusNotFound},
 		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/result", http.StatusNotFound},
 		{http.MethodPost, "/api/v1/devices/device-1/jobs/job-1/progress", http.StatusNotFound},
