@@ -409,21 +409,31 @@ jobs:
           grep -Fq 'unix.Lstat(path, &stat)' cmd/euryphos-pki/master_nats_activation.go
           ! grep -Fq 'Sys().(*unix.Stat_t)' cmd/euryphos-pki/master_nats_activation.go
           ! grep -Fq 'readonly ENV_FILE=/etc/euryphos/euryphos.env' scripts/qualify-master-nats-systemd.sh
-          grep -Fq 'case "activate-agent-mtls"' cmd/euryphos-pki/main.go
+          grep -Fq 'case "retire-legacy-agent-config"' cmd/euryphos-pki/main.go
           grep -Fq 'case "recover-agent-mtls-activation"' cmd/euryphos-pki/main.go
-          grep -Fq 'validateAgentMTLSActivationJournal' cmd/euryphos-pki/agent_mtls_activation.go
-          grep -Fq 'probeAgentMTLSListener' cmd/euryphos-pki/agent_mtls_activation.go
-          grep -Fq 'tls.SecP384r1MLKEM1024' cmd/euryphos-pki/agent_mtls_activation.go
-          grep -Fq 'POST /api/pki/activate-agent-mtls' cmd/euryphos-setup/main.go
-          grep -Fq 'POST /api/pki/recover-agent-mtls-activation' cmd/euryphos-setup/main.go
-          grep -Fq 'activate-agent-mtls' cmd/euryphos-setup/pki_workflow.go
-          grep -Fq 'recover-agent-mtls-activation' cmd/euryphos-setup/pki_workflow.go
-          grep -Fq 'function activateAgentMTLS()' cmd/euryphos-setup/ui.html
-          grep -Fq 'function recoverAgentMTLSActivation()' cmd/euryphos-setup/ui.html
-          grep -Fq 'Dedicated Agent API mTLS listener' cmd/euryphos-setup/ui.html
-          grep -Fq 'recover-agent-mtls-activation --pre-start' deploy/euryphos.service
-          grep -Fq 'TestValidateAgentMTLSListenAddress' cmd/euryphos-pki/agent_mtls_activation_test.go
-          grep -Fq 'TestAgentMTLSActivationJournalRequiresDisabledPriorState' cmd/euryphos-pki/agent_mtls_activation_test.go
+          grep -Fq 'func removeLegacyAgentMTLSIdentitySlots' cmd/euryphos-pki/retire_legacy_agent_config.go
+          grep -Fq 'RemovedIdentityDirectories' cmd/euryphos-pki/retire_legacy_agent_config.go
+          grep -Fq 'legacyAgentMTLSEnvironmentPrefix' cmd/euryphos-pki/retire_legacy_agent_config.go
+          grep -Fq 'agent-internal_service_server' cmd/euryphos-pki/retire_legacy_agent_config.go
+          grep -Fq 'agent-internal_service_client' cmd/euryphos-pki/retire_legacy_agent_config.go
+          grep -Fq 'retire-legacy-agent-config --pre-start' deploy/euryphos.service
+          grep -Fq 'TestRemoveLegacyAgentMTLSEnvironmentPreservesOtherSettings' cmd/euryphos-pki/retire_legacy_agent_config_test.go
+          grep -Fq 'TestRemoveLegacyAgentMTLSIdentitySlotsRemovesOnlyKnownProtectedFiles' cmd/euryphos-pki/retire_legacy_agent_config_test.go
+          grep -Fq 'TestRemoveLegacyAgentMTLSIdentitySlotsPrevalidatesBeforeDeleting' cmd/euryphos-pki/retire_legacy_agent_config_test.go
+          grep -Fq 'TestAgentIdentityIsEndpointDeviceOnly' internal/pki/pki_test.go
+          grep -Fq 'Agent endpoints must use endpoint-device certificates' internal/pki/pki.go
+          ! grep -Fq 'agent-internal_service_server' internal/pki/protected_store_linux.go
+          ! grep -Fq 'agent-internal_service_client' internal/pki/protected_store_linux.go
+          ! grep -Fq 'Service == "agent"' internal/pki/protected_store_linux.go
+          ! grep -Fq 'POST /api/pki/activate-agent-mtls' cmd/euryphos-setup/main.go
+          ! grep -Fq 'POST /api/pki/recover-agent-mtls-activation' cmd/euryphos-setup/main.go
+          ! grep -Fq 'function activateAgentMTLS()' cmd/euryphos-setup/ui.html
+          ! grep -Fq 'function recoverAgentMTLSActivation()' cmd/euryphos-setup/ui.html
+          ! grep -Fq 'Dedicated Agent API mTLS listener' cmd/euryphos-setup/ui.html
+          ! grep -Fq 'agent-api-server' cmd/euryphos-server/maintenance_certificates_linux.go
+          test ! -e cmd/euryphos-pki/agent_mtls_activation.go
+          test ! -e cmd/euryphos-pki/agent_mtls_activation_test.go
+          test ! -e cmd/euryphos-setup/agent_mtls_workflow.go
           grep -Fq 'TestSetupPKIHelperCommandIsAllowlisted' cmd/euryphos-setup/pki_workflow_test.go
 
       - name: Verify installer enforces signed release provenance before extraction

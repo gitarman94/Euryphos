@@ -23,7 +23,7 @@ func validNATSJobClaimFixture(deviceID, requestID string) natsJobClaimRequestMes
 func newNATSJobClaimTestServer(t *testing.T) (*Server, string, func()) {
 	t.Helper()
 	const deviceID = "22222222-2222-4222-8222-222222222222"
-	server, _, cleanup := newDeliveryExpiryTestServer(t, deviceID, "nats-job-claim-token", "3600")
+	server, cleanup := newNATSDeliveryExpiryTestServer(t, deviceID, "nats-job-claim-token", "3600")
 	return server, deviceID, cleanup
 }
 

@@ -292,16 +292,11 @@ func TestProtectedStoreKeepsInternalServiceIdentitiesInSeparateSlots(t *testing.
 		Purpose: PurposeInternalServiceClient, Service: "nats",
 		DeploymentID: "deployment-01", NodeID: "master-01",
 	}
-	agentServer := Identity{
-		Purpose: PurposeInternalServiceServer, Service: "agent",
-		DeploymentID: "deployment-01", NodeID: "agent-api",
-		DNSNames: []string{"agent.example.test"},
-	}
 	natsAuthClient := Identity{
 		Purpose: PurposeInternalServiceClient, Service: "nats-auth",
 		DeploymentID: "deployment-01", NodeID: "master-01",
 	}
-	for _, identity := range []Identity{masterClient, agentServer, natsServer, natsClient, natsAuthClient} {
+	for _, identity := range []Identity{masterClient, natsServer, natsClient, natsAuthClient} {
 		request, err := GenerateServiceCSR(identity)
 		if err != nil {
 			t.Fatalf("generate %s/%s CSR: %v", identity.Service, identity.Purpose, err)
@@ -359,6 +354,15 @@ func TestProtectedStoreKeepsInternalServiceIdentitiesInSeparateSlots(t *testing.
 	}); err == nil {
 		t.Fatal("endpoint identity was accepted into server service-key storage")
 	}
+	for _, purpose := range []Purpose{PurposeInternalServiceServer, PurposeInternalServiceClient} {
+		identity := Identity{Purpose: purpose, Service: "agent", DeploymentID: "deployment-01", NodeID: "agent-api"}
+		if purpose == PurposeInternalServiceServer {
+			identity.DNSNames = []string{"agent.example.test"}
+		}
+		if _, err := identityDirectoryName(identity); err == nil {
+			t.Fatalf("retired Agent internal-service identity %q was accepted into protected storage", purpose)
+		}
+	}
 	if _, err := identityDirectoryName(Identity{
 		Purpose: PurposeInternalServiceClient, Service: "arbitrary", DeploymentID: "deployment-01", NodeID: "node-01",
 	}); err == nil {
@@ -396,7 +400,6 @@ func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	master := Identity{Purpose: PurposeInternalServiceClient, Service: "master", DeploymentID: "d1", NodeID: "m1"}
-	agentServer := Identity{Purpose: PurposeInternalServiceServer, Service: "agent", DeploymentID: "d1", NodeID: "api", DNSNames: []string{"agent.example.test"}}
 	natsServer := Identity{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "d1", NodeID: "m1", DNSNames: []string{"nats.example.test"}}
 	natsClient := Identity{Purpose: PurposeInternalServiceClient, Service: "nats", DeploymentID: "d1", NodeID: "m1"}
 	natsAuthClient := Identity{Purpose: PurposeInternalServiceClient, Service: "nats-auth", DeploymentID: "d1", NodeID: "m1"}
@@ -405,7 +408,6 @@ func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
 		want     uint32
 	}{
 		{master, masterGID},
-		{agentServer, masterGID},
 		{natsServer, natsGID},
 		{natsClient, natsGID},
 		{natsAuthClient, masterGID},
@@ -416,6 +418,15 @@ func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
 		}
 		if got != test.want {
 			t.Errorf("%s/%s group = %d, want %d", test.identity.Service, test.identity.Purpose, got, test.want)
+		}
+	}
+	for _, purpose := range []Purpose{PurposeInternalServiceServer, PurposeInternalServiceClient} {
+		identity := Identity{Purpose: purpose, Service: "agent", DeploymentID: "d1", NodeID: "api"}
+		if purpose == PurposeInternalServiceServer {
+			identity.DNSNames = []string{"agent.example.test"}
+		}
+		if _, err := store.identityGroup(identity); err == nil {
+			t.Fatalf("retired Agent identity purpose %q received an internal-service group", purpose)
 		}
 	}
 }
@@ -434,8 +445,6 @@ func TestProtectedStoreMigratesOnlyKnownLegacyDirectoryModes(t *testing.T) {
 		filepath.Join(root, servicesDirectory, masterDirectory),
 		filepath.Join(root, servicesDirectory, "master-internal_service_server"),
 		filepath.Join(root, servicesDirectory, "master-internal_service_client"),
-		filepath.Join(root, servicesDirectory, "agent-internal_service_server"),
-		filepath.Join(root, servicesDirectory, "agent-internal_service_client"),
 		filepath.Join(root, servicesDirectory, "nats-internal_service_server"),
 		filepath.Join(root, servicesDirectory, "nats-internal_service_client"),
 	}
@@ -453,6 +462,12 @@ func TestProtectedStoreMigratesOnlyKnownLegacyDirectoryModes(t *testing.T) {
 	}
 	if err := store.EnsureLayout(); err != nil {
 		t.Fatalf("known legacy layout was not migrated: %v", err)
+	}
+	for _, retiredSlot := range []string{"agent-internal_service_server", "agent-internal_service_client"} {
+		path := filepath.Join(root, servicesDirectory, retiredSlot)
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("ProtectedStore recreated retired Agent identity directory %s: %v", path, err)
+		}
 	}
 	natsIdentity := Identity{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "d1", NodeID: "n1", DNSNames: []string{"nats.example.test"}}
 	request, err := GenerateServiceCSR(natsIdentity)

@@ -75,18 +75,6 @@ func TestBrowserTLSServerRejectsClassicalOnlyClient(t *testing.T) {
 	}
 }
 
-func TestParseOptionalBoolean(t *testing.T) {
-	tests := []struct { raw string; want bool; wantErr bool }{
-		{raw:"",want:false},{raw:"false",want:false},{raw:"true",want:true},
-		{raw:" TRUE ",want:true},{raw:"enabled",wantErr:true},
-	}
-	for _, tt := range tests {
-		got, err := parseOptionalBoolean(tt.raw)
-		if (err != nil) != tt.wantErr { t.Fatalf("parseOptionalBoolean(%q) err=%v wantErr=%v",tt.raw,err,tt.wantErr) }
-		if err == nil && got != tt.want { t.Fatalf("parseOptionalBoolean(%q)=%v want %v",tt.raw,got,tt.want) }
-	}
-}
-
 func TestSelfSignedBrowserTLSConfigAcceptsProvisionedLeafAndPinsName(t *testing.T) {
 	now := time.Now().UTC()
 	identity := pki.Identity{Purpose:pki.PurposeBrowserHTTPS,Service:"master",DNSNames:[]string{"console.example.test"}}

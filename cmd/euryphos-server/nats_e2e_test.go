@@ -15,7 +15,6 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -373,7 +372,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 			}
 			return ctx.Err()
 		},
-		deviceMTLSRevocationMaterial: func() ([]byte, []byte, error) {
+		deviceCRLMaterialOverride: func() ([]byte, []byte, error) {
 			return intermediateCertificate, currentCRL, nil
 		},
 	}
@@ -440,7 +439,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	agentConfigPath := filepath.Join(agentDir, "agent.json")
 	initialConfig, err := json.Marshal(map[string]any{
-		"server_url": "https://127.0.0.1",
 		"random_stagger_seconds": 0,
 	})
 	if err != nil {
@@ -573,49 +571,23 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("successful Agent enrollment left %d unconsumed bootstrap sessions", remainingSessions)
 	}
 
-	// The authorization diagnostic refreshes the signed device CRL through
-	// the existing mTLS endpoint. Keep that endpoint available to this runtime
-	// test: NATS CRL distribution remains a tracked #173 migration gap. The
-	// test issuer below uses the production 365-day endpoint certificate
-	// lifetime so automatic renewal cannot interrupt the NATS receipt exercise.
-	crlServer := httptest.NewUnstartedServer(deviceMTLSRoutes(server))
-	crlServerCertificate, err := tls.X509KeyPair(serverChain, serverRequest.PrivateKeyPEM)
-	if err != nil {
-		t.Fatalf("load temporary CRL API certificate: %v", err)
-	}
-	crlClientRoots := x509.NewCertPool()
-	if !crlClientRoots.AppendCertsFromPEM(root.CertificatePEM) {
-		t.Fatal("load endpoint device CA for temporary CRL API")
-	}
-	crlServer.TLS = &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		Certificates: []tls.Certificate{crlServerCertificate},
-		ClientAuth: tls.RequireAndVerifyClientCert,
-		ClientCAs: crlClientRoots,
-	}
-	crlServer.StartTLS()
-	defer crlServer.Close()
-
+	// NATS bootstrap writes the signed CRL before the Agent opens its first
+	// device-certificate WSS session. The installed Agent configuration must
+	// not retain legacy HTTPS URL or CA-file settings as a hidden fallback.
 	originalAgentConfig, err := os.ReadFile(agentConfigPath)
 	if err != nil {
-		t.Fatalf("read NATS-only Agent config before CRL diagnostic: %v", err)
+		t.Fatalf("read NATS-only Agent config after enrollment: %v", err)
 	}
-	var crlDiagnosticConfig map[string]any
-	if err := json.Unmarshal(originalAgentConfig, &crlDiagnosticConfig); err != nil {
-		t.Fatalf("decode Agent config before CRL diagnostic: %v", err)
+	var agentConfig map[string]any
+	if err := json.Unmarshal(originalAgentConfig, &agentConfig); err != nil {
+		t.Fatalf("decode Agent config after enrollment: %v", err)
 	}
-	if agentAPIURL, ok := crlDiagnosticConfig["agent_api_url"].(string); ok && agentAPIURL != "" {
-		t.Fatalf("baseline Agent config is not NATS-only: agent_api_url=%q", agentAPIURL)
-	}
-	crlDiagnosticConfig["agent_api_url"] = crlServer.URL
-	crlDiagnosticConfig["server_ca_file"] = rootsPath
-	crlDiagnosticConfig["server_url"] = crlServer.URL
-	crlDiagnosticBytes, err := json.Marshal(crlDiagnosticConfig)
-	if err != nil {
-		t.Fatalf("encode temporary CRL diagnostic Agent config: %v", err)
-	}
-	if err := os.WriteFile(agentConfigPath, crlDiagnosticBytes, 0600); err != nil {
-		t.Fatalf("write temporary CRL diagnostic Agent config: %v", err)
+	for _, retiredField := range []string{
+		"agent_api_url", "server_url", "server_ca_file", "allow_insecure_http",
+	} {
+		if _, exists := agentConfig[retiredField]; exists {
+			t.Fatalf("NATS-only Agent config retained retired HTTP field %q", retiredField)
+		}
 	}
 
 	// The newly issued per-device certificate must authenticate through the
@@ -1505,7 +1477,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 			}
 			return ctx.Err()
 		},
-		deviceMTLSRevocationMaterial: func() ([]byte, []byte, error) {
+		deviceCRLMaterialOverride: func() ([]byte, []byte, error) {
 			return intermediateCertificate, currentCRL, nil
 		},
 	}
@@ -1908,71 +1880,52 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("progress timeline count=%d err=%v; want 2", progressCount, err)
 	}
 
-	// The earlier replay and broker-restart checks deliberately run without a
-	// functioning HTTPS API. Now restart the Agent once with the minimal CA-verified
-	// test API required by inventory, CRL and the still-transitional ordinary Job
-	// result/progress paths. Force Cancel itself is delivered and acknowledged by NATS.
+	// Stop the Agent before updating only its normal NATS cycle interval for
+	// the Force Cancel process-tree qualification. No HTTPS API is created or
+	// configured: enrollment, check-in, inventory, Job claims/results/progress,
+	// and certificate lifecycle all use the authenticated per-device NATS session.
 	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
-		t.Fatalf("stop Agent before enabling the remaining test API: %v", err)
+		t.Fatalf("stop Agent before NATS-only Force Cancel service test: %v", err)
 	}
 	select {
 	case err := <-agentRuntimeWait:
 		if err != nil {
-			t.Fatalf("Agent did not stop before test API setup: %v\\n%s", err, agentRuntimeOutput.String())
+			t.Fatalf("Agent did not stop before NATS-only service test: %v\\n%s", err, agentRuntimeOutput.String())
 		}
 	case <-time.After(10 * time.Second):
 		_ = agentRuntimeCommand.Process.Kill()
-		t.Fatal("Agent did not stop before test API setup")
+		t.Fatal("Agent did not stop before NATS-only service test")
 	}
 
-	var allowJobClaims atomic.Bool
 	configManager, err := NewConfigManager(dbCtx, db)
-	if err != nil { t.Fatalf("initialize integration Server settings: %v", err) }
-	server.config = configManager
-	apiMux := http.NewServeMux()
-	// Deliberately do not register the HTTPS device-heartbeat route. The
-	// real Agent must use its versioned NATS check-in for ongoing presence.
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/inventory", server.deviceMTLSAuth(server.inventory))
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", server.deviceMTLSAuth(server.jobResult))
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", server.deviceMTLSAuth(server.jobProgress))
-	apiMux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", server.deviceMTLSAuth(func(w http.ResponseWriter, r *http.Request) {
-		if !allowJobClaims.Load() { write(w, http.StatusOK, response{"job": nil}); return }
-		server.nextJob(w, r)
-	}))
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", server.deviceMTLSAuth(server.acceptJob))
-	apiCertificate, err := tls.X509KeyPair(serverChain, serverRequest.PrivateKeyPEM)
 	if err != nil {
-		t.Fatalf("load test HTTPS API certificate: %v", err)
+		t.Fatalf("initialize integration Server settings: %v", err)
 	}
-	apiServer := httptest.NewUnstartedServer(apiMux)
-	apiClientRoots := x509.NewCertPool()
-	if !apiClientRoots.AppendCertsFromPEM(root.CertificatePEM) { t.Fatal("load endpoint device CA for mTLS test API") }
-	apiServer.TLS = &tls.Config{
-		MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024, tls.X25519MLKEM768},
-		Certificates: []tls.Certificate{apiCertificate}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: apiClientRoots,
-	}
-	apiServer.StartTLS()
-	defer apiServer.Close()
+	server.config = configManager
 
 	currentAgentConfigBytes, err := os.ReadFile(agentConfigPath)
 	if err != nil {
-		t.Fatalf("read enrolled Agent config before API setup: %v", err)
+		t.Fatalf("read enrolled Agent config before NATS-only service test: %v", err)
 	}
 	var forceCancelAgentConfig map[string]any
 	if err := json.Unmarshal(currentAgentConfigBytes, &forceCancelAgentConfig); err != nil {
-		t.Fatalf("decode enrolled Agent config before API setup: %v", err)
+		t.Fatalf("decode enrolled Agent config before NATS-only service test: %v", err)
 	}
-	forceCancelAgentConfig["server_url"] = apiServer.URL
-	forceCancelAgentConfig["server_ca_file"] = rootsPath
-	forceCancelAgentConfig["agent_api_url"] = apiServer.URL
+	for _, retiredField := range []string{
+		"server_url", "agent_api_url", "server_ca_file", "allow_insecure_http",
+	} {
+		if _, exists := forceCancelAgentConfig[retiredField]; exists {
+			t.Fatalf("Agent runtime configuration retained retired HTTP field %q", retiredField)
+		}
+	}
 	forceCancelAgentConfig["interval_seconds"] = 5
 	forceCancelAgentConfig["random_stagger_seconds"] = 0
 	updatedAgentConfig, err := json.Marshal(forceCancelAgentConfig)
 	if err != nil {
-		t.Fatalf("encode Agent config with test API URL: %v", err)
+		t.Fatalf("encode NATS-only Agent cycle configuration: %v", err)
 	}
 	if err := os.WriteFile(agentConfigPath, updatedAgentConfig, 0600); err != nil {
-		t.Fatalf("write Agent test API configuration: %v", err)
+		t.Fatalf("write NATS-only Agent cycle configuration: %v", err)
 	}
 
 	// A test-only systemctl shim lets the real Agent execute the supported
@@ -2019,7 +1972,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	waitForAgentOutputAfter(t, &agentRuntimeOutput, forceCancelAgentOutputOffset,
 		[]string{"device certificate session connected"}, agentRuntimeWait, 15*time.Second)
 
-	allowJobClaims.Store(false)
 
 	// Exercise the paired Force Cancel path against the actual Agent process,
 	// authenticated per-device NATS session, durable Server outbox and
@@ -2162,7 +2114,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		saved.DeviceID); err != nil {
 		t.Fatalf("close earlier queued integration fixture jobs: %v", err)
 	}
-	allowJobClaims.Store(true)
 
 	// Now exercise Force Cancel after the real Agent has claimed and started a
 	// service.control instruction. The test systemctl shim starts a child
@@ -2469,7 +2420,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server.deviceMTLSRevocationMaterial = func() ([]byte, []byte, error) {
+	server.deviceCRLMaterialOverride = func() ([]byte, []byte, error) {
 		return intermediateCertificate, revokedCRL, nil
 	}
 	crlRevokedCommand := exec.Command(agentBinary, "--config", agentConfigPath, "--nats-auth-check")
@@ -2719,8 +2670,8 @@ func environmentWithOverrides(overrides map[string]string) []string {
 			values[key] = value
 		}
 	}
-	// The NATS integration must not inherit an operator/runner mTLS API URL.
-	// The CRL diagnostic opts in explicitly through its temporary config file.
+	// The NATS integration must not inherit a retired Agent HTTPS endpoint from
+	// the operator or runner environment.
 	delete(values, "EURYPHOS_AGENT_API_URL")
 	for key, value := range overrides {
 		values[key] = value

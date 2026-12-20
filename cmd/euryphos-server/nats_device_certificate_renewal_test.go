@@ -141,10 +141,10 @@ func TestNATSDeviceCertificateRenewalStageRequiresOwnedSubjectAndPrivateReply(t 
 func TestNATSDeviceCertificateRenewalStageUsesServerRulesAndIsIdempotent(t *testing.T) {
 	now := time.Now().UTC()
 	const deviceID = "device-renewal-nats-01"
-	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	cert := newDeviceCRLTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
-	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, cert, now)
 	activeExpiry := now.Add(10 * 24 * time.Hour)
 	if _, err := server.db.Exec(
 		"UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
@@ -178,7 +178,7 @@ func TestNATSDeviceCertificateRenewalStageUsesServerRulesAndIsIdempotent(t *test
 	if !first.Accepted || first.HTTPStatus != http.StatusCreated || first.Response == nil ||
 		first.Response.Status != "staged" || first.Response.DeviceID != deviceID ||
 		first.Response.Idempotent || first.Response.RotationID == "" || first.Response.CertificateChainPEM == "" ||
-		first.Response.PreviousFingerprintSHA256 != certFingerprint(cert.leaf) {
+		!strings.EqualFold(first.Response.PreviousFingerprintSHA256, deviceCertificateFingerprint(cert.leaf)) {
 		t.Fatalf("first NATS renewal stage acknowledgement=%+v", first)
 	}
 	stagedExpiry, parseErr := time.Parse(time.RFC3339Nano, first.Response.ExpiresAt)

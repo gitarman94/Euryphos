@@ -4,10 +4,8 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
@@ -33,7 +31,7 @@ type deviceCertificateRenewalResponse struct {
 	Idempotent                bool   `json:"idempotent"`
 }
 
-func sendDeviceCertificateRenewalRequest(t *testing.T, handler http.Handler, deviceID string, cert deviceMTLSTestPKI, csrPEM []byte, withTLS bool) *httptest.ResponseRecorder {
+func sendDeviceCertificateRenewalRequest(t *testing.T, handler http.Handler, deviceID string, cert deviceCRLTestPKI, csrPEM []byte, withTLS bool) *httptest.ResponseRecorder {
 	t.Helper()
 	body, err := json.Marshal(map[string]string{"csr_pem": string(csrPEM)})
 	if err != nil {
@@ -88,10 +86,10 @@ func newEndpointRenewalCSRWithKey(t *testing.T, deviceID string, privateKeyPEM [
 func TestDeviceCertificateRenewalRejectsMismatchedStoredActiveChain(t *testing.T) {
 	now := time.Now().UTC()
 	const deviceID = "device_renewal_bad_active_chain"
-	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	cert := newDeviceCRLTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
-	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, cert, now)
 	if _, err := server.db.Exec("UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
 		now.Add(10*24*time.Hour).Format(time.RFC3339Nano), deviceID); err != nil { t.Fatal(err) }
 
@@ -113,10 +111,10 @@ func TestDeviceCertificateRenewalRejectsMismatchedStoredActiveChain(t *testing.T
 func TestDeviceCertificateRenewalRejectsIssuerCertificateWithWrongPublicKey(t *testing.T) {
 	now := time.Now().UTC()
 	const deviceID = "device_renewal_issuer_key_mismatch"
-	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	cert := newDeviceCRLTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
-	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, cert, now)
 	if _, err := server.db.Exec("UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
 		now.Add(10*24*time.Hour).Format(time.RFC3339Nano), deviceID); err != nil { t.Fatal(err) }
 
@@ -143,10 +141,10 @@ func TestDeviceCertificateRenewalRejectsIssuerCertificateWithWrongPublicKey(t *t
 func TestDeviceCertificateRenewalRejectsReusedActiveKey(t *testing.T) {
 	now := time.Now().UTC()
 	const deviceID = "device_renewal_reused_key"
-	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	cert := newDeviceCRLTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
-	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, cert, now)
 	if _, err := server.db.Exec("UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
 		now.Add(10*24*time.Hour).Format(time.RFC3339Nano), deviceID); err != nil {
 		t.Fatal(err)
@@ -175,10 +173,10 @@ func TestDeviceCertificateRenewalRejectsReusedActiveKey(t *testing.T) {
 func TestDeviceCertificateRenewalStagesAndRetriesIdempotently(t *testing.T) {
 	now := time.Now().UTC()
 	const deviceID = "device_renewal_123"
-	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	cert := newDeviceCRLTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
-	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, cert, now)
 	// The shared PKI fixture issues 90-day service leaves. Move the persisted active
 	// expiry inside the default 90-day endpoint renewal window and call the handler
 	// directly here; the separate mTLS test verifies route authentication.
@@ -212,7 +210,7 @@ func TestDeviceCertificateRenewalStagesAndRetriesIdempotently(t *testing.T) {
 	if firstResponse.Status != "staged" || firstResponse.DeviceID != deviceID ||
 		firstResponse.RotationID == "" || firstResponse.CertificateChainPEM == "" ||
 		firstResponse.FingerprintSHA256 == "" || firstResponse.SerialNumber == "" ||
-		firstResponse.PreviousFingerprintSHA256 != certFingerprint(cert.leaf) || firstResponse.Idempotent {
+		!strings.EqualFold(firstResponse.PreviousFingerprintSHA256, deviceCertificateFingerprint(cert.leaf)) || firstResponse.Idempotent {
 		t.Fatalf("first staged renewal response is incomplete or inconsistent: %#v", firstResponse)
 	}
 	stagedExpiry, err := time.Parse(time.RFC3339Nano, firstResponse.ExpiresAt)
@@ -262,10 +260,10 @@ func TestDeviceCertificateRenewalStagesAndRetriesIdempotently(t *testing.T) {
 func TestDeviceCertificateRenewalRequiresDefaultNinetyDayWindow(t *testing.T) {
 	now := time.Now().UTC()
 	const deviceID = "device_renewal_window"
-	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	cert := newDeviceCRLTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
-	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, cert, now)
 	csrPEM := newEndpointRenewalCSR(t, deviceID)
 
 	// Invoke the handler directly to isolate its renewal-window policy from
@@ -311,10 +309,10 @@ func TestDeviceCertificateRenewalRequiresDefaultNinetyDayWindow(t *testing.T) {
 func TestDeviceCertificateRenewalWindowUsesCustomerSetting(t *testing.T) {
 	now := time.Now().UTC()
 	const deviceID = "device_renewal_configured_window"
-	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	cert := newDeviceCRLTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
-	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	addNATSDeviceCertificateRecord(t, server, deviceID, cert, now)
 	ctx := context.Background()
 	config, err := NewConfigManager(ctx, server.db)
 	if err != nil { t.Fatal(err) }
@@ -345,36 +343,3 @@ func TestDeviceCertificateRenewalWindowUsesCustomerSetting(t *testing.T) {
 	}
 }
 
-func TestDeviceCertificateRenewalRequiresMTLS(t *testing.T) {
-	now := time.Now().UTC()
-	const deviceID = "device_renewal_mtls_only"
-	cert := newDeviceMTLSTestPKI(t, deviceID, now)
-	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
-	defer cleanup()
-	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
-
-	server.deviceCertificateIssuer = func(requestDeviceID string, csrPEM []byte, issuedAt time.Time) ([]byte, error) {
-		identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: requestDeviceID}
-		leafPEM, err := pki.IssueServiceCertificateWithLifetime(
-			cert.issuerPEM, cert.intermediateKey, csrPEM, identity, issuedAt, 365*24*time.Hour,
-		)
-		if err != nil { return nil, err }
-		return append(append([]byte(nil), leafPEM...), cert.issuerPEM...), nil
-	}
-	handler := deviceMTLSRoutes(server)
-	csrPEM := newEndpointRenewalCSR(t, deviceID)
-	response := sendDeviceCertificateRenewalRequest(t, handler, deviceID, cert, csrPEM, false)
-	if response.Code != http.StatusUnauthorized {
-		t.Fatalf("bearer/unauthenticated renewal request status=%d body=%s", response.Code, response.Body.String())
-	}
-
-	valid := sendDeviceCertificateRenewalRequest(t, handler, deviceID, cert, csrPEM, true)
-	if valid.Code != http.StatusCreated {
-		t.Fatalf("valid device certificate did not reach the renewal handler: status=%d body=%s", valid.Code, valid.Body.String())
-	}
-}
-
-func certFingerprint(certificate *x509.Certificate) string {
-	digest := sha256.Sum256(certificate.Raw)
-	return strings.ToUpper(hex.EncodeToString(digest[:]))
-}

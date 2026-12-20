@@ -52,7 +52,7 @@ func main() {
 // run dispatches the requested PKI command.
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki ensure-layout|ensure-master-https-identity|export-master-certificate|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|activate-agent-mtls|recover-agent-mtls-activation|authorize-initial-setup-crl|ensure-crl|inspect-crl|revoke-certificates|inspect-pki-inventory|revoke-identity")
+		return errors.New("usage: euryphos-pki ensure-layout|ensure-master-https-identity|export-master-certificate|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|retire-legacy-agent-config|recover-agent-mtls-activation|authorize-initial-setup-crl|ensure-crl|inspect-crl|revoke-certificates|inspect-pki-inventory|revoke-identity")
 	}
 	switch args[0] {
 	case "ensure-layout":
@@ -109,10 +109,12 @@ func run(args []string) error {
 		return runInspectMasterNATS(args[1:])
 	case "recover-master-nats":
 		return runRecoverMasterNATS(args[1:])
-	case "activate-agent-mtls":
-		return runActivateAgentMTLS(args[1:])
+	case "retire-legacy-agent-config":
+		return runRetireLegacyAgentConfig(args[1:])
+	// Compatibility alias for an older installed euryphos.service unit. This
+	// now removes inert legacy configuration; it never starts an Agent listener.
 	case "recover-agent-mtls-activation":
-		return runRecoverAgentMTLSActivation(args[1:])
+		return runRetireLegacyAgentConfig(args[1:])
 	case "authorize-initial-setup-crl":
 		return runAuthorizeInitialSetupCRL(args[1:])
 	case "ensure-crl":
