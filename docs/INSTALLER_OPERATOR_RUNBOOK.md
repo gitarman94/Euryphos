@@ -1,25 +1,26 @@
+## Downloadable Setup test candidate
+
+Current clean-source workstation candidate: GitHub Actions artifact [17374437923](https://github.com/gitarman94/Euryphos/actions/runs/50646892250/artifacts/17374437923), from exact-head PR validation [#50646892250](https://github.com/gitarman94/Euryphos/actions/runs/50646892250).
+
+- Archive size: 25,587,136 bytes. ZIP SHA-256 (matching GitHub's artifact digest): `f1cc9a551be48f40bf4821b7a94740bf396f3e9e3b4060f9929e56e3c79faea8`.
+- Embedded installer source commit and Go VCS revision: `ad493e791f228f1d316ceec158a7663b81fd7342`. BUILD-INFO confirms the build tree was clean and the workflow event tree was verified.
+- Internal `SHA256SUMS` file SHA-256: `86768e9c836ca4808f8b34a803e8f0863c7fdb1ac577e400904d5f0bf9e45379`.
+- Embedded binary SHA-256 values, all independently checked against `SHA256SUMS`: Linux amd64 `e391374c548b2ff2f87d715dfaee7364606d069bc888b2378b9221caf553d0bf`; Windows amd64 `f247131065274005be0476140363d986859e06ae9e9fc8720dd0e3730b154873`; macOS arm64 `bc7e7e4158a0ad3daf684a0140b86e019fac085a7f6e9f040eb30e458ca4d1f7`.
+- File inspection confirms Linux ELF x86-64, Windows PE32+ x86-64 and macOS Mach-O arm64. Linux amd64 `-h` exits 0. The Linux executable uses the system glibc loader; Windows and macOS are cross-compiled only and have not been natively runtime-qualified.
+- Exact-head Server Go push [#50646884926](https://github.com/gitarman94/Euryphos/actions/runs/50646884926), PR [#50646892250](https://github.com/gitarman94/Euryphos/actions/runs/50646892250), and paired live NATS lifecycle [#50646892254](https://github.com/gitarman94/Euryphos/actions/runs/50646892254) passed. Hosted Debian 13/systemd direct install/readiness, Setup-over-hybrid-SSH, and injected SSH-loss/exact-host reconnect/read-only recovery passed.
+- The binary is source-pinned to the last documentation-only PR head `ad493e79`; no installer source change occurred after functional source/test head `d3d0e451`. It is an unsigned TEST CANDIDATE ONLY, not a signed release or production approval.
+
 # Euryphos Server — First-install qualification runbook
 
 **Status: DRAFT — NOT CLEARED FOR OWNER OR PRODUCTION EXECUTION**
 
 This is the qualification procedure for one disposable Linux Server host. It does not replace installer implementation, independent review or owner-workstation qualification.
 
-PR #190 is open/draft at head 9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7, based on main 1fe400ef0c945fd66d00d23e394598c2abd5dd7f. PR #192 is open/draft and stacked on that exact #190 head. The last functional application/source-and-test change is 449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732. The latest fully validated PR #192 head is 25c82f061347655bda3810f18e0adc7331d200d7; later commits are documentation-only synchronizations and the current live GitHub PR head remains the required review target. On 25c82f, exact-head push [#50480868400](https://github.com/gitarman94/Euryphos/actions/runs/50480868400) and PR [#50480872597](https://github.com/gitarman94/Euryphos/actions/runs/50480872597) Go validation both passed all 11 jobs; paired live-NATS integration [#50480872562](https://github.com/gitarman94/Euryphos/actions/runs/50480872562) passed. Hosted Debian 13/systemd first install, Setup-over-hybrid-SSH and SSH-loss/read-only recovery all passed. Neither PR has independent maintainer review.
+PR #190 is open/draft at head `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, based on Server main `1fe400ef0c945fd66d00d23e394598c2abd5dd7f`. PR #192 is open/draft and stacked on that exact #190 head. Its last installer application/source-and-test change is `d3d0e4510a9c0d06ae71681de00880dcc922bdae`; the current PR head is `ad493e791f228f1d316ceec158a7663b81fd7342` after documentation-only continuation updates.
 
-The #190 merge incorporated the root-owned Setup bootstrap-proof files from main. PR #192 retains stricter proof semantics: locked create/expiry replacement/consume operations, same-binding proof reissue after Setup loses the in-memory bearer, read-only proof verification by Master, and adversarial permission/hard-link/concurrency checks. The prior test portability failure exposed an os.FileInfo.Sys() type assertion mismatch. It was corrected to use unix.Lstat and enforce no-follow directory/file types; the corrected regression and the full exact-head suites passed on the current branch.
+On current PR head `ad493e79`, Server Go push [#50646884926](https://github.com/gitarman94/Euryphos/actions/runs/50646884926), PR Go [#50646892250](https://github.com/gitarman94/Euryphos/actions/runs/50646892250), and paired live Agent/NATS lifecycle [#50646892254](https://github.com/gitarman94/Euryphos/actions/runs/50646892254) all passed. Hosted CI covered Go tests/vet, supply-chain, hybrid/composite OpenSSH, installer-lock images, clean-source Setup provenance, Debian 13/systemd first install/readiness, Setup-over-SSH and SSH-loss/read-only recovery. These are hosted CI/container results only. Neither #190 nor #192 has an independent maintainer review; the runbook remains DRAFT.
 
-## Downloadable Setup test candidate
-
-Current clean-source workstation candidate: GitHub Actions artifact [17307306960](https://github.com/gitarman94/Euryphos/actions/runs/50480872597/artifacts/17307306960), from exact-head PR run [#50480872597](https://github.com/gitarman94/Euryphos/actions/runs/50480872597).
-
-- GitHub artifact ZIP SHA-256: `322b7acdf56ea15764121e5e3791dce0a2761b4965e04983eb906adf3e716485`.
-- Internal `SHA256SUMS` file SHA-256: `438f56957177f9149f987199b25ab50eaa7a0e27b15dbdbafc17270beb51a0b2`.
-- Embedded source/installer commit and Go VCS revision: `25c82f061347655bda3810f18e0adc7331d200d7`. `BUILD-INFO.txt` confirms the exact source revision, a clean build tree and the workflow event tree; CI requires exact `vcs.revision` and `vcs.modified=false` on all three platform builds.
-- Contents: Linux amd64, Windows amd64, macOS arm64, BUILD-INFO.txt and SHA256SUMS. Independently verified binary hashes: Linux `2f06cb74b62b87b0374dbb01ad260b2214880bdc8d3585c963e293fd34865c84`; Windows `781fc71ba57ea766e44173de4fffed00a093081ceace221bb3bdfe5dd510f81c`; macOS `afdcf763c27cdfd57ff3e8255bfc9fed8070ba5889a3fef70ea93ec23a8a0c1c`. File inspection confirms Linux ELF x86-64, Windows PE32+ x86-64 and macOS Mach-O arm64. Linux `-h` exits successfully. Toolchain Go 1.27.5.
-- Linux amd64 is a native CI build; Windows amd64 and macOS arm64 are cross-compiled only, not native runtime-qualified. ML-DSA TLS/Chromium trust lifecycle passed.
-- Exact-head PR [#50480872597](https://github.com/gitarman94/Euryphos/actions/runs/50480872597), push [#50480868400](https://github.com/gitarman94/Euryphos/actions/runs/50480868400) and paired live NATS [#50480872562](https://github.com/gitarman94/Euryphos/actions/runs/50480872562) passed. Hosted Debian 13/systemd direct install/readiness, Setup-over-hybrid-SSH and injected SSH-loss/exact-host reconnect/read-only recovery passed.
-
-Unsigned disposable test candidate only, not signed release or production authorization. Prior-chat and older candidates remain unchanged; their checksums verify but their Go metadata reports `vcs.modified=true`. They are historical artifacts, not clean-source canonical builds. See [SETUP_TEST_CANDIDATE_ARCHIVE.md](SETUP_TEST_CANDIDATE_ARCHIVE.md).
+The first real-host test is **one full Debian 13 systemd VM or bare-metal Server**, with Master + local SQLite + co-located NATS. Do that server-only test first. A separate Agent/client is a later stage: the current NATS WSS listener is loopback-only, so an external endpoint cannot connect yet. The minimal public WSS ingress/DNS/SAN/TCP 443 work tracked in [#171](https://github.com/gitarman94/Euryphos/issues/171) must be implemented and qualified before the separate client stage under [#53](https://github.com/gitarman94/Euryphos/issues/53). Do not work around this by manually widening the listener or opening firewall ports.
 
 ## 1. What the installer currently is
 
@@ -428,6 +429,11 @@ External Agent WSS/TCP 443 enrollment is a dependent acceptance stage under Serv
 
 The Agent installer is maintained separately. Use one disposable Linux endpoint outside the Server VM so the test proves the actual external DNS, firewall and TCP443 path.
 
+
+**Current blocker — do not run the command below from a separate Agent host yet.** The currently implemented NATS WSS listener is loopback-only. It is not reachable from an external VM merely by assigning a DNS name or opening TCP 443. Implement and qualify the one-node public WSS ingress subset of Server issue [#171](https://github.com/gitarman94/Euryphos/issues/171) first: explicit TCP4 listener placement (port 443 where available), certificate DNS SAN and trust, firewall/routing, TLS 1.3 hybrid negotiation, health/readiness and failure recovery. Preserve loopback/internal service communication. The same design must work with one NIC and allow explicit client-facing IP selection when additional NICs exist. Do not hand-edit the generated NATS configuration to bypass Setup.
+
+The one-client stage is therefore ordered after both full-system Server qualification [#22](https://github.com/gitarman94/Euryphos/issues/22) and the public-ingress prerequisite in [#171](https://github.com/gitarman94/Euryphos/issues/171). Issue [#53](https://github.com/gitarman94/Euryphos/issues/53) owns the separate-host Agent enrollment and end-to-end proof. This runbook's command is a template only until those prerequisites pass.
+
 Current Agent README install form (development/testing only; confirm #173 configuration cleanup before final release):
 
 ```bash
@@ -485,36 +491,37 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 
 ## 10. Current execution instruction
 
-Do not begin owner or production execution while this runbook is DRAFT.
+**Do not begin owner or production execution while this runbook is DRAFT.** The next approved test target is a single disposable full Debian 13 systemd VM or bare-metal host. It is not a multi-node test and it does not yet include a separate Agent.
 
-#192's last functional application/source-and-test change is `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`. The latest fully validated PR head is `25c82f061347655bda3810f18e0adc7331d200d7`; later commits are documentation-only synchronization. On this validated head, push [#50480868400](https://github.com/gitarman94/Euryphos/actions/runs/50480868400) and PR [#50480872597](https://github.com/gitarman94/Euryphos/actions/runs/50480872597) Go validation each passed all 11 jobs; paired live-NATS integration [#50480872562](https://github.com/gitarman94/Euryphos/actions/runs/50480872562) also passed. The automated evidence covers Go tests/vet, supply-chain/SBOM/license/vulnerability checks, hybrid/composite OpenSSH, seven installer-lock images, clean-source Setup provenance, ML-DSA TLS/Chromium trust, Debian 13/systemd first install/readiness, Setup-over-hybrid-SSH and injected SSH-loss/exact-host reconnect/read-only recovery. This remains hosted CI/fixture evidence only.
+Current PR #192 head is `ad493e791f228f1d316ceec158a7663b81fd7342` (documentation-only after functional source/test head `d3d0e4510a9c0d06ae71681de00880dcc922bdae`). Exact-head Go push [#50646884926](https://github.com/gitarman94/Euryphos/actions/runs/50646884926), PR [#50646892250](https://github.com/gitarman94/Euryphos/actions/runs/50646892250) and paired live NATS [#50646892254](https://github.com/gitarman94/Euryphos/actions/runs/50646892254) passed. The latest Setup candidate and all independently verified checksums are recorded above. Hosted CI/containers do not replace full-system evidence.
 
-The downloadable candidate above is source-pinned to exact #192 head `25c82f0`. Its archive ZIP digest, internal `SHA256SUMS`, per-binary hashes and file formats were independently verified; Linux `-h` passed. It is unsigned; Windows/macOS are cross-compiled only. The candidate does not qualify owner-workstation trust, real OS/browser trust removal, target SELinux behavior, full service identities or actual reboot/recovery.
+**Completion path — execute strictly in this order:**
 
-The next execution order is:
-1. Independent maintainer review of PR #190, then PR #192 and this runbook at the exact heads above.
-2. Explicit approval of this DRAFT runbook.
-3. Owner-workstation browser trust import/removal, fingerprint verification and Setup restart/reconnect.
-4. Issue #22 full-system Debian 13/systemd VM or bare-metal install with SELinux Enforcing, failure/rollback/interruption and actual reboot/recovery.
-5. Only after #22 passes, Agent NATS-only install/enrollment and public WSS qualification #53.
+1. **Independent review:** review Server PR #190, then the full PR #192 diff and this runbook at the current branch heads. No independent review is recorded yet.
+2. **Runbook approval:** the independent reviewer explicitly approves this runbook for a disposable-host test. The runbook cannot approve itself.
+3. **Owner-workstation readiness:** verify the candidate source and binary hashes; exercise browser trust import/removal, DER fingerprint matching, loopback-only Setup listener, PEM cleanup, SSH-agent/host-key checks, Setup restart and same-host/account/fingerprint recovery.
+4. **One-server test — issue #22:** use one full Debian 13 systemd VM or bare-metal host with SELinux Enforcing. Install Master + local SQLite + mandatory co-located NATS. Complete CA/CRL, NATS server identity/configuration, exact-fingerprint NATS activation, Master mTLS activation, readiness and first-admin gating. Exercise failure, rollback, interrupted SSH/Setup, pending journals, reboot and recovery. Record the full evidence matrix in #22.
+5. **One-client prerequisite — issue #171:** implement and qualify the minimum single-node external NATS WSS ingress on TCP4/TCP 443, including DNS/SAN, TLS 1.3 hybrid profile, firewall/routing, one-NIC behavior and optional explicit client-facing NIC/IP placement. Full multi-node/HA work in #171 is not required for this first client test, but the external ingress slice is.
+6. **One-client test — issue #53:** install one Agent on a separate disposable Linux host. Prove outbound WSS/TLS TCP 443, NATS-only bootstrap/enrollment, per-device certificate/ACL, reconnect/restart, rejected credential, revocation and no SSH or HTTPS management fallback.
 
-The actual owner-workstation qualification has not been performed. No full-system Debian 13/systemd VM or bare-metal host qualification has been performed. Container CI, Proxmox LXC and isolated systemd fixture runs are not substitutes. No production execution is authorized.
+The first real target is therefore **Server only**. A separate remote client is not presently possible because the NATS WSS listener is loopback-only; do not claim that the test can be done until step 5 is complete. A same-host Agent smoke test, if later performed as a diagnostic, would not satisfy #53's separate-host acceptance.
 
-## Approval and qualification evidence register — 2026-12-19
+**Current blockers:** no independent review, no runbook approval, no owner-workstation qualification, no full-system Debian 13 host qualification, and no public external WSS ingress. No owner-host test has been performed. No production execution is authorized.
+
+## Approval and qualification evidence register — 2026-12-21
 
 This runbook cannot approve itself. An independent Server maintainer must review the exact PR #190/#192 code and this runbook, then explicitly approve disposable-host execution.
 
 | Gate | Required evidence | Status | Reviewer / evidence reference |
 |---|---|---|---|
-| Clean-source Setup candidate | Full source pin, PR/event tree equality, clean-clone Go VCS on Linux/Windows/macOS, archive/internal checksums, platform formats, Linux help, browser ML-DSA TLS/Chromium lifecycle | **PASS — UNSIGNED TEST CANDIDATE ONLY** | PR [#50480872597](https://github.com/gitarman94/Euryphos/actions/runs/50480872597), artifact [17307306960](https://github.com/gitarman94/Euryphos/actions/runs/50480872597/artifacts/17307306960); source `25c82f0`, artifact ZIP `322b7acd…d716485`, manifest `438f5695…b51a0b2`; binary hashes independently matched. |
-| PR #190 exact-head validation | Go tests/vet, security checks, hybrid OpenSSH and live NATS | **PASS — REVIEW PENDING** | #190 `9e8b94a`: push [#50203381626](https://github.com/gitarman94/Euryphos/actions/runs/50203381626), PR [#50203390104](https://github.com/gitarman94/Euryphos/actions/runs/50203390104), NATS [#50203390218](https://github.com/gitarman94/Euryphos/actions/runs/50203390218). |
-| PR #192 functional source/test increment | Source/test head `449cfe8d5fd4099b75db7f7dfcd8dbaf03c61732`; Go/installer/proof/recovery regression suite | **PASS — REVIEW PENDING** | Push [#50203624626](https://github.com/gitarman94/Euryphos/actions/runs/50203624626), PR [#50203632139](https://github.com/gitarman94/Euryphos/actions/runs/50203632139), NATS [#50203632100](https://github.com/gitarman94/Euryphos/actions/runs/50203632100). |
-| Latest fully validated PR #192 exact-head automation | Go/vet, supply-chain, hybrid OpenSSH, seven lock images, live NATS, Debian 13/systemd install, Setup-over-SSH and SSH-loss recovery | **PASS — HOSTED CI; FULL-SYSTEM HOST PENDING** | Push [#50480868400](https://github.com/gitarman94/Euryphos/actions/runs/50480868400), PR [#50480872597](https://github.com/gitarman94/Euryphos/actions/runs/50480872597), paired NATS [#50480872562](https://github.com/gitarman94/Euryphos/actions/runs/50480872562); candidate artifact [17307306960](https://github.com/gitarman94/Euryphos/actions/runs/50480872597/artifacts/17307306960). |
-| Independent maintainer review | Review #190 then #192 through current head, including provenance, proof custody, replay/tamper, installer lock/mutation and recovery | **PENDING** | No review submitted; both PRs remain draft/open. |
-| Explicit runbook approval | Independent approval of exact doc/source SHA; authorize disposable-host execution only | **PENDING** | Runbook remains DRAFT. |
-| Owner-workstation trust/reconnect | Browser root import/removal, fingerprint, Setup restart/reconnect and journal recovery | **PENDING** | Not executed. |
-| Full Debian 13/systemd host | Full-system VM/bare metal, SELinux Enforcing, activation/failure/rollback/interruption and reboot/recovery | **PENDING — ISSUE #22** | Hosted container CI is not a substitute. |
-| Agent external NATS WSS/TCP 443 | NATS-only enrollment, public DNS/SAN/routing, TLS hybrid and recovery after #22 | **BLOCKED BY #22** | Issue #53. |
+| Clean-source Setup candidate | Exact source pin, PR/event tree equality, clean build tree, internal checksums, binary formats, Linux help | **PASS — UNSIGNED TEST CANDIDATE ONLY** | PR [#50646892250](https://github.com/gitarman94/Euryphos/actions/runs/50646892250), artifact [17374437923](https://github.com/gitarman94/Euryphos/actions/runs/50646892250/artifacts/17374437923); source `ad493e79`, ZIP SHA-256 `f1cc9a551be48f40bf4821b7a94740bf396f3e9e3b4060f9929e56e3c79faea8`; internal and three binary hashes independently matched. |
+| Latest PR #192 exact-head automation | Go/vet, supply-chain, hybrid/composite OpenSSH, installer lock images, live NATS, Debian 13/systemd install/readiness, Setup-over-SSH and SSH-loss recovery | **PASS — HOSTED CI ONLY** | Push [#50646884926](https://github.com/gitarman94/Euryphos/actions/runs/50646884926), PR [#50646892250](https://github.com/gitarman94/Euryphos/actions/runs/50646892250), NATS [#50646892254](https://github.com/gitarman94/Euryphos/actions/runs/50646892254). |
+| Independent maintainer review | Review #190 then #192 through current heads, including provenance, proof custody, replay/tamper, lock/mutation and recovery | **PENDING** | No submitted review; neither PR has a reviewer requested. |
+| Explicit runbook approval | Independent approval of exact document/source SHA; disposable-host scope only | **PENDING** | Runbook remains DRAFT. |
+| Owner-workstation trust/reconnect | Browser trust import/removal, fingerprint, Setup restart/reconnect and journal recovery | **PENDING** | Not executed. |
+| Full Debian 13/systemd Server | Full-system VM/bare metal, SELinux Enforcing, activation/failure/rollback/interruption and reboot/recovery | **PENDING — ISSUE #22** | Hosted container CI is not a substitute. |
+| Public single-node WSS ingress | TCP4/TCP 443, DNS/SAN, hybrid TLS, firewall/routing, one-NIC and optional multi-NIC binding behavior | **BLOCKED — ISSUE #171** | Current WSS listener is loopback-only. |
+| One external Agent | Separate Linux endpoint, NATS-only bootstrap, per-device identity/ACL, reconnect and no HTTP/SSH fallback | **BLOCKED — ISSUE #53** | Depends on #22 and public WSS ingress #171. |
 
 ## 10.1 First-install CRL bootstrap — security boundary
 
