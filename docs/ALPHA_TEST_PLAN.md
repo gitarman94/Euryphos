@@ -2,9 +2,9 @@
 
 **Status:** Alpha candidate available for controlled testing. This is not a production release or production-readiness approval.
 
-**Integration order:** The owner has directed that the CI-green P0-A implementation be merged before owner-host deployment testing, so the test runs against the integrated `main` branch. PR #190 is merged as `b01436660bb398701aef135eeb3dd0265e383f25`; PR #192 targets `main` and is the remaining P0-A integration change. Its previous exact-head push Go [#50878086767](https://github.com/gitarman94/Euryphos/actions/runs/50878086767), PR Go [#50878094315](https://github.com/gitarman94/Euryphos/actions/runs/50878094315) and paired live NATS [#50878094063](https://github.com/gitarman94/Euryphos/actions/runs/50878094063) checks passed; the current docs-only correction does not change application source. This merge is an integration step for disposable alpha only, not production authorization. Do not require the host tests that depend on the deployment as a pre-merge condition.
+**Integration order:** The owner directed that the CI-green P0-A implementation be merged before owner-host deployment testing. PR #190 is merged as `b01436660bb398701aef135eeb3dd0265e383f25`; PR #192 is merged as `ac9dc419aca4eb577fabba177a8d456b46a95dcc`. The merged #192 source branch head was `cab0e433726fbc6137106346d9d468f0af6cba42`; the application/source checkpoint is `fb829a5a1760c7d841981454899b30e2b79f3f39`. The preceding code/test head passed exact-head push Go [#50878086767](https://github.com/gitarman94/Euryphos/actions/runs/50878086767), PR Go [#50878094315](https://github.com/gitarman94/Euryphos/actions/runs/50878094315) and paired live NATS [#50878094063](https://github.com/gitarman94/Euryphos/actions/runs/50878094063); the final commit `cab0e433` changed documentation only. Main-branch validation of merge commit `ac9dc419` must be checked before claiming main fully green. This merge is an integration step for disposable alpha only, not production authorization.
 
-**Current source:** Server PR [#192](https://github.com/gitarman94/Euryphos/pull/192), branch `p0a-installer-serialization`. The installer/source checkpoint used to build the candidate is `fb829a5a1760c7d841981454899b30e2b79f3f39`.
+**Current source:** Server `main` at merge commit `ac9dc419aca4eb577fabba177a8d456b46a95dcc`. The immutable installer/source checkpoint used to build the existing candidate is `fb829a5a1760c7d841981454899b30e2b79f3f39`.
 
 ## Intended topology
 
@@ -16,7 +16,7 @@
 
 The managed machines run Euryphos Agent separately. Each Agent opens an outbound authenticated WSS/TLS connection to the co-located NATS service. Five managed machines do not require five brokers, a separate NATS host, a NATS cluster, multiple Masters or a remote database.
 
-On the PR #192 alpha branch, Setup and the PKI helper already support the direct Agent-facing NATS WSS listener:
+On merged Server `main`, Setup and the PKI helper support the direct Agent-facing NATS WSS listener:
 - NATS native TLS for the local Master connection stays on `127.0.0.1:4222`.
 - Agent WSS binds directly to the selected local ingress IPv4 on TCP 443; TLS terminates in NATS.
 - Setup validates that the selected ingress IPv4 is assigned to a local interface, requires the NATS DNS/IP SAN identity and rejects a collision with the Master HTTPS listener.
@@ -28,7 +28,7 @@ The workstation Setup UI is a separate temporary loopback-only HTTPS service on 
 
 ## Implementation versus qualification
 
-The current PR #192 source includes direct WSS configuration and Setup validation for the selected ingress IP. Unit tests cover SAN validation, explicit IP:443 rendering, no wildcard bind and listener separation. The paired live Agent/NATS CI test exercises the NATS enrollment and certificate lifecycle using a loopback WSS test fixture; it does **not** prove that the real Setup-configured listener is reachable from a different physical/virtual host through the operator's DNS, firewall and routing.
+The merged PR #192 source includes direct WSS configuration and Setup validation for the selected ingress IP. Unit tests cover SAN validation, explicit IP:443 rendering, no wildcard bind and listener separation. The paired live Agent/NATS CI test exercises the NATS enrollment and certificate lifecycle using a loopback WSS test fixture; it does **not** prove that the real Setup-configured listener is reachable from a different physical/virtual host through the operator's DNS, firewall and routing.
 
 The owner alpha therefore needs to validate both:
 1. The one-server installation and local Master/SQLite/NATS activation/readiness path.

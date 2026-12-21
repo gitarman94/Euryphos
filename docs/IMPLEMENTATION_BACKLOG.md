@@ -14,17 +14,17 @@ Every task must state: **Next action**, **Missing**, **Dependencies/owner**, **R
 
 ## Owner-directed sequencing update — 2026-12-21
 
-Server PR #190 is merged to `main` as `b01436660bb398701aef135eeb3dd0265e383f25` after exact-head Go, supply-chain, OpenSSH hybrid/composite interoperability and paired live NATS checks passed. P0-A PR #192 now targets `main`; its application/source checkpoint is `fb829a5a1760c7d841981454899b30e2b79f3f39`. The previous exact-head PR #192 checks all passed: push Go [#50878086767](https://github.com/gitarman94/Euryphos/actions/runs/50878086767), PR Go [#50878094315](https://github.com/gitarman94/Euryphos/actions/runs/50878094315), paired live NATS [#50878094063](https://github.com/gitarman94/Euryphos/actions/runs/50878094063). The latest documentation correction does not change installer/runtime source; use the live PR for its current head/checks.
+Server PR #190 is merged to `main` as `b01436660bb398701aef135eeb3dd0265e383f25`; its exact-head Go, supply-chain, OpenSSH hybrid/composite and paired live NATS checks passed. P0-A PR #192 is merged to `main` as `ac9dc419aca4eb577fabba177a8d456b46a95dcc`; its source branch head was `cab0e433726fbc6137106346d9d468f0af6cba42`, with application/source checkpoint `fb829a5a1760c7d841981454899b30e2b79f3f39`. The immediately preceding code/test head `73932674dfb5f70c837529e7b79eaa6008f439a7` passed push Go [#50878086767](https://github.com/gitarman94/Euryphos/actions/runs/50878086767), PR Go [#50878094315](https://github.com/gitarman94/Euryphos/actions/runs/50878094315), paired live NATS [#50878094063](https://github.com/gitarman94/Euryphos/actions/runs/50878094063), supply chain, OpenSSH hybrid/composite and Debian 13/systemd Setup-over-SSH. The final commit `cab0e433` was documentation-only. Main-branch validation for merge commit `ac9dc419` is running; verify it before recording main as fully green.
 
-**Next action:** merge PR #192 into `main` once its current exact-head checks are green, then run the owner-directed alpha in [docs/ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md). The merge makes the integrated implementation available for deployment testing. Do not require #22/#53 host results or independent review before this integration merge; those are post-merge alpha and release/production gates. This is not production approval.
+**Next action:** owner-run the disposable P0-A alpha against merged `main`. First complete the actual workstation trust/restart/reconnect profile in Task 1.3, then the full-system Server install/activation/SELinux/reboot qualification in #22. Do not require these post-merge deployment tests as pre-merge conditions. This merged development increment is an alpha candidate, not production approval.
 
-The controlled alpha remains limited to the owner's Linux workstation and one disposable full Debian 13 systemd/SELinux-Enforcing Server. Complete the workstation trust/restart checks and Server activation/readiness under #22 first. Only after #22 is accepted, exercise external DNS/firewall/routing and one, then five, separate Agents against that same co-located NATS service under #53. Gate 0 remains open and Gate 1 blocked.
+Only after #22 is accepted, exercise external DNS/firewall/routing and one, then five, separate Agents against that same co-located NATS service under #53. Gate 0 remains open and Gate 1 blocked. Independent source review and runbook approval are after alpha and required before release/production.
 
 ---
 
 # 1. P0-A — Make the installer usable and qualify it
 
-PR #190 is already merged. Complete the integration merge of [PR #192](https://github.com/gitarman94/Euryphos/pull/192) after exact-head CI, then perform the owner-controlled alpha in dependency order. Do not start external Agent enrollment #53 before the full-system Server host/activation gate #22 passes. The PR #192 source implements the direct NATS WSS listener; #53 qualifies the real DNS/SAN, firewall/routing and separate-host Agent path. Issue #171 remains the broader cloud/distributed/HA profile workstream.
+PRs #190 and #192 are merged. The remaining immediate work is the owner-controlled P0-A alpha in dependency order: actual workstation trust/restart, one disposable full Debian 13 systemd/SELinux-Enforcing Server under #22, then external Agent qualification under #53. Do not start #53 before #22 passes. The merged source implements direct NATS WSS ingress; #53 qualifies the real DNS/SAN, firewall/routing and separate-host Agent path. Issue #171 remains the broader cloud/distributed/HA profile workstream.
 
 ## 1.1 Independent maintainer review of PR #190 and PR #192
 
@@ -42,7 +42,7 @@ The exact-source Setup candidate is [artifact 17453811376](https://github.com/gi
 
 **Acceptance evidence:** Independent GitHub reviews of the merged #190/#192 source SHAs, resolution of review findings, explicit release/production approval, and retained exact-head validation/candidate provenance.
 
-**Next:** Resume this review task after the first alpha test report.
+**Next:** Resume independent review of the merged #190/#192 source after the first alpha test report; complete before release/production.
 
 ## 1.2 Independent approval of the installer operator runbook
 
@@ -56,7 +56,7 @@ The exact-source Setup candidate is [artifact 17453811376](https://github.com/gi
 
 **Acceptance evidence:** Before production, explicit approval must be recorded on PR #192 and the runbook approval register updated with reviewer/date/commit/scope. Do not call this alpha candidate production-approved.
 
-**Next:** Owner-run alpha trust lifecycle on the intended Linux workstation, then the disposable full-system Server install.
+**Next:** Owner-run workstation trust/restart alpha, followed by full-system Server qualification #22.
 
 ## 1.3 Owner-workstation Setup trust and restart/reconnect
 
