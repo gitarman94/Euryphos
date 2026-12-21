@@ -92,15 +92,17 @@ The exact-source Setup candidate is [artifact 17453811376](https://github.com/gi
 
 **Acceptance evidence:** #22 records exact host/image/source SHA, completed matrix, SELinux Enforcing, all failure/recovery results and actual reboot/recovery. Independent maintainer reviews evidence. Container CI cannot close #22.
 
-**Next:** Implement/qualify the minimum public NATS WSS ingress under #171, then perform one separate-host Agent enrollment under #53. Full distributed/HA work in #171 is outside this first-client milestone.
+**Next:** After #22 host acceptance, qualify the direct NATS WSS listener already implemented in PR #192 from a separate Agent host under #53. Use one Server with co-located Master/SQLite/NATS; validate one Agent, then five Agents against that same broker. Full distributed/HA work in #171 is not a prerequisite.
 
 ## 1.5 Agent enrollment and public WSS qualification — issue #53
 
-**Next action:** Only after #22 passes and the minimum public WSS ingress slice of #171 is implemented, install one Agent on a separate disposable Linux host and verify external WSS ingress. Do not attempt a separate-host enrollment against today's loopback-only listener.
+**Next action:** After #22's Server activation/host gate passes, install one Agent on a separate disposable Linux host and prove direct outbound WSS to the NATS listener configured by Setup in PR #192. Then expand the same Server/NATS deployment to five separate Agents.
 
-**Missing:** No full-system Agent installer/package result. Server host acceptance alone does not prove external reachability, public DNS/firewall routing or enrollment.
+**Implemented:** The PR #192 branch provides direct WSS configuration: Setup supplies one NATS DNS SAN and loopback plus selected ingress IP SANs; the helper validates the ingress IP is assigned locally and that Master HTTPS does not claim the same IP:443; NATS binds WSS directly to that ingress IPv4:443 while native NATS TLS remains loopback-only. This is a single broker on the Server host, not a remote NATS node.
 
-**Dependencies/owner:** #22 closed with accepted full-system evidence; #171 public WSS TCP4/443 listener, DNS A/SAN, firewall/routing, hybrid TLS and recovery qualified; separate Agent test host; Agent installer/operator access.
+**Missing:** Real full-system Server install/activation, external DNS/firewall/routing and separate-host Agent package/enrollment qualification. Existing live Server/Agent CI uses a loopback WSS fixture and does not prove the production interface path.
+
+**Dependencies/owner:** #22 accepted full-system Server evidence; direct WSS code from PR #192; DNS A record and firewall/routing; separate Agent test host(s); Agent installer/operator access.
 
 **Validation:** Standard install with restricted one-time credential; Agent creates private key locally; Server assigns UUID/cert; outbound per-device NATS WSS/TLS TCP 443; per-device ACL; wrong/copied credential rejection; retry/duplicate/disconnect/restart/renewal/revocation recovery; no Agent SSH; no HTTPS enrollment route/client/fallback. Proxmox LXC and AWS/Azure Debian VM results are separate target classes.
 

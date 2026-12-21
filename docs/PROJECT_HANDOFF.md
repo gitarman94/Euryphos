@@ -22,9 +22,9 @@ Read [AGENTS.md](../AGENTS.md), this handoff and the [Implementation Backlog](IM
 
 Follow [docs/ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md) and the synchronized [Installer Operator Runbook](INSTALLER_OPERATOR_RUNBOOK.md).
 
-The supported alpha profile is one disposable full Debian 13 systemd VM or bare-metal host running Master + local SQLite + mandatory co-located NATS. Use the exact candidate from run #50835907829. Verify the owner workstation's temporary Setup-root trust lifecycle, then use OpenSSH 10.6+ with hybrid KEX `mlkem768x25519-sha256` and composite `ssh-mldsa44-ed25519` host/user signatures. Stop on ambiguous installer state and use Setup's exact-host read-only inspection/recovery path.
+The supported alpha starts with one disposable full Debian 13 systemd VM or bare-metal host running Master + local SQLite + mandatory co-located NATS. That same broker is intended to serve multiple remote Agents. The Setup code in #192 directly binds Agent WSS to the selected local IPv4:443; one NIC/IP is sufficient when Master HTTPS uses another port such as 8443. Use the exact candidate from run #50835907829. Verify the owner workstation's temporary Setup-root trust lifecycle and hybrid/composite SSH. After the Server activation/host gate passes, qualify external DNS/firewall/routing and enroll one Agent, then five Agents, against that same NATS service. See [the Alpha Test Plan](ALPHA_TEST_PLAN.md).
 
-Hosted container CI is not full-system host qualification. The alpha does not authorize production use.
+Hosted container CI does not prove full-system or separate-host reachability. Alpha use is not production authorization.
 
 ## Alpha boundaries and downstream work
 

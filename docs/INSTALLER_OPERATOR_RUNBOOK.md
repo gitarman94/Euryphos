@@ -21,7 +21,7 @@ PR #190 is open and Ready for review at head `443fc8659c7eff3df74da2082980db7d5c
 
 On current PR #192 head `fb829a5a`, push Go [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR Go [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live Agent/NATS lifecycle [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) all passed. Hosted CI covered Go tests/vet, supply-chain, hybrid/composite OpenSSH, seven installer-lock images, clean-source Setup build, Debian 13/systemd first install/readiness, Setup-over-SSH and SSH-loss/read-only recovery. These are hosted CI/container results only; the alpha plan now permits owner testing on a disposable host but does not qualify production. Independent review remains deferred as the owner directed.
 
-The first real-host test is **one full Debian 13 systemd VM or bare-metal Server**, with Master + local SQLite + co-located NATS. Do that server-only test first. A separate Agent/client is a later stage: the current NATS WSS listener is loopback-only, so an external endpoint cannot connect yet. The minimal public WSS ingress/DNS/SAN/TCP 443 work tracked in [#171](https://github.com/gitarman94/Euryphos/issues/171) must be implemented and qualified before the separate client stage under [#53](https://github.com/gitarman94/Euryphos/issues/53). Do not work around this by manually widening the listener or opening firewall ports.
+The first real-host test is **one full Debian 13 systemd VM or bare-metal Server**, with Master + local SQLite + co-located NATS. This is also the intended small-fleet topology: separate Agents connect outbound to the NATS WSS listener on that same Server; they do not need a separate broker host. The PR #192 alpha branch already implements the explicit local-interface WSS bind on TCP4/443. First pass the Server install/activation/readiness stage, then qualify the selected DNS, firewall/routing and remote Agent connection under [#53](https://github.com/gitarman94/Euryphos/issues/53). The branch's direct-ingress code is implemented; external host/network qualification remains outstanding. Do not hand-edit the generated NATS config or use a wildcard bind.
 
 ## 1. What the installer currently is
 
@@ -67,8 +67,8 @@ Example address plan (replace every documentation address/name):
 
 | Purpose | Example |
 |---|---|
-| Master HTTPS | `192.0.2.10:443` |
-| NATS WSS ingress | `192.0.2.11:443` |
+| Master HTTPS | `192.0.2.10:8443` |
+| NATS WSS ingress | `192.0.2.10:443` |
 | NATS DNS SAN / Agent URL | `nats.example.test` |
 | Server hostname | `master.example.test` |
 
@@ -431,9 +431,9 @@ External Agent WSS/TCP 443 enrollment is a dependent acceptance stage under Serv
 The Agent installer is maintained separately. Use one disposable Linux endpoint outside the Server VM so the test proves the actual external DNS, firewall and TCP443 path.
 
 
-**Current blocker — do not run the command below from a separate Agent host yet.** The currently implemented NATS WSS listener is loopback-only. It is not reachable from an external VM merely by assigning a DNS name or opening TCP 443. Implement and qualify the one-node public WSS ingress subset of Server issue [#171](https://github.com/gitarman94/Euryphos/issues/171) first: explicit TCP4 listener placement (port 443 where available), certificate DNS SAN and trust, firewall/routing, TLS 1.3 hybrid negotiation, health/readiness and failure recovery. Preserve loopback/internal service communication. The same design must work with one NIC and allow explicit client-facing IP selection when additional NICs exist. Do not hand-edit the generated NATS configuration to bypass Setup.
+**Direct ingress is implemented on the PR #192 alpha branch.** Setup's `configure-nats` operation validates the NATS server identity, requires the selected ingress IPv4 to be assigned to a local interface, rejects a Master HTTPS IP:port collision, and writes a direct NATS WSS listener on the selected ingress IPv4 at TCP 443. The native Master-to-NATS TLS listener remains on `127.0.0.1:4222`; do not expose it. NATS terminates WSS/TLS directly; no proxy or separate broker host is needed for this single-node profile.
 
-The one-client stage is therefore ordered after both full-system Server qualification [#22](https://github.com/gitarman94/Euryphos/issues/22) and the public-ingress prerequisite in [#171](https://github.com/gitarman94/Euryphos/issues/171). Issue [#53](https://github.com/gitarman94/Euryphos/issues/53) owns the separate-host Agent enrollment and end-to-end proof. This runbook's command is a template only until those prerequisites pass.
+**External reachability is still an acceptance test.** A separate Agent host must resolve the NATS DNS SAN to the intended ingress, reach TCP4/443 through the actual network/firewall path, and complete TLS 1.3 hybrid WSS plus NATS-only bootstrap. The direct bind/render path has source-level tests, but the paired live CI broker fixture binds its WSS listener to loopback; it is not a substitute for the separate-host test under Server [#53](https://github.com/gitarman94/Euryphos/issues/53), after the Server activation/host gate [#22](https://github.com/gitarman94/Euryphos/issues/22). Issue [#171](https://github.com/gitarman94/Euryphos/issues/171) remains the wider deployment-profile/scale-out workstream, not a requirement to install a separate NATS server for the first five Agents.
 
 Current Agent README install form (development/testing only; confirm #173 configuration cleanup before final release):
 
@@ -513,8 +513,8 @@ Current state:
 
 - Independent review of #190 then #192 and explicit runbook approval remain merge/release/production gates. They do not block the owner-directed disposable alpha.
 - Full-system host evidence under issue #22 is required before production qualification.
-- Public external NATS WSS ingress (TCP4/TCP 443, DNS/SAN, routing/firewall and one-NIC behavior) remains under #171. Current WSS binds loopback; do not manually widen it.
-- Separate-host Agent enrollment #53 remains blocked until #22 and the public WSS ingress slice are complete.
+- The PR #192 branch already implements explicit NATS WSS bind to a selected local ingress IPv4:443, with native NATS TCP/TLS remaining loopback-only. DNS, routing/firewall, one-NIC layout and separate-host Agent connectivity still require owner qualification under #53 after #22.
+- Separate-host Agent enrollment #53 remains a real-host/package/network qualification gate; it does not require another NATS server or a cluster.
 - Gate 0 remains open; Gate 1 remains blocked. No production readiness, external Agent reachability, multi-node/HA support or PQC Gate 0 closure is implied.
 
 **Current known limits:** No owner-workstation alpha result or owner full-system host result has been recorded yet. Hosted Debian 13/systemd container CI is useful automation evidence but is not the full-system VM/bare-metal test. Production execution is not authorized.
@@ -528,8 +528,8 @@ Current state:
 | Owner workstation alpha | Browser trust import/removal, fingerprint, Setup restart/reconnect | **PENDING — ALPHA** | Owner test; record results. |
 | Full Debian 13/systemd Server | Full-system VM/bare metal, SELinux Enforcing, activation/failure/rollback/interruption and reboot/recovery | **PENDING — ISSUE #22** | Hosted container CI is not a substitute. |
 | Independent review and production runbook approval | Review #190 then #192; approve exact source/runbook for production use | **DEFERRED UNTIL AFTER ALPHA** | No independent review submitted. |
-| Public single-node WSS ingress | TCP4/TCP 443, DNS/SAN, hybrid TLS, firewall/routing, one-NIC and optional multi-NIC behavior | **BLOCKED — ISSUE #171** | Current WSS listener is loopback-only. |
-| One external Agent | Separate Linux endpoint, NATS-only bootstrap, per-device identity/ACL, reconnect and no HTTP/SSH fallback | **BLOCKED — ISSUE #53** | Depends on #22 and public WSS ingress #171. |
+| Direct NATS WSS configuration | Source binds selected local ingress IPv4:443; native NATS TLS remains loopback; identity SAN and IP:port separation are validated | **IMPLEMENTED — PR #192** | `internal/natsconfig` direct-ingress renderer; Setup configure/activation path; unit tests. |
+| External Agent connectivity | DNS, firewall/routing, separate-host TLS 1.3 hybrid WSS and NATS-only bootstrap | **PENDING — ISSUE #53** | Must be exercised after #22 Server activation/host acceptance. One NATS service can serve multiple Agents. |
 
 ## 10.1 First-install CRL bootstrap — security boundary
 
