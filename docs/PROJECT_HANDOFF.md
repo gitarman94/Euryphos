@@ -28,7 +28,7 @@ Hosted container CI does not prove full-system or separate-host reachability. Al
 
 ## Alpha boundaries and downstream work
 
-- No separate Agent in this alpha. The current NATS WSS listener is loopback-only. Implement and qualify minimum public WSS ingress on TCP4/443, DNS/SAN, firewall/routing and one-NIC behavior under [issue #171](https://github.com/gitarman94/Euryphos/issues/171) before separate-host Agent enrollment [issue #53](https://github.com/gitarman94/Euryphos/issues/53).
+- One Server is the intended small-fleet layout: Master + local SQLite + one co-located NATS service. PR #192 already implements direct Agent WSS binding to a selected local IPv4:443; native NATS TLS remains on loopback. One NIC/IP is sufficient when Master HTTPS uses another port (for example 8443). External DNS/firewall/routing and separate-host Agent qualification remain under #53 after #22. Test one Agent, then five, against the same broker. No separate NATS host/cluster is needed for this profile; multi-node/HA remains under #171.
 - Issue [#22](https://github.com/gitarman94/Euryphos/issues/22) remains open for full-system Debian 13/systemd + SELinux-Enforcing install, activation, failure/rollback/interruption and reboot/recovery.
 - Independent review of #190 then #192 and explicit production runbook approval are deferred until after the first alpha feedback cycle.
 - PQC Gate 0 remains open and Gate 1 blocked. Do not claim production readiness, external Agent connectivity, multi-node/HA support, FIPS/NIST/FedRAMP/CNSA claims or million-endpoint capacity.
