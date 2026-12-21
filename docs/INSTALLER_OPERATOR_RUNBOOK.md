@@ -496,9 +496,8 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 
 Current state:
 - PR #190 is open, Ready for review, unmerged at `443fc8659c7eff3df74da2082980db7d5caf6385`.
-- PR #192 is open/draft, unmerged, branch `p0a-installer-serialization`; current documentation head is `3bdb232ad875788d01026a1571e473debe919fd8`, and the validated installer/source head is `fb829a5a1760c7d841981454899b30e2b79f3f39`.
+- PR #192 is open/draft, unmerged, branch `p0a-installer-serialization`, and synchronized with the current PR #190 base. The validated installer/source head is `fb829a5a1760c7d841981454899b30e2b79f3f39`.
 - Installer source-head push [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live NATS [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) passed.
-- Documentation-head push validation is running in [#50847523302](https://github.com/gitarman94/Euryphos/actions/runs/50847523302). Do not treat that new docs head as fully green until it completes successfully.
 - Exact-source Setup test candidate: PR workflow [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), artifact [17453811376](https://github.com/gitarman94/Euryphos/actions/runs/50835907829/artifacts/17453811376). It is source-pinned to `fb829a5a1760c7d841981454899b30e2b79f3f39`; archive digest and internal checksum instructions are recorded above.
 - The controlled owner sequence is in [docs/ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md). First target is one full Debian 13 systemd VM or bare-metal host with Master + local SQLite + mandatory co-located NATS, no separate Agent.
 
@@ -526,7 +525,6 @@ Current state:
 |---|---|---|---|
 | Source-pinned Setup candidate | Exact source pin, clean build, internal checksums, formats, Linux help | **PASS — UNSIGNED ALPHA CANDIDATE** | PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), artifact [17453811376](https://github.com/gitarman94/Euryphos/actions/runs/50835907829/artifacts/17453811376); source `fb829a5`; archive digest `sha256:b8b8d9e61b302f22e84f5f0b6c2dd093bd7cce6bd540f145c5d42cb2066582cc`. |
 | Installer source-head automation | Go/vet, supply chain, hybrid/composite SSH, minimal-image matrix, Debian 13/systemd, Setup-over-SSH and SSH-loss recovery | **PASS — HOSTED CI** | Push [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), NATS [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796). |
-| Documentation-head validation | Exact current documentation branch-head workflow | **RUNNING** | Push [#50847523302](https://github.com/gitarman94/Euryphos/actions/runs/50847523302). |
 | Owner workstation alpha | Browser trust import/removal, fingerprint, Setup restart/reconnect | **PENDING — ALPHA** | Owner test; record results. |
 | Full Debian 13/systemd Server | Full-system VM/bare metal, SELinux Enforcing, activation/failure/rollback/interruption and reboot/recovery | **PENDING — ISSUE #22** | Hosted container CI is not a substitute. |
 | Independent review and production runbook approval | Review #190 then #192; approve exact source/runbook for production use | **DEFERRED UNTIL AFTER ALPHA** | No independent review submitted. |
