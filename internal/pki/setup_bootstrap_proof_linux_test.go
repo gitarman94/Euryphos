@@ -46,19 +46,20 @@ func TestSetupBootstrapProofIsRootOwnedScopedHashedAndSingleUse(t *testing.T) {
 	if strings.Contains(string(data), proof.Token) || !strings.Contains(string(data), "token_sha256") {
 		t.Fatal("runtime proof must contain only the token digest, never the bearer token")
 	}
-	dirInfo, err := os.Stat(directory)
-	if err != nil {
+	var dirStat unix.Stat_t
+	if err := unix.Lstat(directory, &dirStat); err != nil {
 		t.Fatal(err)
 	}
-	if stat, ok := dirInfo.Sys().(*unix.Stat_t); !ok || stat.Uid != uid || stat.Gid != gid || stat.Mode&07777 != 0710 {
-		t.Fatalf("proof directory ownership/mode is not restricted: %+v", dirInfo.Sys())
+	if dirStat.Mode&unix.S_IFMT != unix.S_IFDIR || dirStat.Uid != uid || dirStat.Gid != gid || dirStat.Mode&07777 != 0710 {
+		t.Fatalf("proof directory ownership/mode is not restricted: got uid=%d gid=%d mode=%#o; want uid=%d gid=%d mode=%#o",
+			dirStat.Uid, dirStat.Gid, dirStat.Mode&07777, uid, gid, uint32(0710))
 	}
-	fileInfo, err := os.Stat(filepath.Join(directory, name))
-	if err != nil {
+	var fileStat unix.Stat_t
+	if err := unix.Lstat(filepath.Join(directory, name), &fileStat); err != nil {
 		t.Fatal(err)
 	}
-	if stat, ok := fileInfo.Sys().(*unix.Stat_t); !ok || stat.Uid != uid || stat.Gid != gid || stat.Mode&07777 != 0640 || stat.Nlink != 1 {
-		t.Fatalf("proof file ownership/mode/link count is unsafe: %+v", fileInfo.Sys())
+	if fileStat.Mode&unix.S_IFMT != unix.S_IFREG || fileStat.Uid != uid || fileStat.Gid != gid || fileStat.Mode&07777 != 0640 || fileStat.Nlink != 1 {
+		t.Fatalf("proof file ownership/mode/link count is unsafe: %+v", fileStat)
 	}
 	if err := ConsumeSetupBootstrapProofAt(directory, uid, gid, proof.Token,
 		proof.OperationID, proof.TargetHost, proof.HostKeyFingerprint, now.Add(time.Second)); err != nil {

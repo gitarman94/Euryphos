@@ -39,6 +39,7 @@ type setupApp struct {
 	installed      bool
 	adminCreated   bool
 	lastError      string
+	deploymentIdentity *setupDeploymentIdentity
 	logs           []string
 	journal        *setupJournalStore
 	renewalJournal *setupPKIRenewalJournalStore
@@ -49,6 +50,7 @@ type setupApp struct {
 	operationID    string
 	releaseVerifier *setupReleaseVerifier
 	handoff         *setupHandoffState
+	bootstrapCRLAudit *setupPKIBootstrapCRLAuditState
 }
 
 var setupAdminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{3,64}$")
@@ -200,12 +202,19 @@ func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+type setupDeploymentIdentity struct {
+	DeploymentID string `json:"deployment_id"`
+	MasterNodeID string `json:"master_node_id"`
+	Profile string `json:"profile"`
+}
+
 type setupStatus struct {
 	Target          targetState      `json:"target"`
 	Connected       bool             `json:"connected"`
 	Installing      bool             `json:"installing"`
 	Installed       bool             `json:"installed"`
 	AdminCreated    bool             `json:"admin_created"`
+	DeploymentIdentity *setupDeploymentIdentity `json:"deployment_identity,omitempty"`
 	LastError       string           `json:"last_error"`
 	Logs            []string         `json:"logs"`
 	Operations      []setupOperation `json:"operations"`
@@ -356,6 +365,7 @@ func (a *setupApp) inspectDeployment(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 
 	manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
+	a.markTargetDisconnectedOnTimeout(target, err)
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
@@ -408,6 +418,7 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 	a.mu.Unlock()
 
 	manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
+	a.markTargetDisconnectedOnTimeout(target, err)
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
@@ -422,6 +433,7 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 	}
 	a.appendLog("Inspecting the live Master service, installed release, storage and HTTP health over the verified SSH connection; database checks follow the validated manifest backend.")
 	liveInspection, err := inspectRemoteExistingDeployment(client, useSudo, useSQLite)
+	a.markTargetDisconnectedOnTimeout(target, err)
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
@@ -451,6 +463,23 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 }
 
 // createPlan creates a new installation plan from the submitted settings.
+// initialInstallPlanActions describes the complete first-install sequence. NATS is
+// mandatory: its service identity and Master mTLS activation must pass before
+// Setup allows the first primary administrator to be created.
+func initialInstallPlanActions(mirrorAction, packageAction, sourceSHA, architecture, managementHTTPSListen string) []string {
+	return []string{
+		"Use the already verified SSH host identity and the connected root/non-interactive-sudo account.",
+		mirrorAction,
+		packageAction,
+		"Download the Euryphos source archive at commit "+sourceSHA+" and build the Linux "+architecture+" Master binary.",
+		"Bind Master HTTPS to "+managementHTTPSListen+" and install the systemd service with protected server configuration on this host.",
+		"Initialize or preserve the local SQLite database and create/preserve the Master deployment manifest.",
+		"Install the required pinned NATS Server v2.15.3 runtime and systemd unit, leaving the broker stopped/disabled until its service identity and protected TLS configuration are ready.",
+		"Start or restart the Master service and verify the local API health endpoint over certificate-verified HTTPS on its configured server name and port.",
+		"Continue the required Setup PKI workflow: provision the NATS server and Master client identities, configure and fingerprint-activate NATS, then fingerprint-activate the Master mTLS client. The deployment is not Ready before both probes pass.",
+		"Create the first primary administrator only after the required NATS/Master mTLS readiness gate succeeds; Setup keeps bootstrap locked until then.",
+	}
+}
 func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Profile string `json:"profile"`
@@ -480,6 +509,11 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a supported remote Linux host first"})
 		return
 	}
+	if hasUnresolvedInitialInstallInspection(a.journal.list(), target.state) {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "this target has an interrupted first-install operation. Reconnect to the exact SSH host, port, account and verified fingerprint; inspect its outcome in Recent Setup operations before creating any new plan."})
+		return
+	}
 	if target.state.ExistingInstallation {
 		a.mu.Unlock()
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "an Euryphos installation already exists on this host; the clean-install path will not overwrite it"})
@@ -490,8 +524,58 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "an installation is already in progress"})
 		return
 	}
+	previousPlan := a.plan
 	a.plan = nil
 	a.mu.Unlock()
+
+	// A clean-install target must have no Euryphos footprint at all. The
+	// connection-time marker intentionally covers only obvious complete installs;
+	// this read-only inventory also catches partial NATS/config/data/service state.
+	artifacts, inspectionErr := a.inspectInitialInstallArtifacts(target)
+	if inspectionErr != nil || len(artifacts) != 0 {
+		reason := "The clean-install artifact inventory could not be verified. The reviewed plan was consumed; read-only inspection is required."
+		if len(artifacts) != 0 {
+			reason = "The clean-install artifact inventory found existing or partial Euryphos artifacts: " +
+				strings.Join(artifacts, ", ") + ". The reviewed plan was consumed; read-only inspection is required."
+		}
+		inspectionID := ""
+		if previousPlan != nil && previousPlan.targetRef == target {
+			if err := a.quarantineInitialInstallPlan(previousPlan, reason); err != nil {
+				writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "the target is not proven clean and Setup could not durably quarantine the previous plan; no installation was started"})
+				return
+			}
+			inspectionID = previousPlan.ID
+		} else {
+			inspection, operationErr := newInitialInstallInspectionOperation(target.state, artifacts)
+			if operationErr != nil {
+				writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not create a durable target-inspection record; no installation plan was created"})
+				return
+			}
+			if err := a.journal.upsert(inspection); err != nil {
+				writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "the target is not proven clean and Setup could not persist the required inspection record; no installation plan was created"})
+				return
+			}
+			inspectionID = inspection.ID
+		}
+		if inspectionErr != nil {
+			a.setError(inspectionErr)
+			writeSetup(w, http.StatusBadGateway, apiResponse{
+				"error": "could not prove that the remote target is clean; a read-only inspection operation was recorded. Reconnect to the exact SSH target and inspect its outcome before retrying.",
+				"operation_id": inspectionID,
+				"inspection_required": true,
+			})
+			return
+		}
+		a.appendLog(reason + " The existing operation was recorded for read-only inspection.")
+		writeSetup(w, http.StatusConflict, apiResponse{
+			"error": "the target contains existing or partial Euryphos artifacts. Clean installation is blocked; use the recorded read-only inspection before creating another plan.",
+			"disposition": "existing_or_partial",
+			"operation_id": inspectionID,
+			"inspection_required": true,
+			"artifacts": artifacts,
+		})
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
@@ -557,16 +641,7 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		InstallerSHA256: hex.EncodeToString(installerHash[:]),
 		ManagementHTTPSListen: managementHTTPSListen,
 		Target: refreshed,
-		Actions: []string{
-			"Use the already verified SSH host identity and the connected root/non-interactive-sudo account.",
-			mirrorAction,
-			packageAction,
-			"Download the Euryphos source archive at commit "+sha+" and build the Linux "+refreshed.Architecture+" Master binary.",
-			"Bind Master HTTPS to "+managementHTTPSListen+" and install the systemd service with protected server configuration on this host.",
-			"Initialize or preserve the local SQLite database and create/preserve the Master deployment manifest.",
-			"Start or restart the Master service and verify the local API health endpoint over certificate-verified HTTPS on its configured server name and port.",
-			"Return to Setup to create the first primary administrator through the SSH-protected localhost bootstrap endpoint.",
-		},
+		Actions: initialInstallPlanActions(mirrorAction, packageAction, sha, refreshed.Architecture, managementHTTPSListen),
 		targetRef: target,
 		installer: append([]byte(nil), script...),
 	}
@@ -674,6 +749,39 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 	refreshed.HTTPSPortAvailable = true
 	if err := validateBasicInstallTarget(refreshed); err != nil {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+
+	// Re-inventory immediately before recording approval or making any remote
+	// change. Planning-time cleanliness is not durable: another process or an
+	// interrupted prior attempt may have created artifacts since the plan review.
+	artifacts, inspectionErr := a.inspectInitialInstallArtifacts(target)
+	if inspectionErr != nil || len(artifacts) != 0 {
+		reason := "The target's clean-install state could not be proven immediately before execution. The reviewed plan was consumed and read-only inspection is required."
+		if len(artifacts) != 0 {
+			reason = "The target contains existing or partial Euryphos artifacts immediately before execution. The reviewed plan was consumed and read-only inspection is required."
+		}
+		if quarantineErr := a.quarantineInitialInstallPlan(plan, reason); quarantineErr != nil {
+			writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the target cleanliness check failed and Setup could not persist the inspection quarantine; no remote installation command was started. Preserve the host and inspect the Setup journal."})
+			return
+		}
+		if inspectionErr != nil {
+			a.setError(inspectionErr)
+			writeSetup(w, http.StatusBadGateway, apiResponse{
+				"error": reason,
+				"operation_id": plan.ID,
+				"inspection_required": true,
+			})
+			return
+		}
+		a.appendLog(reason + " Artifacts: " + strings.Join(artifacts, ", ") + ".")
+		writeSetup(w, http.StatusConflict, apiResponse{
+			"error": reason,
+			"disposition": "existing_or_partial",
+			"operation_id": plan.ID,
+			"inspection_required": true,
+			"artifacts": artifacts,
+		})
 		return
 	}
 
@@ -903,6 +1011,33 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 		})
 		return
 	}
+	// Read the installer-generated deployment/node UUIDs from the fixed-path,
+	// root-owned and validated manifest before exposing the PKI controls.
+	manifest, manifestErr := inspectRemoteDeploymentManifest(plan.targetRef.client, plan.targetRef.useSudo)
+	if manifestErr == nil {
+		master, ok := setupManifestMasterNode(manifest)
+		if !ok || manifest.Profile != "single-node-sqlite" {
+			manifestErr = errors.New("the installed manifest does not describe the supported single-node Master profile")
+		} else if _, ok := setupManifestComponent(master, "database"); !ok {
+			manifestErr = errors.New("the installed deployment manifest does not declare the embedded SQLite component")
+		}
+	}
+	a.markTargetDisconnectedOnTimeout(plan.targetRef, manifestErr)
+	if manifestErr != nil {
+		a.setError(fmt.Errorf("base installation completed, but Setup could not validate the generated deployment/node identities; do not continue to PKI or retry installation until the remote manifest is inspected: %w", manifestErr))
+		a.appendLog("The base installer completed, but manifest identity verification failed. Setup is blocking further first-run steps pending inspection.")
+		_ = a.updateOperation(plan.ID, func(op *setupOperation) error {
+			op.Status = setupOperationNeedsInspection
+			op.RequiresInspection = true
+			op.LastError = "The base installer completed, but the generated deployment manifest could not be validated."
+			return nil
+		})
+		return
+	}
+	a.mu.Lock()
+	a.deploymentIdentity = &setupDeploymentIdentity{DeploymentID: manifest.DeploymentID, MasterNodeID: manifest.MasterNodeID, Profile: manifest.Profile}
+	a.mu.Unlock()
+	a.appendLog(fmt.Sprintf("Verified generated deployment ID %s and Master node ID %s from the protected deployment manifest.", manifest.DeploymentID, manifest.MasterNodeID))
 	now := time.Now().UTC()
 	if err := a.updateOperation(plan.ID, func(op *setupOperation) error {
 		op.Status = setupOperationInstalled
@@ -916,6 +1051,12 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 	}
 	a.mu.Lock()
 	a.installed = true
+	// The fresh-install target was not an existing deployment when Setup first
+	// connected. Only after the protected manifest has been validated may the
+	// PKI/NATS workflow treat this same verified target as installed.
+	if a.target != nil && a.target == plan.targetRef {
+		a.target.state.ExistingInstallation = true
+	}
 	a.mu.Unlock()
 	a.appendLog("Initial Euryphos Master installation completed. The Master deployment manifest was created on the remote host.")
 }
@@ -1114,6 +1255,7 @@ func (a *setupApp) statusSnapshot() setupStatus {
 	defer a.mu.Unlock()
 	snapshot := setupStatus{
 		Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated,
+		DeploymentIdentity: a.deploymentIdentity,
 		LastError: a.lastError, Logs: append([]string(nil), a.logs...),
 		Operations: []setupOperation{}, JournalAvailable: a.journal != nil, JournalError: a.journalError, Handoff: a.handoff,
 	}

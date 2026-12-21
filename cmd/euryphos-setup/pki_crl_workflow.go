@@ -37,6 +37,23 @@ func (a *setupApp) ensurePKICRL(w http.ResponseWriter,r *http.Request) {
 	before,err:=a.fetchRemotePKIInventory(client,useSudo)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
 	if before.CRLStatus=="current" {
+		a.mu.Lock()
+		pendingBootstrapAudit := a.bootstrapCRLAudit
+		a.mu.Unlock()
+		if pendingBootstrapAudit != nil && pendingBootstrapAudit.TargetHost == state.Host &&
+			pendingBootstrapAudit.HostKey == state.Fingerprint && pendingBootstrapAudit.ExpiresAt.After(time.Now().UTC()) {
+			reconciled, auditErr := setupPKICRLAuditEvent(
+				pendingBootstrapAudit.OperationID, "reconciled", "crl.initialization",
+				state.Host, state.Fingerprint, "0", before.CRLNumber, "success", time.Now().UTC(),
+			)
+			if auditErr == nil {
+				auditErr = a.submitSetupPKICRLAudit(client, useSudo, state, reconciled)
+			}
+			if auditErr != nil {
+				writeSetupPKIError(w, http.StatusServiceUnavailable, errors.New("the initial CRL is current, but its pending central audit receipt could not be reconciled: "+auditErr.Error()))
+				return
+			}
+		}
 		writeSetupPKIJSON(w,http.StatusOK,map[string]any{"status":"current","changed":false,
 			"number":before.CRLNumber,"next_update":before.CRLNextUpdate,"revoked_count":before.CRLRevokedCount})
 		return
@@ -45,7 +62,17 @@ func (a *setupApp) ensurePKICRL(w http.ResponseWriter,r *http.Request) {
 		writeSetupPKIError(w,http.StatusConflict,errors.New("CRL is invalid or unavailable; automatic initialization/refresh is blocked"))
 		return
 	}
-	operationID,err:=newSetupPKIAuditOperationID()
+	a.mu.Lock()
+	pendingBootstrapAudit := a.bootstrapCRLAudit
+	a.mu.Unlock()
+	var operationID string
+	if pendingBootstrapAudit != nil && pendingBootstrapAudit.TargetHost == state.Host &&
+		pendingBootstrapAudit.HostKey == state.Fingerprint && pendingBootstrapAudit.ExpiresAt.After(time.Now().UTC()) {
+		operationID = pendingBootstrapAudit.OperationID
+	} else {
+		operationID,err = newSetupPKIAuditOperationID()
+		if err != nil { writeSetupPKIError(w,http.StatusInternalServerError,err); return }
+	}
 	if err!=nil { writeSetupPKIError(w,http.StatusInternalServerError,err); return }
 	auditAction:="crl.initialization"
 	priorNumber:=before.CRLNumber
@@ -54,39 +81,42 @@ func (a *setupApp) ensurePKICRL(w http.ResponseWriter,r *http.Request) {
 	started:=time.Now().UTC()
 	startAudit,err:=setupPKICRLAuditEvent(operationID,"started",auditAction,state.Host,state.Fingerprint,priorNumber,"","started",started)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadRequest,err); return }
-	if _,err:=a.submitMaintenancePKIAudit(startAudit); err!=nil {
+	if pendingBootstrapAudit != nil && pendingBootstrapAudit.OperationID == operationID && auditAction == "crl.initialization" {
+		startAudit = pendingBootstrapAudit.StartedEvent
+	}
+	if err:=a.submitSetupPKICRLAudit(client,useSudo,state,startAudit); err!=nil {
 		writeSetupPKIError(w,http.StatusServiceUnavailable,errors.New("central Maintenance audit did not accept the start receipt; CRL initialization or refresh was not started"))
 		return
 	}
 	output,err:=runSetupPKIHelper(client,"ensure-crl",useSudo,[]byte("{}"),16<<10)
 	if err!=nil {
 		unknownEvent,_:=setupPKICRLAuditEvent(operationID,"result",auditAction,state.Host,state.Fingerprint,priorNumber,"","unknown",time.Now().UTC())
-		_,_ = a.submitMaintenancePKIAudit(unknownEvent)
+		_ = a.submitSetupPKICRLAudit(client,useSudo,state,unknownEvent)
 		writeSetupPKIError(w,http.StatusBadGateway,errors.New("CRL helper outcome is uncertain; inspect the target CRL; the central audit retains the accepted start receipt"))
 		return
 	}
 	var receipt setupPKICRLMetadata
 	decoder:=json.NewDecoder(bytes.NewReader(output)); decoder.DisallowUnknownFields()
 	if err:=decoder.Decode(&receipt); err!=nil {
-		unknownEvent,_:=setupPKICRLAuditEvent(operationID,"result",auditAction,state.Host,state.Fingerprint,priorNumber,"","unknown",time.Now().UTC()); _,_ = a.submitMaintenancePKIAudit(unknownEvent)
+		unknownEvent,_:=setupPKICRLAuditEvent(operationID,"result",auditAction,state.Host,state.Fingerprint,priorNumber,"","unknown",time.Now().UTC()); _ = a.submitSetupPKICRLAudit(client,useSudo,state,unknownEvent)
 		writeSetupPKIError(w,http.StatusBadGateway,errors.New("remote CRL helper returned invalid metadata; central audit retains the accepted start receipt")); return
 	}
 	if err:=decoder.Decode(new(any)); err!=io.EOF {
-		unknownEvent,_:=setupPKICRLAuditEvent(operationID,"result",auditAction,state.Host,state.Fingerprint,priorNumber,"","unknown",time.Now().UTC()); _,_ = a.submitMaintenancePKIAudit(unknownEvent)
+		unknownEvent,_:=setupPKICRLAuditEvent(operationID,"result",auditAction,state.Host,state.Fingerprint,priorNumber,"","unknown",time.Now().UTC()); _ = a.submitSetupPKICRLAudit(client,useSudo,state,unknownEvent)
 		writeSetupPKIError(w,http.StatusBadGateway,errors.New("remote CRL helper returned trailing metadata; central audit retains the accepted start receipt")); return
 	}
 	after,err:=a.fetchRemotePKIInventory(client,useSudo)
 	if err!=nil {
-		unknownEvent,_:=setupPKICRLAuditEvent(operationID,"result",auditAction,state.Host,state.Fingerprint,priorNumber,"","unknown",time.Now().UTC()); _,_ = a.submitMaintenancePKIAudit(unknownEvent)
+		unknownEvent,_:=setupPKICRLAuditEvent(operationID,"result",auditAction,state.Host,state.Fingerprint,priorNumber,"","unknown",time.Now().UTC()); _ = a.submitSetupPKICRLAudit(client,useSudo,state,unknownEvent)
 		writeSetupPKIError(w,http.StatusBadGateway,errors.New("CRL helper completed but post-operation inventory is unavailable; inspect the target; central audit retains the accepted start receipt")); return
 	}
 	if err:=validateSetupPKICRLRefresh(before,after,receipt,time.Now().UTC()); err!=nil {
-		unknownEvent,_:=setupPKICRLAuditEvent(operationID,"result",auditAction,state.Host,state.Fingerprint,priorNumber,"","unknown",time.Now().UTC()); _,_ = a.submitMaintenancePKIAudit(unknownEvent)
+		unknownEvent,_:=setupPKICRLAuditEvent(operationID,"result",auditAction,state.Host,state.Fingerprint,priorNumber,"","unknown",time.Now().UTC()); _ = a.submitSetupPKICRLAudit(client,useSudo,state,unknownEvent)
 		writeSetupPKIError(w,http.StatusBadGateway,errors.New("CRL helper result could not be verified: "+err.Error()+"; central audit retains the accepted start receipt")); return
 	}
 	resultAudit,err:=setupPKICRLAuditEvent(operationID,"result",auditAction,state.Host,state.Fingerprint,priorNumber,receipt.Number,"success",time.Now().UTC())
 	if err!=nil { writeSetupPKIError(w,http.StatusInternalServerError,err); return }
-	if _,err:=a.submitMaintenancePKIAudit(resultAudit); err!=nil {
+	if err:=a.submitSetupPKICRLAudit(client,useSudo,state,resultAudit); err!=nil {
 		writeSetupPKIError(w,http.StatusServiceUnavailable,errors.New("CRL change was verified, but the central Maintenance result receipt is pending"))
 		return
 	}

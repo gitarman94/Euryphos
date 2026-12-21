@@ -35,6 +35,102 @@ func journalTestPlan() *setupPlan {
 
 func testTime() time.Time { return time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC) }
 
+func TestSetupJournalPersistsInspectionOnlyFirstInstallRecovery(t *testing.T) {
+	configDir := t.TempDir()
+	store, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("open journal: %v", err)
+	}
+	target := journalTestPlan().Target
+	operation, err := newInitialInstallInspectionOperation(target, []string{"nats_data"})
+	if err != nil {
+		t.Fatalf("create inspection-only operation: %v", err)
+	}
+	if err := store.upsert(operation); err != nil {
+		t.Fatalf("persist inspection-only operation: %v", err)
+	}
+	if !hasUnresolvedInitialInstallInspection(store.list(), target) {
+		t.Fatal("inspection-only operation must block another clean-install plan")
+	}
+
+	reloaded, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("reload inspection-only journal: %v", err)
+	}
+	items := reloaded.list()
+	if len(items) != 1 || items[0].ID != operation.ID ||
+		items[0].Kind != "initial_install_inspection" ||
+		items[0].Status != setupOperationNeedsInspection ||
+		!items[0].RequiresInspection || items[0].PlanDigest != "" ||
+		items[0].SourceCommit != "" || items[0].InstallerSHA256 != "" {
+		t.Fatalf("reloaded inspection-only record is invalid: %+v", items)
+	}
+	if err := reloaded.update(operation.ID, func(current *setupOperation) error {
+		current.Status = setupOperationInspectedClean
+		current.RequiresInspection = false
+		current.LastError = ""
+		return nil
+	}); err != nil {
+		t.Fatalf("persist clean inspection disposition: %v", err)
+	}
+	reloadedAgain, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("reload clean inspection disposition: %v", err)
+	}
+	items = reloadedAgain.list()
+	if len(items) != 1 || items[0].Status != setupOperationInspectedClean ||
+		items[0].RequiresInspection || hasUnresolvedInitialInstallInspection(items, target) {
+		t.Fatalf("clean inspection disposition did not survive restart: %+v", items)
+	}
+}
+
+func TestSetupJournalAllowsCleanInspectionAfterInstalledOperationRestart(t *testing.T) {
+	configDir := t.TempDir()
+	store, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation, err := newInitialInstallInspectionOperation(journalTestPlan().Target, []string{"install_root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	installedAt := testTime()
+	operation.Status = setupOperationInstalled
+	operation.RequiresInspection = false
+	operation.LastError = ""
+	operation.InstalledAt = &installedAt
+	if err := store.upsert(operation); err != nil {
+		t.Fatalf("persist previously verified installation: %v", err)
+	}
+
+	restarted, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("restart Setup journal: %v", err)
+	}
+	items := restarted.list()
+	if len(items) != 1 || items[0].Status != setupOperationInterrupted ||
+		!items[0].RequiresInspection || items[0].InstalledAt == nil {
+		t.Fatalf("restart did not preserve historical installed state while requiring inspection: %+v", items)
+	}
+	if err := restarted.update(operation.ID, func(current *setupOperation) error {
+		current.Status = setupOperationInspectedClean
+		current.RequiresInspection = false
+		current.LastError = ""
+		return nil
+	}); err != nil {
+		t.Fatalf("persist clean inspection after installation removal: %v", err)
+	}
+	reloaded, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("reload clean inspection journal: %v", err)
+	}
+	items = reloaded.list()
+	if len(items) != 1 || items[0].Status != setupOperationInspectedClean ||
+		items[0].RequiresInspection || items[0].InstalledAt == nil {
+		t.Fatalf("clean inspection should preserve historical InstalledAt without retaining an inspection block: %+v", items)
+	}
+}
+
 func TestSetupJournalPersistsOperationAndRestrictsPermissions(t *testing.T) {
 	store, err := openSetupJournalStoreAt(t.TempDir())
 	if err != nil {

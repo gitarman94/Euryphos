@@ -35,6 +35,19 @@ func TestParseExistingLiveInspectionOutput(t *testing.T) {
 		got.DatabaseHealth.Status != "passed" {
 		t.Fatalf("unexpected live inspection statuses: %+v", got)
 	}
+	if !strings.Contains(got.Service.Detail, "systemd load=loaded; enabled=enabled; MainPID=4321") {
+		t.Fatalf("live service result did not preserve the enabled state needed by recovery: %+v", got.Service)
+	}
+	disabled := strings.ReplaceAll(validExistingLiveOutput,
+		"__EURYPHOS_LIVE_SERVICE_ENABLED__=enabled",
+		"__EURYPHOS_LIVE_SERVICE_ENABLED__=disabled")
+	disabledInspection, err := parseExistingLiveInspectionOutput(disabled, now)
+	if err != nil {
+		t.Fatalf("parse active but disabled Master service: %v", err)
+	}
+	if !strings.Contains(disabledInspection.Service.Detail, "enabled=disabled") {
+		t.Fatalf("active but disabled service state was lost: %+v", disabledInspection.Service)
+	}
 	if len(got.Storage) != 2 || got.Storage[0].FreeBytes != 51200000000 {
 		t.Fatalf("storage results were not parsed: %+v", got.Storage)
 	}
@@ -114,6 +127,27 @@ func TestParseExistingLiveInspectionRejectsUnsafePathsAndMalformedData(t *testin
 		{name: "missing marker", mutate: func(s string) string {
 			return strings.ReplaceAll(s, "__EURYPHOS_LIVE_SERVICE_ACTIVE__=active\n", "")
 		}},
+		{name: "duplicate marker", mutate: func(s string) string {
+			return strings.TrimSuffix(s, "\n") + "\n__EURYPHOS_LIVE_SERVICE_ACTIVE__=inactive\n"
+		}},
+		{name: "unknown marker", mutate: func(s string) string {
+			return strings.TrimSuffix(s, "\n") + "\n__EURYPHOS_LIVE_UNRECOGNIZED__=value\n"
+		}},
+		{name: "unexpected diagnostic output", mutate: func(s string) string {
+			return strings.TrimSuffix(s, "\n") + "\nwarning: remote command emitted extra output\n"
+		}},
+		{name: "blank record", mutate: func(s string) string {
+			return strings.Replace(s, "__EURYPHOS_LIVE_SERVICE_ACTIVE__=active", "\n__EURYPHOS_LIVE_SERVICE_ACTIVE__=active", 1)
+		}},
+		{name: "malformed marker record", mutate: func(s string) string {
+			return strings.Replace(s, "__EURYPHOS_LIVE_SERVICE_ACTIVE__=active", "__EURYPHOS_LIVE_SERVICE_ACTIVE__active", 1)
+		}},
+		{name: "extra trailing blank record", mutate: func(s string) string {
+			return s + "\n"
+		}},
+		{name: "missing final newline", mutate: func(s string) string {
+			return strings.TrimSuffix(s, "\n")
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if _, err := parseExistingLiveInspectionOutput(test.mutate(validExistingLiveOutput), time.Now()); err == nil {
@@ -138,7 +172,8 @@ func TestExistingLiveInspectionCommandIsReadOnlyAndUsesFixedTargets(t *testing.T
 			"--cacert",
 			"--connect-to",
 			"https://$url_host:$https_port/api/health",
-			"connect_to=\"$url_host:$https_port:127.0.0.1:$https_port\"",
+			"${https_listen_addr%:*}",
+			"connect_to=\"$url_host:$https_port:$bind_host:$https_port\"",
 			"export-master-certificate",
 			"df -Pk",
 			"${db_path}-wal",
@@ -151,6 +186,7 @@ func TestExistingLiveInspectionCommandIsReadOnlyAndUsesFixedTargets(t *testing.T
 		}
 		for _, forbidden := range []string{
 			"systemctl stop", "systemctl start", "systemctl restart", "daemon-reload",
+			"127.0.0.1:$https_port", "${https_listen_addr:-0.0.0.0:443}", "0.0.0.0:443",
 			"VACUUM", "UPDATE ", "DELETE ", "INSERT ", "curl -X", "http://", "--insecure", ":80/api/health", "trust-roots.pem",
 		} {
 			if strings.Contains(command, forbidden) {

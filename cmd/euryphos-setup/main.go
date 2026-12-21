@@ -2,8 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -14,12 +13,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"math/big"
-	"os/exec"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -62,12 +61,58 @@ func run() error {
 		return fmt.Errorf("listen for local Setup UI: %w", err)
 	}
 	defer listener.Close()
-	setupTLSConfig, setupCertificatePEM, setupFingerprint, err := generateSetupHTTPSIdentity(host, time.Now().UTC())
+	setupTLSConfig, setupRootCertificatePEM, setupFingerprint, err := generateSetupHTTPSIdentity(host, time.Now().UTC())
 	if err != nil { return fmt.Errorf("create local Setup HTTPS identity: %w", err) }
-	certificateFile, err := writeTemporarySetupCertificate(setupCertificatePEM)
+	certificateFile, err := writeTemporarySetupRootCertificate(setupRootCertificatePEM)
 	if err != nil { return fmt.Errorf("prepare local Setup trust certificate: %w", err) }
-	defer os.Remove(certificateFile)
+	defer func() {
+		if err := removeTemporarySetupRootCertificate(certificateFile); err != nil {
+			log.Printf("WARNING: could not remove the temporary public Setup root CA file %q; remove it manually after verifying the path: %v", filepath.Clean(certificateFile), err)
+		}
+	}()
 
+	mux := newSetupMux(app)
+	server := &http.Server{
+		Handler:           app.localOnly(requireHTTPS(mux)),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Minute,
+		WriteTimeout:      30 * time.Minute,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	fmt.Println("Euryphos Setup is running on this workstation.")
+	fmt.Printf("Open this HTTPS address in your browser: https://%s/\n", listener.Addr().String())
+	fmt.Printf("Temporary Setup root CA SHA-256 fingerprint: %s\n", setupFingerprint)
+	fmt.Printf("Temporary public Setup root CA certificate file: %s\n", certificateFile)
+	fmt.Println("Import only the temporary public Setup root CA into the browser's local trust store after comparing its SHA-256 fingerprint with this value. Remove that trust entry when Setup exits. Never bypass a certificate warning.")
+	setupURL := "https://" + listener.Addr().String() + "/"
+	if !*noBrowser {
+		if err := openSetupBrowser(setupURL); err != nil {
+			fmt.Printf("Could not open a browser automatically; open this URL manually: %s\n", setupURL)
+		}
+	}
+	fmt.Println("The UI is bound to loopback only. The remote Debian server is managed through SSH; no remote desktop or pre-existing Master URL is required.")
+	fmt.Printf("Local SSH known-hosts file: %s\n", filepath.Clean(knownHostsPath))
+	if runtime.GOOS == "windows" {
+		fmt.Println("Keep this terminal open while using Setup.")
+	}
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	if err := serveSetupUI(server, tls.NewListener(listener, setupTLSConfig), app, signals); err != nil {
+		return err
+	}
+	fmt.Println("Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared.")
+	return nil
+}
+
+
+ 
+// newSetupMux constructs all local Setup UI routes. Keeping registration in one
+// testable constructor prevents duplicate Go 1.22+ ServeMux patterns from
+// panicking only when the workstation process starts.
+func newSetupMux(app *setupApp) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", app.page)
 	mux.HandleFunc("POST /api/connect", app.requireLocalToken(app.connect))
@@ -131,43 +176,23 @@ func run() error {
 	mux.HandleFunc("POST /api/create-final-existing-deployment-rollback-snapshot", app.requireLocalToken(app.createFinalRollbackSnapshot))
 	mux.HandleFunc("POST /api/verify-final-existing-deployment-rollback-offhost", app.requireLocalToken(app.verifyFinalRollbackSnapshotOffHost))
 	mux.HandleFunc("POST /api/inspect-final-existing-deployment-rollback-snapshot", app.requireLocalToken(app.inspectFinalRollbackSnapshot))
-	mux.HandleFunc("POST /api/inspect-existing-deployment-payload", app.requireLocalToken(app.inspectExistingDeploymentPayload))
+	mux.HandleFunc("POST /api/inspect-initial-install", app.requireLocalToken(app.inspectInitialInstall))
 	mux.HandleFunc("POST /api/plan", app.requireLocalToken(app.createPlan))
 	mux.HandleFunc("POST /api/install", app.requireLocalToken(app.install))
-mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapAdmin))
+	mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapAdmin))
 	mux.HandleFunc("GET /api/status", app.requireLocalToken(app.status))
 	mux.HandleFunc("POST /api/disconnect", app.requireLocalToken(app.disconnect))
 
-	server := &http.Server{
-		Handler:           app.localOnly(requireHTTPS(mux)),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Minute,
-		WriteTimeout:      30 * time.Minute,
-		IdleTimeout:       60 * time.Second,
-	}
+	return mux
+}
 
-	fmt.Println("Euryphos Setup is running on this workstation.")
-	fmt.Printf("Open this HTTPS address in your browser: https://%s/\n", listener.Addr().String())
-	fmt.Printf("Temporary Setup certificate SHA-256 fingerprint: %s\n", setupFingerprint)
-	fmt.Printf("Temporary public certificate file: %s\n", certificateFile)
-	fmt.Println("Verify the browser certificate fingerprint against this value before explicitly trusting the temporary local Setup certificate. Do not proceed if it differs.")
-	setupURL := "https://" + listener.Addr().String() + "/"
-	if !*noBrowser {
-		if err := openSetupBrowser(setupURL); err != nil {
-			fmt.Printf("Could not open a browser automatically; open this URL manually: %s\n", setupURL)
-		}
-	}
-	fmt.Println("The UI is bound to loopback only. The remote Debian server is managed through SSH; no remote desktop or pre-existing Master URL is required.")
-	fmt.Printf("Local SSH known-hosts file: %s\n", filepath.Clean(knownHostsPath))
-	if runtime.GOOS == "windows" {
-		fmt.Println("Keep this terminal open while using Setup.")
-	}
+// serveSetupUI owns the workstation HTTP server lifecycle and always clears
+ // pending authentication material and SSH sessions before returning.
+func serveSetupUI(server *http.Server, listener net.Listener, app *setupApp, signals <-chan os.Signal) error {
+	defer app.close()
 
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(signals)
 	serverErrors := make(chan error, 1)
-	go func() { serverErrors <- server.Serve(tls.NewListener(listener, setupTLSConfig)) }()
+	go func() { serverErrors <- server.Serve(listener) }()
 
 	select {
 	case sig := <-signals:
@@ -180,11 +205,23 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 		}
 	case err := <-serverErrors:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			_ = server.Close()
 			return fmt.Errorf("local Setup UI stopped unexpectedly: %w", err)
 		}
 	}
-	app.close()
-	fmt.Println("Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared.")
+	return nil
+}
+
+// removeTemporarySetupRootCertificate removes only the exact public PEM file
+// created for this Setup process. A missing file is already clean; every other
+// removal failure is surfaced to the caller so it cannot be silently ignored.
+func removeTemporarySetupRootCertificate(path string) error {
+	if path == "" {
+		return errors.New("temporary Setup root CA certificate path is empty")
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove temporary Setup root CA certificate: %w", err)
+	}
 	return nil
 }
 
@@ -219,48 +256,122 @@ func requireHTTPS(next http.Handler) http.Handler {
 
 // generateSetupHTTPSIdentity creates the temporary HTTPS identity used by Setup.
 func generateSetupHTTPSIdentity(loopbackHost string, now time.Time) (*tls.Config, []byte, string, error) {
-	if now.IsZero() { return nil, nil, "", errors.New("certificate generation time is required") }
+	if now.IsZero() {
+		return nil, nil, "", errors.New("certificate generation time is required")
+	}
 	host := strings.Trim(strings.TrimSpace(loopbackHost), "[]")
 	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() { return nil, nil, "", errors.New("Setup HTTPS identity must be bound to a loopback IP address") }
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil { return nil, nil, "", fmt.Errorf("generate local Setup key: %w", err) }
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil { return nil, nil, "", fmt.Errorf("generate local Setup certificate serial: %w", err) }
-	if serial.Sign() == 0 { serial.SetInt64(1) }
-	template := &x509.Certificate{
-		SerialNumber: serial,
-		Subject: pkix.Name{CommonName:"localhost"},
-		NotBefore: now.Add(-5*time.Minute),
-		NotAfter: now.Add(24*time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames: []string{"localhost"},
-		IPAddresses: []net.IP{net.ParseIP("127.0.0.1"),net.ParseIP("::1"),ip},
-		BasicConstraintsValid:true,
-		IsCA:false,
+	if ip == nil || !ip.IsLoopback() {
+		return nil, nil, "", errors.New("Setup HTTPS identity must be bound to a loopback IP address")
 	}
-	der, err := x509.CreateCertificate(rand.Reader,template,template,&key.PublicKey,key)
-	if err != nil { return nil,nil,"",fmt.Errorf("create local Setup certificate: %w",err) }
-	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil { return nil,nil,"",fmt.Errorf("encode local Setup private key: %w",err) }
-	certificatePEM := pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:der})
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type:"PRIVATE KEY",Bytes:keyDER})
-	pair, err := tls.X509KeyPair(certificatePEM,keyPEM)
-	for i := range keyDER { keyDER[i]=0 }
-	for i := range keyPEM { keyPEM[i]=0 }
-	if err != nil { return nil,nil,"",fmt.Errorf("validate local Setup certificate pair: %w",err) }
-	leaf, err := x509.ParseCertificate(der)
-	if err != nil { return nil,nil,"",fmt.Errorf("parse local Setup certificate: %w",err) }
-	pair.Leaf=leaf
-	fingerprint:=sha256.Sum256(der)
-	config:=&tls.Config{MinVersion:tls.VersionTLS12,Certificates:[]tls.Certificate{pair},NextProtos:[]string{"http/1.1"}}
-	return config,certificatePEM,hex.EncodeToString(fingerprint[:]),nil
-}
 
-// writeTemporarySetupCertificate writes the temporary Setup certificate securely.
-func writeTemporarySetupCertificate(certificatePEM []byte) (string,error) {
-	if len(certificatePEM)==0 { return "",errors.New("local Setup public certificate is empty") }
+	// Use a private, short-lived ML-DSA-44 root CA and a separate ML-DSA-44
+	// localhost server leaf. The operator imports only the public root into
+	// the browser's local trust store; the CA private key never leaves memory.
+	rootKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("generate temporary Setup root CA key: %w", err)
+	}
+	leafKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("generate temporary Setup server key: %w", err)
+	}
+	newSerial := func() (*big.Int, error) {
+		serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+		if err != nil {
+			return nil, err
+		}
+		if serial.Sign() == 0 {
+			serial.SetInt64(1)
+		}
+		return serial, nil
+	}
+	rootSerial, err := newSerial()
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("generate temporary Setup root CA serial: %w", err)
+	}
+	leafSerial, err := newSerial()
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("generate temporary Setup server serial: %w", err)
+	}
+
+	rootTemplate := &x509.Certificate{
+		SignatureAlgorithm:  x509.MLDSA44,
+		SerialNumber:        rootSerial,
+		Subject:             pkix.Name{CommonName: "Euryphos Temporary Setup Root " + rootSerial.Text(16)},
+		NotBefore:           now.Add(-5 * time.Minute),
+		NotAfter:            now.Add(24 * time.Hour),
+		KeyUsage:            x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                true,
+		MaxPathLen:          0,
+		MaxPathLenZero:      true,
+	}
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, rootKey.Public(), rootKey)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("create temporary Setup root CA certificate: %w", err)
+	}
+	rootCert, err := x509.ParseCertificate(rootDER)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("parse temporary Setup root CA certificate: %w", err)
+	}
+
+	leafTemplate := &x509.Certificate{
+		SignatureAlgorithm:  x509.MLDSA44,
+		SerialNumber:        leafSerial,
+		Subject:             pkix.Name{CommonName: "localhost"},
+		NotBefore:           now.Add(-5 * time.Minute),
+		NotAfter:            now.Add(24 * time.Hour),
+		KeyUsage:            x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:         []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:             []string{"localhost"},
+		IPAddresses:          []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1"), ip},
+		BasicConstraintsValid: true,
+		IsCA:                false,
+		AuthorityKeyId:      rootCert.SubjectKeyId,
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, rootCert, leafKey.Public(), rootKey)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("create temporary Setup server certificate: %w", err)
+	}
+	leafCert, err := x509.ParseCertificate(leafDER)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("parse temporary Setup server certificate: %w", err)
+	}
+
+	rootCertificatePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER})
+	leafCertificatePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})
+	keyDER, err := x509.MarshalPKCS8PrivateKey(leafKey)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("encode temporary Setup server private key: %w", err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+	pairPEM := append(append([]byte(nil), leafCertificatePEM...), rootCertificatePEM...)
+	pair, err := tls.X509KeyPair(pairPEM, keyPEM)
+	for i := range keyDER {
+		keyDER[i] = 0
+	}
+	for i := range keyPEM {
+		keyPEM[i] = 0
+	}
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("validate temporary Setup certificate chain: %w", err)
+	}
+	pair.Leaf = leafCert
+
+	fingerprint := sha256.Sum256(rootDER)
+	config := &tls.Config{
+		MinVersion:     tls.VersionTLS13,
+		MaxVersion:     tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		Certificates:   []tls.Certificate{pair},
+		NextProtos:     []string{"http/1.1"},
+	}
+	return config, rootCertificatePEM, hex.EncodeToString(fingerprint[:]), nil
+}
+// writeTemporarySetupRootCertificate writes the temporary public Setup root CA securely.
+func writeTemporarySetupRootCertificate(certificatePEM []byte) (string, error) {
+	if len(certificatePEM)==0 { return "",errors.New("temporary Setup root CA certificate is empty") }
 	file,err:=os.CreateTemp("", "euryphos-setup-https-*.pem")
 	if err!=nil { return "",err }
 	path:=file.Name()

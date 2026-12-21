@@ -20,6 +20,7 @@ import (
 
 var (
 	errHostKeyApprovalRequired = errors.New("remote SSH host key requires explicit approval")
+	errRemoteCommandTimeout = errors.New("remote command timed out")
 	hostPattern                = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}$")
 	
 )
@@ -37,6 +38,14 @@ type targetState struct {
 	CanRoot              bool   `json:"can_root"`
 	Connected            bool   `json:"connected"`
 	Fingerprint          string `json:"fingerprint,omitempty"`
+	SSHKeyExchange           string `json:"ssh_key_exchange,omitempty"`
+	SSHHostKeyAlgorithm      string `json:"ssh_host_key_algorithm,omitempty"`
+	SSHUserAuthAlgorithm     string `json:"ssh_user_auth_algorithm,omitempty"`
+	SSHUserAuthMethod        string `json:"ssh_user_auth_method,omitempty"`
+	SSHClientToServerCipher  string `json:"ssh_client_to_server_cipher,omitempty"`
+	SSHServerToClientCipher  string `json:"ssh_server_to_client_cipher,omitempty"`
+	SSHClientToServerMAC     string `json:"ssh_client_to_server_mac,omitempty"`
+	SSHServerToClientMAC     string `json:"ssh_server_to_client_mac,omitempty"`
 	NeedsTrust           bool   `json:"needs_trust"`
 	ExistingInstallation bool   `json:"existing_installation"`
 	CPUCount             int    `json:"cpu_count"`
@@ -62,6 +71,7 @@ type pendingTarget struct {
 	host        string
 	port        int
 	username    string
+	authMethod  string
 	auth        []ssh.AuthMethod
 	authCloser  io.Closer
 	publicKey   ssh.PublicKey
@@ -129,7 +139,7 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 	}
 	address := net.JoinHostPort(req.Host, fmt.Sprint(req.Port))
 	hostKeyCallback, verifiedFingerprint := a.knownHostCallback()
-	client, err := dialSSH(address, &ssh.ClientConfig{
+	client, negotiated, err := dialSSH(address, &ssh.ClientConfig{
 		User: req.Username, Auth: auth, HostKeyCallback: hostKeyCallback,
 		Timeout: 15 * time.Second,
 	})
@@ -142,7 +152,7 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 			a.mu.Lock()
 			a.pending = &pendingTarget{
 				host: req.Host, port: req.Port, username: req.Username,
-				auth: auth, authCloser: authCloser, publicKey: pendingKey,
+				authMethod: req.AuthMethod, auth: auth, authCloser: authCloser, publicKey: pendingKey,
 				fingerprint: ssh.FingerprintSHA256(pendingKey),
 			}
 			a.mu.Unlock()
@@ -162,6 +172,8 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 		return targetState{}, err
 	}
 	state.Fingerprint = *verifiedFingerprint
+	applySSHNegotiatedAlgorithms(&state, negotiated)
+	applySSHUserAuthentication(&state, req.AuthMethod)
 	a.mu.Lock()
 	a.closeTargetLocked()
 	a.target = &targetConnection{client: client, state: state, useSudo: useSudo, authCloser: authCloser}
@@ -199,6 +211,9 @@ func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
 		if err != nil {
 			return nil, nil, fmt.Errorf("parse workstation private key: %w", err)
 		}
+		if signer.PublicKey().Type() != ssh.KeyAlgoMLDSA44Ed25519 {
+			return nil, nil, fmt.Errorf("SSH public-key authentication requires %s; classical or non-composite keys are not permitted", ssh.KeyAlgoMLDSA44Ed25519)
+		}
 		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil, nil
 	case "agent":
 		socket := os.Getenv("SSH_AUTH_SOCK")
@@ -211,33 +226,143 @@ func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
 		}
 		agentClient := agent.NewClient(conn)
 		signers, err := agentClient.Signers()
-		if err != nil || len(signers) == 0 {
+		if err != nil {
 			_ = conn.Close()
-			if err != nil {
-				return nil, nil, fmt.Errorf("read workstation SSH agent identities: %w", err)
-			}
-			return nil, nil, errors.New("workstation SSH agent has no loaded identities")
+			return nil, nil, fmt.Errorf("read workstation SSH agent identities: %w", err)
 		}
-		return []ssh.AuthMethod{ssh.PublicKeysCallback(agentClient.Signers)}, conn, nil
+		if _, err := hybridSSHSigners(signers); err != nil {
+			_ = conn.Close()
+			return nil, nil, err
+		}
+		callback := func() ([]ssh.Signer, error) {
+			current, err := agentClient.Signers()
+			if err != nil {
+				return nil, fmt.Errorf("refresh workstation SSH agent identities: %w", err)
+			}
+			return hybridSSHSigners(current)
+		}
+		return []ssh.AuthMethod{ssh.PublicKeysCallback(callback)}, conn, nil
 	default:
 		return nil, nil, errors.New("select password, private key, or SSH agent authentication")
 	}
 }
 
-// dialSSH opens an SSH connection to the target.
-func dialSSH(address string, config *ssh.ClientConfig) (*ssh.Client, error) {
+// hybridSSHSigners rejects every workstation-agent identity except the
+// interoperable ML-DSA-44 + Ed25519 composite signature algorithm.
+func hybridSSHSigners(signers []ssh.Signer) ([]ssh.Signer, error) {
+	filtered := make([]ssh.Signer, 0, len(signers))
+	for _, signer := range signers {
+		if signer == nil || signer.PublicKey() == nil {
+			continue
+		}
+		if signer.PublicKey().Type() == ssh.KeyAlgoMLDSA44Ed25519 {
+			filtered = append(filtered, signer)
+		}
+	}
+	if len(filtered) == 0 {
+		return nil, fmt.Errorf("SSH public-key authentication requires an %s identity; classical-only identities are not permitted", ssh.KeyAlgoMLDSA44Ed25519)
+	}
+	return filtered, nil
+}
+
+// hybridSSHClientConfig returns a copy that permits only hybrid key exchange
+// and the interoperable ML-DSA-44 + Ed25519 composite host signature.
+func hybridSSHClientConfig(config *ssh.ClientConfig) (*ssh.ClientConfig, error) {
+	if config == nil {
+		return nil, errors.New("SSH client configuration is required")
+	}
+	supported := ssh.SupportedAlgorithms()
+	if !containsSSHAlgorithm(supported.KeyExchanges, ssh.KeyExchangeMLKEM768X25519) {
+		return nil, errors.New("this SSH implementation does not support the required ML-KEM-768/X25519 hybrid key exchange")
+	}
+	if !containsSSHAlgorithm(supported.HostKeys, ssh.KeyAlgoMLDSA44Ed25519) ||
+		!containsSSHAlgorithm(supported.PublicKeyAuths, ssh.KeyAlgoMLDSA44Ed25519) {
+		return nil, errors.New("this SSH implementation does not support the required ML-DSA-44/Ed25519 composite host and user signatures")
+	}
+	strict := *config
+	strict.Config.KeyExchanges = []string{ssh.KeyExchangeMLKEM768X25519}
+	strict.HostKeyAlgorithms = []string{ssh.KeyAlgoMLDSA44Ed25519}
+	return &strict, nil
+}
+
+func containsSSHAlgorithm(algorithms []string, required string) bool {
+	for _, algorithm := range algorithms {
+		if algorithm == required {
+			return true
+		}
+	}
+	return false
+}
+
+// dialSSH opens an SSH connection and verifies the negotiated hybrid key exchange.
+func dialSSH(address string, config *ssh.ClientConfig) (*ssh.Client, ssh.NegotiatedAlgorithms, error) {
+	strictConfig, err := hybridSSHClientConfig(config)
+	if err != nil {
+		return nil, ssh.NegotiatedAlgorithms{}, err
+	}
 	conn, err := net.DialTimeout("tcp", address, 10*time.Second)
 	if err != nil {
-		return nil, err
+		return nil, ssh.NegotiatedAlgorithms{}, err
 	}
 	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
-	clientConn, chans, reqs, err := ssh.NewClientConn(conn, address, config)
+	clientConn, chans, reqs, err := ssh.NewClientConn(conn, address, strictConfig)
 	if err != nil {
 		_ = conn.Close()
-		return nil, err
+		return nil, ssh.NegotiatedAlgorithms{}, sshCompatibilityError(err)
+	}
+	metadata, ok := clientConn.(ssh.AlgorithmsConnMetadata)
+	if !ok {
+		_ = clientConn.Close()
+		return nil, ssh.NegotiatedAlgorithms{}, errors.New("SSH implementation did not expose negotiated algorithm metadata")
+	}
+	negotiated := metadata.Algorithms()
+	if negotiated.KeyExchange != ssh.KeyExchangeMLKEM768X25519 {
+		_ = clientConn.Close()
+		return nil, ssh.NegotiatedAlgorithms{}, fmt.Errorf("SSH peer negotiated unexpected key exchange %q; required %q", negotiated.KeyExchange, ssh.KeyExchangeMLKEM768X25519)
+	}
+	if negotiated.HostKey != ssh.KeyAlgoMLDSA44Ed25519 {
+		_ = clientConn.Close()
+		return nil, ssh.NegotiatedAlgorithms{}, fmt.Errorf("SSH peer negotiated unexpected host signature %q; required %q", negotiated.HostKey, ssh.KeyAlgoMLDSA44Ed25519)
 	}
 	_ = conn.SetDeadline(time.Time{})
-	return ssh.NewClient(clientConn, chans, reqs), nil
+	return ssh.NewClient(clientConn, chans, reqs), negotiated, nil
+}
+
+// sshCompatibilityError turns a strict-algorithm negotiation failure into
+// an actionable deployment diagnostic. It never retries with weaker algorithms.
+func sshCompatibilityError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "no common algorithm") {
+		return fmt.Errorf("SSH target does not support the required hybrid ML-KEM-768/X25519 key exchange and ML-DSA-44/Ed25519 composite host signature; OpenSSH 10.6+ or a compatible implementation is required. Classical fallback is disabled: %w", err)
+	}
+	return err
+}
+
+// applySSHNegotiatedAlgorithms records only public algorithm identifiers from
+// the authenticated SSH session; no credentials or key material are retained.
+func applySSHNegotiatedAlgorithms(state *targetState, negotiated ssh.NegotiatedAlgorithms) {
+	state.SSHKeyExchange = negotiated.KeyExchange
+	state.SSHHostKeyAlgorithm = negotiated.HostKey
+	state.SSHClientToServerCipher = negotiated.Write.Cipher
+	state.SSHServerToClientCipher = negotiated.Read.Cipher
+	state.SSHClientToServerMAC = negotiated.Write.MAC
+	state.SSHServerToClientMAC = negotiated.Read.MAC
+}
+
+// applySSHUserAuthentication records the authentication mode used by a
+// successful SSH connection. Public-key auth is composite ML-DSA/Ed25519;
+// password auth is protected by the already-established hybrid KEX.
+func applySSHUserAuthentication(state *targetState, method string) {
+	switch method {
+	case "private_key", "agent":
+		state.SSHUserAuthMethod = "publickey"
+		state.SSHUserAuthAlgorithm = ssh.KeyAlgoMLDSA44Ed25519
+	case "password":
+		state.SSHUserAuthMethod = "password"
+		state.SSHUserAuthAlgorithm = ""
+	}
 }
 
 // knownHostCallback verifies the target host key against the known-hosts store.
@@ -304,7 +429,7 @@ func (a *setupApp) approvePendingHostKey(fingerprint string) error {
 		User: pendingCopy.username, Auth: pendingCopy.auth,
 		HostKeyCallback: hostKeyCallback, Timeout: 15 * time.Second,
 	}
-	client, err := dialSSH(address, cfg)
+	client, negotiated, err := dialSSH(address, cfg)
 	if err != nil {
 		return fmt.Errorf("SSH connection failed after host-key approval: %w", err)
 	}
@@ -318,6 +443,8 @@ func (a *setupApp) approvePendingHostKey(fingerprint string) error {
 		return errors.New("the established SSH host key did not match the explicitly approved fingerprint")
 	}
 	state.Fingerprint = *verifiedFingerprint
+	applySSHNegotiatedAlgorithms(&state, negotiated)
+	applySSHUserAuthentication(&state, pendingCopy.authMethod)
 
 	a.mu.Lock()
 	if a.pending != pending || a.pendingKeyHost != pendingHost {
@@ -375,32 +502,44 @@ func classifySetupTarget(id, version string, hasSystemd, hasAPT, hasDNF bool, se
 	}
 }
 
+const (
+	targetUIDMarker          = "__EURYPHOS_UID__="
+	targetSudoUIDMarker      = "__EURYPHOS_SUDO_UID__="
+	targetPlatformIDMarker   = "__EURYPHOS_PLATFORM_ID__="
+	targetPlatformVersionMarker = "__EURYPHOS_PLATFORM_VERSION__="
+	targetSystemdMarker      = "__EURYPHOS_SYSTEMD__="
+	targetAPTMarker          = "__EURYPHOS_APT__="
+	targetDNFMarker          = "__EURYPHOS_DNF__="
+	targetSELinuxModeMarker  = "__EURYPHOS_SELINUX_MODE__="
+	targetExistingMarker     = "__EURYPHOS_EXISTING__="
+)
+
 // inspectTarget collects the remote host facts required by Setup.
 func inspectTarget(client *ssh.Client, host string, port int, username string) (targetState, bool, error) {
 	command := "set -eu; " +
-		"printf '__EURYPHOS_UID__='; id -u; " +
-		"printf '__EURYPHOS_SUDO_UID__='; sudo -n id -u 2>/dev/null || true; " +
+		"printf '" + targetUIDMarker + "'; id -u; " +
+		"printf '" + targetSudoUIDMarker + "'; sudo -n id -u 2>/dev/null || true; " +
 		". /etc/os-release; " +
-		"printf '__EURYPHOS_PLATFORM_ID__=%s\\n' \"${ID:-}\"; " +
-		"printf '__EURYPHOS_PLATFORM_VERSION__=%s\\n' \"${VERSION_ID:-}\"; " +
-		"printf '__EURYPHOS_SYSTEMD__='; command -v systemctl || true; " +
-		"printf '__EURYPHOS_APT__='; command -v apt-get || true; " +
-		"printf '__EURYPHOS_DNF__='; command -v dnf || true; " +
-		"printf '__EURYPHOS_SELINUX_MODE__='; if command -v getenforce >/dev/null 2>&1; then getenforce; else echo unavailable; fi; " +
-		"printf '__EURYPHOS_EXISTING__='; if [ -x /opt/euryphos/current/euryphos-server ] || [ -f /etc/systemd/system/euryphos.service ] || [ -s /var/lib/euryphos/deployment/manifest.json ]; then echo yes; else echo no; fi"
+		"printf '" + targetPlatformIDMarker + "%s\\n' \"${ID:-}\"; " +
+		"printf '" + targetPlatformVersionMarker + "%s\\n' \"${VERSION_ID:-}\"; " +
+		"printf '" + targetSystemdMarker + "'; command -v systemctl || true; " +
+		"printf '" + targetAPTMarker + "'; command -v apt-get || true; " +
+		"printf '" + targetDNFMarker + "'; command -v dnf || true; " +
+		"printf '" + targetSELinuxModeMarker + "'; if command -v getenforce >/dev/null 2>&1; then getenforce; else echo unavailable; fi; " +
+		"printf '" + targetExistingMarker + "'; if [ -x /opt/euryphos/current/euryphos-server ] || [ -f /etc/systemd/system/euryphos.service ] || [ -s /var/lib/euryphos/deployment/manifest.json ]; then echo yes; else echo no; fi"
 	output, err := remoteOutput(client, command)
 	if err != nil {
 		return targetState{}, false, fmt.Errorf("could not inspect the remote server: %w", err)
 	}
-	uid := captureValue(output, "__EURYPHOS_UID__")
-	sudoUID := captureValue(output, "__EURYPHOS_SUDO_UID__")
+	uid := captureValue(output, targetUIDMarker)
+	sudoUID := captureValue(output, targetSudoUIDMarker)
 	canRoot := uid == "0" || sudoUID == "0"
-	id := captureValue(output, "__EURYPHOS_PLATFORM_ID__")
-	version := captureValue(output, "__EURYPHOS_PLATFORM_VERSION__")
-	hasSystemd := strings.HasPrefix(captureValue(output, "__EURYPHOS_SYSTEMD__"), "/")
-	hasAPT := strings.HasPrefix(captureValue(output, "__EURYPHOS_APT__"), "/")
-	hasDNF := strings.HasPrefix(captureValue(output, "__EURYPHOS_DNF__"), "/")
-	selinuxMode := captureValue(output, "__EURYPHOS_SELINUX_MODE__")
+	id := captureValue(output, targetPlatformIDMarker)
+	version := captureValue(output, targetPlatformVersionMarker)
+	hasSystemd := strings.HasPrefix(captureValue(output, targetSystemdMarker), "/")
+	hasAPT := strings.HasPrefix(captureValue(output, targetAPTMarker), "/")
+	hasDNF := strings.HasPrefix(captureValue(output, targetDNFMarker), "/")
+	selinuxMode := captureValue(output, targetSELinuxModeMarker)
 	osName, packageManager, platformErr := classifySetupTarget(id, version, hasSystemd, hasAPT, hasDNF, selinuxMode)
 	if platformErr != nil {
 		return targetState{}, false, platformErr
@@ -416,7 +555,7 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 	if !canRoot {
 		return targetState{}, false, errors.New("the SSH account must be root or have non-interactive sudo access to root")
 	}
-	existing := captureValue(output, "__EURYPHOS_EXISTING__") == "yes"
+	existing := captureValue(output, targetExistingMarker) == "yes"
 	state := targetState{
 		Host: host, Port: port, Username: username, OS: osName,
 		Distribution: id, Version: version, PackageManager: packageManager,
@@ -702,6 +841,117 @@ func remoteOutput(client *ssh.Client, command string) (string, error) {
 		return stdout.String(), err
 	}
 	return stdout.String(), nil
+}
+
+// remoteOutputWithDeadline bounds read-only remote inspections whose commands
+// can block on unavailable NSS, filesystem or system services. Closing the SSH
+// connection interrupts channel setup or command execution; callers treat timeout as an unverified
+// inspection result and must not continue with a mutation.
+func remoteOutputWithDeadline(client *ssh.Client, command string, timeout time.Duration, outputLimit int) (string, error) {
+	if client == nil {
+		return "", errors.New("remote SSH session is not connected")
+	}
+	if timeout <= 0 || outputLimit < 1 {
+		return "", errors.New("remote command timeout and output limit must be positive")
+	}
+
+	type commandResult struct {
+		output string
+		err    error
+	}
+	done := make(chan commandResult, 1)
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	go func() {
+		session, err := client.NewSession()
+		if err != nil {
+			done <- commandResult{err: err}
+			return
+		}
+		defer session.Close()
+
+		stdout := &boundedOutputBuffer{limit: outputLimit}
+		stderr := &boundedOutputBuffer{limit: outputLimit}
+		session.Stdout = stdout
+		session.Stderr = stderr
+		if err := session.Run(command); err != nil {
+			if stdout.exceeded || stderr.exceeded {
+				err = errors.New("remote command response exceeded its output limit")
+			} else if stderr.buffer.Len() > 0 {
+				err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.buffer.String()))
+			}
+			done <- commandResult{output: stdout.buffer.String(), err: err}
+			return
+		}
+		if stdout.exceeded || stderr.exceeded {
+			done <- commandResult{err: errors.New("remote command response exceeded its output limit")}
+			return
+		}
+		done <- commandResult{output: stdout.buffer.String()}
+	}()
+
+	select {
+	case result := <-done:
+		return result.output, result.err
+	case <-timer.C:
+		// Prefer a just-completed command over reporting a timeout when both
+		// events became ready at the deadline.
+		select {
+		case result := <-done:
+			return result.output, result.err
+		default:
+		}
+		// The deadline also bounds SSH channel creation and the initial exec
+		// acknowledgement, not only command execution. Close the connection to
+		// unblock any of those stages; reconnect and reverify the host key before
+		// attempting another inspection or mutation.
+		_ = client.Close()
+		return "", fmt.Errorf("%w after %s; SSH connection was closed", errRemoteCommandTimeout, timeout)
+	}
+}
+
+ 
+// remoteOutputWithTimeout preserves the existing session-scoped timeout used
+// by upgrade and backup operations. First-install recovery uses the stricter
+// remoteOutputWithDeadline helper, which also bounds channel creation/exec.
+func remoteOutputWithTimeout(client *ssh.Client, command string, timeout time.Duration, outputLimit int) (string, error) {
+	if client == nil {
+		return "", errors.New("remote SSH session is not connected")
+	}
+	if timeout <= 0 || outputLimit < 1 {
+		return "", errors.New("invalid remote inspection limits")
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		return "", err
+	}
+	defer session.Close()
+
+	stdout := &boundedOutputBuffer{limit: outputLimit}
+	stderr := &boundedOutputBuffer{limit: outputLimit}
+	session.Stdout = stdout
+	session.Stderr = stderr
+	if err := session.Start(command); err != nil {
+		return "", err
+	}
+	done := make(chan error, 1)
+	go func() { done <- session.Wait() }()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case waitErr := <-done:
+		if stdout.exceeded || stderr.exceeded {
+			return "", errors.New("remote inspection response exceeded its output limit")
+		}
+		if waitErr != nil {
+			return "", errors.New("remote inspection command failed")
+		}
+		return stdout.buffer.String(), nil
+	case <-timer.C:
+		_ = session.Close()
+		return "", errors.New("remote inspection timed out")
+	}
 }
 
 // closeTargetLocked closes the target SSH connection while holding its state lock.

@@ -110,18 +110,22 @@ if command -v curl >/dev/null 2>&1; then
   config_file=/etc/euryphos/euryphos.env
   https_server_name="$(awk -F= '$1 == "EURYPHOS_HTTPS_SERVER_NAME" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file" 2>/dev/null || true)"
   https_listen_addr="$(awk -F= '$1 == "EURYPHOS_HTTPS_LISTEN" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file" 2>/dev/null || true)"
-  https_listen_addr="${https_listen_addr:-0.0.0.0:443}"
   https_port="${https_listen_addr##*:}"
+  bind_host="${https_listen_addr%:*}"
   if [[ -n "$https_server_name" && "$https_server_name" != *[!A-Za-z0-9.:-]* &&
+        "$https_listen_addr" == *:* &&
+        "$bind_host" =~ ^([0-9]{1,3}[.]){3}[0-9]{1,3}$ &&
         "$https_port" =~ ^[0-9]{1,5}$ && "$https_port" -gt 0 && "$https_port" -le 65535 &&
-        "$https_port" != "80" ]]; then
+        "$https_port" != "80" ]] &&
+      command -v ip >/dev/null 2>&1 &&
+      ip -o -4 address show | awk -v wanted="$bind_host" '{split($4, pair, "/"); if (pair[1] == wanted) found=1} END {exit !found}'; then
     trust_bundle="$(mktemp 2>/dev/null || true)"
     if [[ -n "$trust_bundle" ]]; then
       if [[ -x /opt/euryphos/current/euryphos-pki ]]; then
         /opt/euryphos/current/euryphos-pki export-master-certificate > "$trust_bundle" 2>/dev/null || true
       fi
       case "$https_server_name" in *:*) url_host="[$https_server_name]" ;; *) url_host="$https_server_name" ;; esac
-      connect_to="$url_host:$https_port:127.0.0.1:$https_port"
+      connect_to="$url_host:$https_port:$bind_host:$https_port"
       if [[ -s "$trust_bundle" ]]; then
         health_body="$(curl -fsS --noproxy '*' --cacert "$trust_bundle" --connect-to "$connect_to" --connect-timeout 2 --max-time 8 -H 'Accept: application/json' "https://$url_host:$https_port/api/health" 2>/dev/null || true)"
         if printf '%s' "$health_body" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"'; then health='ok'; fi
@@ -223,7 +227,7 @@ func inspectRemoteExistingDeployment(client *ssh.Client, useSudo, useSQLite bool
 	if client == nil {
 		return existingLiveInspection{}, errors.New("remote SSH session is not connected")
 	}
-	output, err := remoteOutputWithTimeout(client, existingLiveInspectionCommand(useSudo, useSQLite), existingLiveInspectionTimeout, existingLiveInspectionOutputLimit)
+	output, err := remoteOutputWithDeadline(client, existingLiveInspectionCommand(useSudo, useSQLite), existingLiveInspectionTimeout, existingLiveInspectionOutputLimit)
 	if err != nil {
 		return existingLiveInspection{}, fmt.Errorf("inspect live Euryphos service, release, storage and health over SSH: %w", err)
 	}
@@ -236,46 +240,68 @@ func parseExistingLiveInspectionOutput(output string, inspectedAt time.Time) (ex
 	if len(output) == 0 || len(output) > existingLiveInspectionOutputLimit {
 		return inspection, errors.New("live inspection response is empty or exceeds its size limit")
 	}
-	value := func(name string) (string, error) {
-		marker := "__EURYPHOS_LIVE_" + name + "__="
-		for _, line := range strings.Split(output, "\n") {
-			if strings.HasPrefix(line, marker) {
-				return strings.TrimSpace(strings.TrimPrefix(line, marker)), nil
-			}
-		}
-		return "", fmt.Errorf("live inspection response is missing %s", name)
+	if !strings.HasSuffix(output, "\n") {
+		return inspection, errors.New("live inspection response is missing its final record terminator")
 	}
-	var err error
-	load, err := value("SERVICE_LOAD")
-	if err != nil { return inspection, err }
-	active, err := value("SERVICE_ACTIVE")
-	if err != nil { return inspection, err }
-	sub, err := value("SERVICE_SUB")
-	if err != nil { return inspection, err }
-	enabled, err := value("SERVICE_ENABLED")
-	if err != nil { return inspection, err }
-	pid, err := value("SERVICE_PID")
-	if err != nil { return inspection, err }
-	releasePath, err := value("RELEASE_PATH")
-	if err != nil { return inspection, err }
-	releaseVersion, err := value("RELEASE_VERSION")
-	if err != nil { return inspection, err }
-	binarySHA, err := value("BINARY_SHA256")
-	if err != nil { return inspection, err }
-	processExe, err := value("PROCESS_EXE")
-	if err != nil { return inspection, err }
-	varlibStats, err := value("STORAGE_VARLIB")
-	if err != nil { return inspection, err }
-	optStats, err := value("STORAGE_OPT")
-	if err != nil { return inspection, err }
-	health, err := value("MASTER_HEALTH")
-	if err != nil { return inspection, err }
-	databaseHealth, err := value("DATABASE_HEALTH")
-	if err != nil { return inspection, err }
-	databasePath, err := value("DATABASE_PATH")
-	if err != nil { return inspection, err }
-	databaseSizeRaw, err := value("DATABASE_SIZE_BYTES")
-	if err != nil { return inspection, err }
+
+	expected := map[string]struct{}{
+		"SERVICE_LOAD":          {},
+		"SERVICE_ACTIVE":        {},
+		"SERVICE_SUB":           {},
+		"SERVICE_ENABLED":       {},
+		"SERVICE_PID":           {},
+		"RELEASE_PATH":          {},
+		"RELEASE_VERSION":       {},
+		"BINARY_SHA256":         {},
+		"PROCESS_EXE":           {},
+		"STORAGE_VARLIB":        {},
+		"STORAGE_OPT":           {},
+		"MASTER_HEALTH":         {},
+		"DATABASE_HEALTH":       {},
+		"DATABASE_PATH":         {},
+		"DATABASE_SIZE_BYTES":   {},
+	}
+	values := make(map[string]string, len(expected))
+	// The remote command emits one protocol record per line and exactly one
+	// final newline. Do not ignore diagnostics or tolerate extra blank lines:
+	// either would make an ambiguous response look like a complete inspection.
+	for lineNumber, line := range strings.Split(strings.TrimSuffix(output, "\n"), "\n") {
+		if !strings.HasPrefix(line, "__EURYPHOS_LIVE_") {
+			return inspection, fmt.Errorf("live inspection response contains an unexpected line %d", lineNumber+1)
+		}
+		marker, rawValue, ok := strings.Cut(strings.TrimPrefix(line, "__EURYPHOS_LIVE_"), "__=")
+		if !ok || marker == "" {
+			return inspection, fmt.Errorf("live inspection response contains a malformed record on line %d", lineNumber+1)
+		}
+		if _, ok := expected[marker]; !ok {
+			return inspection, fmt.Errorf("live inspection response contains an unexpected marker on line %d", lineNumber+1)
+		}
+		if _, duplicate := values[marker]; duplicate {
+			return inspection, fmt.Errorf("live inspection response contains duplicate %s", marker)
+		}
+		values[marker] = strings.TrimSpace(rawValue)
+	}
+	for marker := range expected {
+		if _, ok := values[marker]; !ok {
+			return inspection, fmt.Errorf("live inspection response is missing %s", marker)
+		}
+	}
+
+	load := values["SERVICE_LOAD"]
+	active := values["SERVICE_ACTIVE"]
+	sub := values["SERVICE_SUB"]
+	enabled := values["SERVICE_ENABLED"]
+	pid := values["SERVICE_PID"]
+	releasePath := values["RELEASE_PATH"]
+	releaseVersion := values["RELEASE_VERSION"]
+	binarySHA := values["BINARY_SHA256"]
+	processExe := values["PROCESS_EXE"]
+	varlibStats := values["STORAGE_VARLIB"]
+	optStats := values["STORAGE_OPT"]
+	health := values["MASTER_HEALTH"]
+	databaseHealth := values["DATABASE_HEALTH"]
+	databasePath := values["DATABASE_PATH"]
+	databaseSizeRaw := values["DATABASE_SIZE_BYTES"]
 
 	if len(load) > 32 || len(active) > 32 || len(sub) > 64 || len(enabled) > 32 {
 		return inspection, errors.New("live inspection returned oversized systemd state")
@@ -316,10 +342,10 @@ func parseExistingLiveInspectionOutput(output string, inspectedAt time.Time) (ex
 	inspection.Service = existingLiveCheck{Status: "warning", Value: active + " (" + sub + ")", Detail: "systemd load=" + load + "; enabled=" + enabled + "; MainPID=" + strconv.FormatUint(pidNumber, 10)}
 	if load != "loaded" {
 		inspection.Service.Status = "failed"
-		inspection.Service.Detail = "The Euryphos systemd unit is not loaded."
+		inspection.Service.Detail = "The Euryphos systemd unit is not loaded; systemd load=" + load + "; enabled=" + enabled + "."
 	} else if active == "active" {
 		inspection.Service.Status = "passed"
-		inspection.Service.Detail = "The Euryphos systemd unit is active."
+		inspection.Service.Detail = "The Euryphos systemd unit is active; systemd load=" + load + "; enabled=" + enabled + "; MainPID=" + strconv.FormatUint(pidNumber, 10) + "."
 	}
 	inspection.InstalledRelease = existingLiveCheck{Status: "failed", Value: "not identified", Detail: "The active release link, VERSION file, executable or binary checksum could not be verified."}
 	if releasePath != "" && releaseVersion != "" && existingLiveHashPattern.MatchString(binarySHA) {
@@ -436,41 +462,3 @@ func (b *boundedOutputBuffer) Write(data []byte) (int, error) {
 	return original, nil
 }
 
-// remoteOutputWithTimeout runs a read-only remote command with a bounded timeout.
-func remoteOutputWithTimeout(client *ssh.Client, command string, timeout time.Duration, outputLimit int) (string, error) {
-	if client == nil {
-		return "", errors.New("remote SSH session is not connected")
-	}
-	if timeout <= 0 || outputLimit < 1 {
-		return "", errors.New("invalid remote inspection limits")
-	}
-	session, err := client.NewSession()
-	if err != nil {
-		return "", err
-	}
-	defer session.Close()
-	stdout := &boundedOutputBuffer{limit: outputLimit}
-	stderr := &boundedOutputBuffer{limit: outputLimit}
-	session.Stdout = stdout
-	session.Stderr = stderr
-	if err := session.Start(command); err != nil {
-		return "", err
-	}
-	done := make(chan error, 1)
-	go func() { done <- session.Wait() }()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case waitErr := <-done:
-		if stdout.exceeded || stderr.exceeded {
-			return "", errors.New("remote inspection response exceeded its output limit")
-		}
-		if waitErr != nil {
-			return "", errors.New("remote inspection command failed")
-		}
-		return stdout.buffer.String(), nil
-	case <-timer.C:
-		_ = session.Close()
-		return "", errors.New("remote inspection timed out")
-	}
-}

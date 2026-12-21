@@ -34,6 +34,7 @@ const (
 	setupOperationCompleted        = "completed"
 	setupOperationNeedsInspection  = "needs_inspection"
 	setupOperationInterrupted      = "interrupted"
+	setupOperationInspectedClean    = "inspected_clean"
 )
 
 type setupOperationTarget struct {
@@ -359,7 +360,7 @@ func validateSetupOperation(op setupOperation) error {
 		op.Status != setupOperationApprovalPending && op.Status != setupOperationApproved &&
 		op.Status != setupOperationRunning && op.Status != setupOperationInstalled &&
 		op.Status != setupOperationCompleted && op.Status != setupOperationNeedsInspection &&
-		op.Status != setupOperationInterrupted {
+		op.Status != setupOperationInterrupted && op.Status != setupOperationInspectedClean {
 		return errors.New("invalid operation status")
 	}
 	if strings.TrimSpace(op.Target.Host) == "" || len(op.Target.Host) > 253 || op.Target.Port < 1 || op.Target.Port > 65535 {
@@ -397,6 +398,28 @@ func validateSetupOperation(op setupOperation) error {
 		if !setupPlanDigestPattern.MatchString(op.PlanDigest) || !setupCommitPattern.MatchString(op.SourceCommit) ||
 			len(op.InstallerSHA256) != 64 {
 			return errors.New("invalid initial-install plan integrity metadata")
+		}
+	case "initial_install_inspection":
+		if op.ExistingOperation != nil || op.PlanDigest != "" || op.SourceCommit != "" ||
+			op.InstallerSHA256 != "" || op.Profile != "basic" ||
+			op.ApprovedAt != nil || op.StartedAt != nil || op.CompletedAt != nil {
+			return errors.New("invalid inspection-only first-install operation metadata")
+		}
+		switch op.Status {
+		case setupOperationNeedsInspection, setupOperationInterrupted:
+			if !op.RequiresInspection {
+				return errors.New("inspection-only first-install operation must remain inspection-gated")
+			}
+		case setupOperationInspectedClean:
+			if op.RequiresInspection || op.LastError != "" {
+				return errors.New("clean inspection-only operation contains unresolved state")
+			}
+		case setupOperationInstalled:
+			if op.RequiresInspection || op.LastError != "" || op.InstalledAt == nil {
+				return errors.New("recovered inspection-only installation is missing its verified install state")
+			}
+		default:
+			return errors.New("invalid inspection-only first-install lifecycle status")
 		}
 	case "existing_review":
 		if op.ExistingOperation != nil || op.Status != setupOperationReviewed || !setupPlanDigestPattern.MatchString(op.PlanDigest) ||
