@@ -77,7 +77,7 @@ func masterHTTPSListenAddress(environment []byte) (string, error) {
 	if err != nil || portNumber < 1 || portNumber > 65535 || portNumber == 80 {
 		return "", errors.New("EURYPHOS_HTTPS_LISTEN must use a valid TCP port from 1 to 65535 other than port 80")
 	}
-	return net.JoinHostPort(ip.String(), port), nil
+	return net.JoinHostPort(ip.String(), strconv.Itoa(portNumber)), nil
 }
 
 // validateNATSListenerSeparation prevents two independent processes from
@@ -95,7 +95,14 @@ func validateNATSListenerSeparation(ingressAddress, managementAddress string) er
 	if ingressIP == nil || managementIP == nil {
 		return errors.New("NATS and Master listeners must both use explicit IP addresses")
 	}
-	if ingressIP.Equal(managementIP) && ingressPort == managementPort {
+	ingressPortNumber, ingressPortErr := strconv.Atoi(ingressPort)
+	managementPortNumber, managementPortErr := strconv.Atoi(managementPort)
+	if ingressPortErr != nil || managementPortErr != nil ||
+		ingressPortNumber < 1 || ingressPortNumber > 65535 ||
+		managementPortNumber < 1 || managementPortNumber > 65535 {
+		return errors.New("NATS and Master listeners must use valid TCP ports from 1 to 65535")
+	}
+	if ingressIP.Equal(managementIP) && ingressPortNumber == managementPortNumber {
 		return errors.New("Master HTTPS and NATS Agent WSS cannot bind the same IP address and TCP port; select a different ingress IP or move Master HTTPS to another port")
 	}
 	return nil
