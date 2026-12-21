@@ -17,9 +17,9 @@ See [the P0-A Alpha Test Plan](ALPHA_TEST_PLAN.md) for the controlled first-host
 
 This is the controlled alpha procedure for one disposable Linux Server host. It does not authorize production use. Independent review, full production qualification and release approval remain later gates.
 
-PR #190 is open and Ready for review at head `443fc8659c7eff3df74da2082980db7d5caf6385`, based on Server main `1fe400ef0c945fd66d00d23e394598c2abd5dd7f`. PR #192 is open/draft on `p0a-installer-serialization`, based on the PR #190 implementation checkpoint `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`; its current exact head is `fb829a5a1760c7d841981454899b30e2b79f3f39`.
+PR #190 is open and Ready for review at head `443fc8659c7eff3df74da2082980db7d5caf6385`, based on Server main `1fe400ef0c945fd66d00d23e394598c2abd5dd7f`. PR #192 is open/draft on `p0a-installer-serialization`, synchronized to that #190 head. Its validated installer/source-and-test checkpoint is `fb829a5a1760c7d841981454899b30e2b79f3f39`; the live PR page provides the current branch tip, which includes documentation/base synchronization after the source checkpoint.
 
-On current PR #192 head `fb829a5a`, push Go [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR Go [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live Agent/NATS lifecycle [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) all passed. Hosted CI covered Go tests/vet, supply-chain, hybrid/composite OpenSSH, seven installer-lock images, clean-source Setup build, Debian 13/systemd first install/readiness, Setup-over-SSH and SSH-loss/read-only recovery. These are hosted CI/container results only; the alpha plan now permits owner testing on a disposable host but does not qualify production. Independent review remains deferred as the owner directed.
+The validated source checkpoint `fb829a5a` passed push Go [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR Go [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live Agent/NATS lifecycle [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796). Before this documentation synchronization, branch tip `7c4e00763e6034ea81d4aa5b99dce18d1365293e` also passed exact-head push Go [#50868874445](https://github.com/gitarman94/Euryphos/actions/runs/50868874445), PR Go [#50868886487](https://github.com/gitarman94/Euryphos/actions/runs/50868886487) and paired live Agent/NATS lifecycle [#50868886288](https://github.com/gitarman94/Euryphos/actions/runs/50868886288). Hosted CI covered Go tests/vet, supply-chain, hybrid/composite OpenSSH, seven installer-lock images, clean-source Setup build, Debian 13/systemd container first install/readiness, Setup-over-SSH and SSH-loss/read-only recovery. These are hosted CI/container results only; they do not qualify an owner workstation or full-system host. Independent review remains deferred as the owner directed.
 
 The first real-host test is **one full Debian 13 systemd VM or bare-metal Server**, with Master + local SQLite + co-located NATS. This is also the intended small-fleet topology: separate Agents connect outbound to the NATS WSS listener on that same Server; they do not need a separate broker host. The PR #192 alpha branch already implements the explicit local-interface WSS bind on TCP4/443. First pass the Server install/activation/readiness stage, then qualify the selected DNS, firewall/routing and remote Agent connection under [#53](https://github.com/gitarman94/Euryphos/issues/53). The branch's direct-ingress code is implemented; external host/network qualification remains outstanding. Do not hand-edit the generated NATS config or use a wildcard bind.
 
@@ -159,12 +159,12 @@ file euryphos-setup-linux-amd64
 ./euryphos-setup-linux-amd64 -h
 ```
 
-Confirm the source SHA in BUILD-INFO.txt equals the exact PR #192 head SHA being reviewed. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This artifact is unsigned and is not a tagged release or production-approved installer.
+Confirm the source SHA in BUILD-INFO.txt equals the immutable source SHA recorded for the selected candidate in the Alpha Test Plan (`fb829a5a1760c7d841981454899b30e2b79f3f39` for artifact 17453811376). Do not compare it to a later documentation-only PR head; do not substitute a moving-branch build. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This artifact is unsigned and is not a tagged release or production-approved installer.
 
 For a local build, pin the exact reviewed PR commit. Do not use a moving branch or omit the linker pin:
 
 ```bash
-SOURCE_SHA="<exact reviewed 40-character PR head SHA>"
+SOURCE_SHA="fb829a5a1760c7d841981454899b30e2b79f3f39" # exact alpha candidate source pin
 git clone https://github.com/gitarman94/Euryphos.git
 cd Euryphos
 git checkout --detach "$SOURCE_SHA"

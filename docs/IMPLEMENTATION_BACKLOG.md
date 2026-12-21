@@ -16,7 +16,7 @@ Every task must state: **Next action**, **Missing**, **Dependencies/owner**, **R
 
 P0-A source implementation and hosted integration are complete enough to begin the controlled alpha. PR #192 is on `p0a-installer-serialization` at `fb829a5a1760c7d841981454899b30e2b79f3f39`; push validation [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR validation [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and live NATS integration [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) passed. The exact Setup candidate is artifact [17453811376](https://github.com/gitarman94/Euryphos/actions/runs/50835907829/artifacts/17453811376).
 
-**Next action:** owner-run the server-only alpha on one disposable full Debian 13 systemd target using [docs/ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md). This is not production approval. External Agent enrollment remains blocked by public WSS ingress; Gate 0 and production qualification remain separate.
+**Next action:** owner-run the server-only alpha on one disposable full Debian 13 systemd target using [docs/ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md). This is not production approval. PR #192 already implements direct Agent-facing NATS WSS binding to the selected local IPv4:443; external Agent enrollment remains blocked by the #22 Server host/activation gate and #53 DNS/SAN, firewall/routing and separate-host qualification. The paired CI uses a loopback fixture and does not prove external reachability. Gate 0 and production qualification remain separate.
 
 The owner has explicitly deferred independent review and unrelated Gate 0 tasks as prerequisites for alpha testing. Keep review/runbook approval as later merge/release gates, not as the next implementation task.
 
@@ -24,11 +24,11 @@ The owner has explicitly deferred independent review and unrelated Gate 0 tasks 
 
 # 1. P0-A — Make the installer usable and qualify it
 
-Stay on Server PR #192, branch `p0a-installer-serialization`. The immediate next work is the owner-run server-only alpha in docs/ALPHA_TEST_PLAN.md. Do not start external Agent enrollment #53 before the public WSS prerequisite under #171 and the server host gate are satisfied.
+Stay on Server PR #192, branch `p0a-installer-serialization`. The immediate next work is the owner-run server-only alpha in docs/ALPHA_TEST_PLAN.md. Do not start external Agent enrollment #53 before the full-system Server host/activation gate #22 passes. PR #192 implements the direct NATS WSS listener; #53 must qualify the real DNS/SAN, firewall/routing and separate-host Agent path. Issue #171 remains the broader cloud/distributed/HA profile workstream.
 
 ## 1.1 Independent maintainer review of PR #190 and PR #192
 
-**Next action:** Deferred until after the first alpha feedback cycle. Independent review remains a merge/release gate, not a prerequisite for building or running the disposable alpha candidate. Review #190, then #192, at their then-current exact heads. The current validated installer/source-and-test commit is `fb829a5a1760c7d841981454899b30e2b79f3f39`; the current docs head is `3bdb232ad875788d01026a1571e473debe919fd8`. Review #190 first, then #192 after alpha.
+**Next action:** Deferred until after the first alpha feedback cycle. Independent review remains a merge/release gate, not a prerequisite for building or running the disposable alpha candidate. Review #190, then #192, at their then-current exact heads. The validated installer/source-and-test commit is `fb829a5a1760c7d841981454899b30e2b79f3f39`. Use the live [PR #192](https://github.com/gitarman94/Euryphos/pull/192) for the current branch head; later changes to that source checkpoint are documentation/base synchronization. Review #190 first, then #192 after alpha.
 
 **Missing:** No independent submitted review is recorded for either PR. This does not block the owner-directed alpha. Complete the review before merge or production/release approval; do not self-approve or infer approval from green CI.
 

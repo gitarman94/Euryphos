@@ -2,7 +2,7 @@
 
 Euryphos is a self-hosted systems-management platform. The Server maintains device inventory, groups, jobs, results and audit records; separately installed Agents report device state and execute authorized work.
 
-**Status:** active development; not production-ready. A complete end-to-end Server installer prototype is not yet proven. The immediate priority is the functional installer in [Server PR #192](https://github.com/gitarman94/Euryphos/pull/192).
+**Status:** active development; not production-ready. PR #192 has a hosted-CI-qualified P0-A alpha candidate. Full-system Debian 13/systemd VM or bare-metal installation, owner-workstation trust/restart qualification and real external Agent reachability remain unproven; the next step is controlled alpha testing on a disposable target.
 
 ## Supported reference deployment
 
@@ -27,8 +27,8 @@ Implementation maturity varies by subsystem. See the backlog for exact status an
 
 ## Priority order
 
-1. **Functional installer — [PR #192](https://github.com/gitarman94/Euryphos/pull/192).** Complete the actual clean-install path for Master + local SQLite + co-located NATS, then prove it on a disposable full-system host.
-2. **Host qualification — [#22](https://github.com/gitarman94/Euryphos/issues/22), then Agent enrollment [#53](https://github.com/gitarman94/Euryphos/issues/53).** These follow implementation; they are not reasons to pause installer coding.
+1. **P0-A alpha — [PR #192](https://github.com/gitarman94/Euryphos/pull/192).** Run the controlled server-only alpha on one disposable full Debian 13 systemd VM or bare-metal host with Master + local SQLite + mandatory co-located NATS. Source implementation and hosted CI are complete enough to begin; host acceptance is pending.
+2. **Small-fleet qualification — [#22](https://github.com/gitarman94/Euryphos/issues/22), then [#53](https://github.com/gitarman94/Euryphos/issues/53).** Prove Server installation/activation first. Then qualify DNS/SAN, firewall/routing and one/five separate Agents connecting to that same NATS broker. No separate broker host is required for this profile.
 3. **PQC Gate 0 — [#183](https://github.com/gitarman94/Euryphos/issues/183).** Open; Gate 1 remains blocked.
 4. **NATS-only transport cleanup — [#173](https://github.com/gitarman94/Euryphos/issues/173).**
 5. **CRL policy and host qualification — [#107](https://github.com/gitarman94/Euryphos/issues/107).**
@@ -51,9 +51,9 @@ Use exact-head CI as the branch validation record. Unit tests, CI and container 
 
 ## Installation status
 
-**There is not yet a qualified end-to-end installation procedure.** The low-level shell installer can stage Server and NATS components, but a successful command exit does not prove that NATS and Master mTLS are activated, readiness has passed, or first-administrator setup is correctly gated. Do not use the development installer on production or owner systems.
+**There is not yet a production-qualified end-to-end installation procedure.** PR #192 provides a source-pinned alpha candidate with passing hosted CI, but the disposable full-system host test must still prove installed services, NATS and Master mTLS activation, readiness, recovery and first-administrator gating. Do not run the target installer on production or other non-disposable systems.
 
-PR #192 is the active implementation stream. The required sequence is NATS installation/configuration and fingerprint-confirmed activation, Master mTLS activation, readiness verification, then first-administrator creation. The detailed operator procedure remains DRAFT and is not authorized for execution.
+The current operator procedure is DRAFT and permits only the controlled disposable-host alpha defined in [the Alpha Test Plan](docs/ALPHA_TEST_PLAN.md). It is not approved for production. The required sequence remains NATS installation/configuration and fingerprint-confirmed activation, Master mTLS activation, readiness verification, then first-administrator creation.
 
 ## Agent
 
