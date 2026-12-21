@@ -1,24 +1,25 @@
-## Downloadable Setup test candidate
+## Current source-pinned Setup alpha candidate
 
-Current clean-source workstation candidate: GitHub Actions artifact [17374437923](https://github.com/gitarman94/Euryphos/actions/runs/50646892250/artifacts/17374437923), from exact-head PR validation [#50646892250](https://github.com/gitarman94/Euryphos/actions/runs/50646892250).
+Use only the exact-head candidate from PR validation [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829):
+- Source commit: `fb829a5a1760c7d841981454899b30e2b79f3f39` on PR #192 branch `p0a-installer-serialization`.
+- GitHub Actions artifact: `euryphos-setup-test-candidate`, ID `17453811376`.
+- GitHub artifact digest: `sha256:b8b8d9e61b302f22e84f5f0b6c2dd093bd7cce6bd540f145c5d42cb2066582cc`; 25,587,125 bytes; expires 2027-03-21.
+- The build embeds the exact source pin. Linux amd64 was built natively and its `-h` invocation passed. Windows amd64 and macOS arm64 were cross-compiled only.
+- Push validation [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR validation [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live NATS integration [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) all passed on this exact source head.
 
-- Archive size: 25,587,136 bytes. ZIP SHA-256 (matching GitHub's artifact digest): `f1cc9a551be48f40bf4821b7a94740bf396f3e9e3b4060f9929e56e3c79faea8`.
-- Embedded installer source commit and Go VCS revision: `ad493e791f228f1d316ceec158a7663b81fd7342`. BUILD-INFO confirms the build tree was clean and the workflow event tree was verified.
-- Internal `SHA256SUMS` file SHA-256: `86768e9c836ca4808f8b34a803e8f0863c7fdb1ac577e400904d5f0bf9e45379`.
-- Embedded binary SHA-256 values, all independently checked against `SHA256SUMS`: Linux amd64 `e391374c548b2ff2f87d715dfaee7364606d069bc888b2378b9221caf553d0bf`; Windows amd64 `f247131065274005be0476140363d986859e06ae9e9fc8720dd0e3730b154873`; macOS arm64 `bc7e7e4158a0ad3daf684a0140b86e019fac085a7f6e9f040eb30e458ca4d1f7`.
-- File inspection confirms Linux ELF x86-64, Windows PE32+ x86-64 and macOS Mach-O arm64. Linux amd64 `-h` exits 0. The Linux executable uses the system glibc loader; Windows and macOS are cross-compiled only and have not been natively runtime-qualified.
-- Exact-head Server Go push [#50646884926](https://github.com/gitarman94/Euryphos/actions/runs/50646884926), PR [#50646892250](https://github.com/gitarman94/Euryphos/actions/runs/50646892250), and paired live NATS lifecycle [#50646892254](https://github.com/gitarman94/Euryphos/actions/runs/50646892254) passed. Hosted Debian 13/systemd direct install/readiness, Setup-over-hybrid-SSH, and injected SSH-loss/exact-host reconnect/read-only recovery passed.
-- The binary is source-pinned to the last documentation-only PR head `ad493e79`; no installer source change occurred after functional source/test head `d3d0e451`. It is an unsigned TEST CANDIDATE ONLY, not a signed release or production approval.
+The digest is GitHub's artifact archive digest, not an individual executable checksum. Verify the included `SHA256SUMS` before running the binary. Obtain the candidate only through the linked GitHub Actions run; no local or chat-supplied binary is canonical.
+
+See [the P0-A Alpha Test Plan](ALPHA_TEST_PLAN.md) for the controlled first-host sequence and exit criteria.
 
 # Euryphos Server — First-install qualification runbook
 
-**Status: DRAFT — NOT CLEARED FOR OWNER OR PRODUCTION EXECUTION**
+**Status: ALPHA TEST ONLY — LIMITED OWNER EXECUTION ON DISPOSABLE TEST SYSTEMS; NOT APPROVED FOR PRODUCTION**
 
-This is the qualification procedure for one disposable Linux Server host. It does not replace installer implementation, independent review or owner-workstation qualification.
+This is the controlled alpha procedure for one disposable Linux Server host. It does not authorize production use. Independent review, full production qualification and release approval remain later gates.
 
-PR #190 is open/draft at head `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, based on Server main `1fe400ef0c945fd66d00d23e394598c2abd5dd7f`. PR #192 is open/draft and stacked on that exact #190 head. Its last installer application/source-and-test change is `d3d0e4510a9c0d06ae71681de00880dcc922bdae`; the current PR head is `ad493e791f228f1d316ceec158a7663b81fd7342` after documentation-only continuation updates.
+PR #190 is open and Ready for review at head `443fc8659c7eff3df74da2082980db7d5caf6385`, based on Server main `1fe400ef0c945fd66d00d23e394598c2abd5dd7f`. PR #192 is open/draft on `p0a-installer-serialization`, based on the PR #190 implementation checkpoint `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`; its current exact head is `fb829a5a1760c7d841981454899b30e2b79f3f39`.
 
-On current PR head `ad493e79`, Server Go push [#50646884926](https://github.com/gitarman94/Euryphos/actions/runs/50646884926), PR Go [#50646892250](https://github.com/gitarman94/Euryphos/actions/runs/50646892250), and paired live Agent/NATS lifecycle [#50646892254](https://github.com/gitarman94/Euryphos/actions/runs/50646892254) all passed. Hosted CI covered Go tests/vet, supply-chain, hybrid/composite OpenSSH, installer-lock images, clean-source Setup provenance, Debian 13/systemd first install/readiness, Setup-over-SSH and SSH-loss/read-only recovery. These are hosted CI/container results only. Neither #190 nor #192 has an independent maintainer review; the runbook remains DRAFT.
+On current PR #192 head `fb829a5a`, push Go [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR Go [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live Agent/NATS lifecycle [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) all passed. Hosted CI covered Go tests/vet, supply-chain, hybrid/composite OpenSSH, seven installer-lock images, clean-source Setup build, Debian 13/systemd first install/readiness, Setup-over-SSH and SSH-loss/read-only recovery. These are hosted CI/container results only; the alpha plan now permits owner testing on a disposable host but does not qualify production. Independent review remains deferred as the owner directed.
 
 The first real-host test is **one full Debian 13 systemd VM or bare-metal Server**, with Master + local SQLite + co-located NATS. Do that server-only test first. A separate Agent/client is a later stage: the current NATS WSS listener is loopback-only, so an external endpoint cannot connect yet. The minimal public WSS ingress/DNS/SAN/TCP 443 work tracked in [#171](https://github.com/gitarman94/Euryphos/issues/171) must be implemented and qualified before the separate client stage under [#53](https://github.com/gitarman94/Euryphos/issues/53). Do not work around this by manually widening the listener or opening firewall ports.
 

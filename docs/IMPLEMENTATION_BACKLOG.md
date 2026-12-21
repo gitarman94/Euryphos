@@ -1,6 +1,6 @@
 # Euryphos — Pending Work Queue
 
-**Status date:** 2026-12-20
+**Status date:** 2026-12-21
 
 **Purpose:** This document contains only unfinished work. It is not a progress report, implementation inventory or CI diary. Completed tasks are removed from this queue; durable evidence belongs on the owning GitHub issue/PR. The current repository snapshot and the one next action belong in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).
 
@@ -12,15 +12,25 @@ Every task must state: **Next action**, **Missing**, **Dependencies/owner**, **R
 
 ---
 
+## Owner-directed sequencing update — 2026-12-21
+
+P0-A source implementation and hosted integration are complete enough to begin the controlled alpha. PR #192 is on `p0a-installer-serialization` at `fb829a5a1760c7d841981454899b30e2b79f3f39`; push validation [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR validation [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and live NATS integration [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) passed. The exact Setup candidate is artifact [17453811376](https://github.com/gitarman94/Euryphos/actions/runs/50835907829/artifacts/17453811376).
+
+**Next action:** owner-run the server-only alpha on one disposable full Debian 13 systemd target using [docs/ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md). This is not production approval. External Agent enrollment remains blocked by public WSS ingress; Gate 0 and production qualification remain separate.
+
+The owner has explicitly deferred independent review and unrelated Gate 0 tasks as prerequisites for alpha testing. Keep review/runbook approval as later merge/release gates, not as the next implementation task.
+
+---
+
 # 1. P0-A — Make the installer usable and qualify it
 
-Stay on Server PR #192, stacked on prerequisite PR #190. Do not start Agent enrollment #53 before issue #22 passes.
+Stay on Server PR #192, branch `p0a-installer-serialization`. The immediate next work is the owner-run server-only alpha in docs/ALPHA_TEST_PLAN.md. Do not start external Agent enrollment #53 before the public WSS prerequisite under #171 and the server host gate are satisfied.
 
 ## 1.1 Independent maintainer review of PR #190 and PR #192
 
-**Next action:** Obtain review by a Server maintainer who is not the PR author. Review #190 at `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, then the full #192 diff at its live branch head, based on that exact #190 head. The last installer application/source-and-test commit is `d3d0e4510a9c0d06ae71681de00880dcc922bdae`; continuation commits after it are documentation-only. Review #190 first, then #192.
+**Next action:** Deferred until after the first alpha feedback cycle. Independent review remains a merge/release gate, not a prerequisite for building or running the disposable alpha candidate. Review #190, then #192, at their then-current exact heads. The last installer application/source-and-test commit is `d3d0e4510a9c0d06ae71681de00880dcc922bdae`; continuation commits after it are documentation-only. Review #190 first, then #192.
 
-**Missing:** No independent submitted review is recorded for either PR; both remain draft/open and no reviewer is requested. Do not self-approve or infer approval from green CI. The operator runbook also remains DRAFT pending this review and explicit approval under task 1.2.
+**Missing:** No independent submitted review is recorded for either PR. This does not block the owner-directed alpha. Complete the review before merge or production/release approval; do not self-approve or infer approval from green CI.
 
 **Review scope:** #190 TLS 1.3/hybrid PQC enforcement, TLS consumer inventory, OpenSSH hybrid KEX/composite host-user signature restrictions and downgrade rejection. #192 installer lock/mutation, package bootstrap, SSH host-key verification, source/installer digest pinning, privileged PKI proof custody/redemption, initial-CRL journal, restart/replay/tamper behavior, bearer framing/tmpfs storage, activation/rollback, active-installer inspection/recovery and clean-source Setup build provenance.
 
@@ -32,21 +42,21 @@ The source-pinned Setup test candidate is [artifact 17307855553](https://github.
 
 **Acceptance evidence:** GitHub reviews on #190/#192 at the reviewed SHAs; independent blockers resolved; explicit approval; retained exact-head validation and candidate provenance.
 
-**Next:** Finalize operator runbook against reviewed SHA.
+**Next:** Resume this review task after the first alpha test report.
 
 ## 1.2 Independent approval of the installer operator runbook
 
-**Next action:** Independent reviewer examines `docs/INSTALLER_OPERATOR_RUNBOOK.md` at the exact PR #192 source/documentation head.
+**Next action:** Deferred until after alpha. The runbook is now explicitly scoped for disposable alpha use; independent review and approval remain required before production operation.
 
-**Missing:** Runbook is DRAFT. Approval must cover workstation trust, destructive-action boundaries, stop conditions, hybrid SSH requirements, recovery, host qualification and fault injection.
+**Missing:** Independent runbook review/approval is still outstanding for production use. Alpha testing is limited by the disposable-host scope and stop conditions in docs/ALPHA_TEST_PLAN.md.
 
 **Dependencies/owner:** Task 1.1; independent maintainer, not the PR author.
 
 **Validation:** Check every command/path against exact source; ensure no trust bypass, SELinux relaxation, installer-lock bypass or recovery-journal deletion.
 
-**Acceptance evidence:** Explicit approval recorded on PR #192 and runbook approval register updated with reviewer/date/commit/scope. Keep DRAFT until then.
+**Acceptance evidence:** Before production, explicit approval must be recorded on PR #192 and the runbook approval register updated with reviewer/date/commit/scope. Do not call this alpha candidate production-approved.
 
-**Next:** Owner-workstation qualification.
+**Next:** Owner-run alpha trust lifecycle on the intended Linux workstation, then the disposable full-system Server install.
 
 ## 1.3 Owner-workstation Setup trust and restart/reconnect
 

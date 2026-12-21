@@ -76,6 +76,7 @@ Personal use is governed by the Euryphos Personal Use License (EPUL) 1.0. Corpor
 | Document | Purpose |
 |---|---|
 | [Implementation Backlog](docs/IMPLEMENTATION_BACKLOG.md) | Canonical requirements, priorities, dependencies and open work |
+| [Alpha Test Plan](docs/ALPHA_TEST_PLAN.md) | Controlled P0-A single-node installer alpha procedure and scope |
 | [Project Handoff](docs/PROJECT_HANDOFF.md) | Concise current state and continuation instructions |
 | [Installer Runbook](docs/INSTALLER_OPERATOR_RUNBOOK.md) | DRAFT workstation and host qualification procedure |
 | [Cryptographic Transport Profile](docs/CRYPTO_TRANSPORT_PROFILE.md) | TLS/SSH policy, inventory, exceptions and PQC gates |

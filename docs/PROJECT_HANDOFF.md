@@ -24,11 +24,17 @@ Before doing any work, read [AGENTS.md](../AGENTS.md), this file and the [Implem
 - Agent PR #86 diagnostic go-licenses candidate was extended to generate 39 explicit third-party module package patterns. Its fail-closed unit tests and syntax checks pass, but the scan itself remains incomplete: package loading reports that `go.mod` updates are needed and stops during the Agent Linux scan. Artifact [17374093246](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50647401124/artifacts/17374093246) contains only partial reports. It is not a compliant replacement and cannot override Syft/Grant or DEC-086.
 - Do not proceed to Gate 0/Gate 1 or advertise remote Agent enrollment until the ordered P0-A server review, runbook/workstation/host gates and public WSS prerequisite are satisfied.
 
-## Next action
+## Next action — controlled P0-A alpha
 
-Obtain an independent Server maintainer review of #190 at `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`, then review the full current #192 diff at `ad493e791f228f1d316ceec158a7663b81fd7342` and the updated DRAFT runbook. No independent review is recorded and no reviewer is requested. Do not self-approve or infer approval from green CI.
+The owner has directed that independent review and unrelated Gate 0 work must not block the installer alpha. Start with the controlled server-only alpha in [docs/ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md).
 
-After review/explicit runbook approval, run the owner-workstation trust/reconnect stage, then the single full Debian 13/systemd Server test under #22. Only after #22 passes, implement/qualify the minimum one-node public NATS WSS TCP4/443 ingress slice under #171, then install one Agent on a separate host under #53. Full distributed/HA work is not a prerequisite for this first-client milestone. Do not try external Agent enrollment against today's loopback-only WSS listener.
+- Installer PR [#192](https://github.com/gitarman94/Euryphos/pull/192), branch `p0a-installer-serialization`, exact source head `fb829a5a1760c7d841981454899b30e2b79f3f39`, is an alpha candidate. Exact-head push Go [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR Go [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live NATS [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) passed.
+- Use the Setup candidate retained by PR run #50835907829, artifact [17453811376](https://github.com/gitarman94/Euryphos/actions/runs/50835907829/artifacts/17453811376). Linux amd64 is the native build; Windows/macOS remain cross-compiled only.
+- Alpha target: one disposable full Debian 13 systemd host, Master + local SQLite + mandatory co-located NATS, no external Agent. Verify the owner workstation's temporary browser trust and hybrid/composite SSH behavior as part of this alpha.
+- Record the first-host results and fix functional failures before expanding to Agent/public-WSS or additional topology work.
+
+Review and production/release qualification remain later gates; they are not prerequisites for this alpha. Do not claim production readiness, external Agent reachability, multi-node support, or Gate 0 closure. Keep the Agent enrollment work behind the public WSS and full-host dependencies.
+
 ## Architecture constraints to retain
 
 - Current selectable deployment is Master + local SQLite + mandatory co-located NATS. Do not expose remote database/broker, multiple NATS, multi-Master or HA choices yet.

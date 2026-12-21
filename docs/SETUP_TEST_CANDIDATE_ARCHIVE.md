@@ -2,6 +2,17 @@
 
 This register preserves exact-source Setup candidates in GitHub Actions artifacts. These are unsigned development/test candidates, not tagged releases and not production authorization. Do not overwrite one candidate with another; each artifact remains tied to its own immutable source SHA and checksum evidence.
 
+## Current alpha candidate — source pin `fb829a5`
+
+- Source SHA: `fb829a5a1760c7d841981454899b30e2b79f3f39` on PR #192 branch `p0a-installer-serialization`.
+- Exact-head PR workflow: [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829).
+- GitHub Actions artifact: `euryphos-setup-test-candidate`, ID `17453811376`, size 25,587,125 bytes, retained until 2027-03-21.
+- GitHub artifact digest: `sha256:b8b8d9e61b302f22e84f5f0b6c2dd093bd7cce6bd540f145c5d42cb2066582cc`. This is the Actions archive digest, not an individual executable checksum.
+- Embedded Setup installer source pin is the exact 40-character commit above. Linux amd64 native build and `-h` startup passed; Windows amd64 and macOS arm64 are cross-compiled only.
+- Exact-head push validation [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR validation [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829) and paired live NATS [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) all passed.
+- Hosted Debian 13/systemd coverage includes direct install, Setup-over-hybrid/composite SSH, process/SSH interruption recovery and read-only inspection. This is hosted-container evidence; owner full-system VM/bare-metal qualification remains the alpha test, not a completed result.
+- **Unsigned alpha test candidate only; not a production release.** Verify the artifact's internal `SHA256SUMS` before execution.
+
 ## Candidate from the previous development chat
 
 - Source SHA: `2d4648ab1dba25277b4a4b43d8f9eb9338e5f0fc`.
