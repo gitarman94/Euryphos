@@ -2,6 +2,8 @@
 
 **Status:** Alpha candidate available for controlled testing. This is not a production release or production-readiness approval.
 
+**Integration order:** The owner has directed that the CI-green P0-A implementation be merged before owner-host deployment testing, so the test runs against the integrated `main` branch. PR #190 is merged as `b01436660bb398701aef135eeb3dd0265e383f25`; PR #192 targets `main` and is the remaining P0-A integration change. Its previous exact-head push Go [#50878086767](https://github.com/gitarman94/Euryphos/actions/runs/50878086767), PR Go [#50878094315](https://github.com/gitarman94/Euryphos/actions/runs/50878094315) and paired live NATS [#50878094063](https://github.com/gitarman94/Euryphos/actions/runs/50878094063) checks passed; the current docs-only correction does not change application source. This merge is an integration step for disposable alpha only, not production authorization. Do not require the host tests that depend on the deployment as a pre-merge condition.
+
 **Current source:** Server PR [#192](https://github.com/gitarman94/Euryphos/pull/192), branch `p0a-installer-serialization`. The installer/source checkpoint used to build the candidate is `fb829a5a1760c7d841981454899b30e2b79f3f39`.
 
 ## Intended topology

@@ -16,6 +16,8 @@ Do not ask the owner to repeat an already documented decision, requirement, cons
 - Start with the first unblocked item in the backlog. Do not jump to later phases or reopen completed work without evidence that a new change invalidated it.
 - Prefer implementation, focused tests, security validation and a usable deliverable over status summaries, planning-only responses or repeated evidence narration.
 - If an item is blocked by an independent reviewer, owner decision, workstation or physical/virtual host that is not accessible, identify that exact dependency, complete any independent code/test work that remains, and move to the next dependency-ready action without pretending the gate passed.
+- Separate integration merging from deployment qualification and release. When exact-head automated CI passes and the owner authorizes a controlled alpha, merge the candidate into the integration branch before running host tests that require the integrated deployment; do not make those post-merge deployment tests a pre-merge condition.
+- A merge made to enable controlled alpha is not a production deployment, release, security-gate closure or production approval. Keep independent review, owner-workstation/host qualification, PQC Gate 0 and release acceptance as distinct gates at the stage documented by the owner and backlog.
 - Never claim installation, host qualification, production readiness, a merge or a security gate is complete without its explicit acceptance evidence.
 - A build or CI result is not a signed release, installed-host qualification or approval to use on production systems.
 - Preserve dependency order and the approved architecture. Do not weaken a security check to make a test pass.
