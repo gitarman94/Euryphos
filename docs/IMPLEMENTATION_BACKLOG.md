@@ -64,7 +64,7 @@ The source-pinned Setup test candidate is [artifact 17307855553](https://github.
 
 ## 1.4 Full-system Server qualification — issue #22
 
-**Next action:** Execute approved runbook on a disposable **full Debian 13 systemd VM or bare-metal host** with SELinux Enforcing. Containers, Proxmox LXC and isolated systemd fixtures are not substitutes.
+**Next action:** Execute the approved server-only runbook on one disposable **full Debian 13 systemd VM or bare-metal host** with SELinux Enforcing. This is the first owner test target: Master + local SQLite + mandatory co-located NATS, without a separate Agent. Containers, Proxmox LXC and isolated systemd fixtures are not substitutes.
 
 **Missing:** No full-system target evidence for installed service accounts/permissions, SELinux labels/AVCs, real listener/network behavior, persistent state across reboot and full transaction recovery.
 
@@ -72,7 +72,7 @@ The source-pinned Setup test candidate is [artifact 17307855553](https://github.
 
 **Required tests:**
 1. Record image, kernel, architecture, disk/resources, `getenforce`, package versions, systemd and OpenSSH. Require Enforcing; never use permissive mode.
-2. Validate TCP4 address assignment, Master HTTPS/NATS WSS ingress, port collisions, DNS A/SAN identity, firewall and outbound routes. Prefer NATS WSS TCP 443. On one IP, use a distinct non-80 Master port.
+2. Validate TCP4 host addressing, Master HTTPS, loopback/internal NATS service connectivity and port collisions. Do not require or claim external Agent WSS reachability in this server-only stage: the current NATS WSS listener is loopback-only. The separate public WSS TCP4/443 ingress is a prerequisite tracked under #171 and must be implemented/qualified before issue #53.
 3. Run Setup over verified hybrid/composite SSH. Install Master + local SQLite + mandatory NATS. Verify source/installer digests, service accounts, protected files/keys, manifest, signed initial CRL #1 and SELinux contexts.
 4. Activate NATS/Master mTLS only after exact fingerprint confirmation. Verify real listener TLS 1.3 hybrid group, authorized mTLS/ACL probe, `/api/ready` and `messaging=nats-mtls`. First-admin creation must stay blocked until readiness.
 5. Inject unavailable broker, wrong fingerprints, failed mTLS/ACL, service restart failure and transaction interruption. Verify exact prior state restoration, protected pending journals, incomplete-rollback startup block and no early first administrator.
@@ -82,15 +82,15 @@ The source-pinned Setup test candidate is [artifact 17307855553](https://github.
 
 **Acceptance evidence:** #22 records exact host/image/source SHA, completed matrix, SELinux Enforcing, all failure/recovery results and actual reboot/recovery. Independent maintainer reviews evidence. Container CI cannot close #22.
 
-**Next:** Agent NATS enrollment qualification #53.
+**Next:** Implement/qualify the minimum public NATS WSS ingress under #171, then perform one separate-host Agent enrollment under #53. Full distributed/HA work in #171 is outside this first-client milestone.
 
 ## 1.5 Agent enrollment and public WSS qualification — issue #53
 
-**Next action:** Only after #22 passes, qualify Agent installation/enrollment on a separate disposable Linux host and verify external WSS ingress.
+**Next action:** Only after #22 passes and the minimum public WSS ingress slice of #171 is implemented, install one Agent on a separate disposable Linux host and verify external WSS ingress. Do not attempt a separate-host enrollment against today's loopback-only listener.
 
 **Missing:** No full-system Agent installer/package result. Server host acceptance alone does not prove external reachability, public DNS/firewall routing or enrollment.
 
-**Dependencies/owner:** #22 closed with accepted full-system evidence; Agent test host; public WSS DNS A/SAN/network route; Agent installer/operator access.
+**Dependencies/owner:** #22 closed with accepted full-system evidence; #171 public WSS TCP4/443 listener, DNS A/SAN, firewall/routing, hybrid TLS and recovery qualified; separate Agent test host; Agent installer/operator access.
 
 **Validation:** Standard install with restricted one-time credential; Agent creates private key locally; Server assigns UUID/cert; outbound per-device NATS WSS/TLS TCP 443; per-device ACL; wrong/copied credential rejection; retry/duplicate/disconnect/restart/renewal/revocation recovery; no Agent SSH; no HTTPS enrollment route/client/fallback. Proxmox LXC and AWS/Azure Debian VM results are separate target classes.
 
