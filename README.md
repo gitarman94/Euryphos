@@ -12,7 +12,7 @@ The only currently supported Server profile is one Linux host running:
 
 Remote databases, separated or multiple brokers, multi-node orchestration and HA are not yet supported by Setup.
 
-Administrators use the Master HTTPS Console/API. Agents initiate outbound device-authenticated NATS WSS/TLS connections to the broker on TCP 443. NATS is the required Agent control plane. Remaining legacy HTTP/configuration compatibility is tracked by [#173](https://github.com/gitarman94/Euryphos/issues/173); Agent HTTPS is not an approved fallback. Agents do not use SSH. SSH is restricted to Setup-to-Server installation and maintenance.
+Administrators use the Master HTTPS Console/API. The intended Agent control plane is outbound device-authenticated NATS WSS/TLS on TCP 443. **External Agent connectivity is not yet qualified:** the current NATS WSS listener is loopback-only. The minimal public WSS/DNS/SAN/ingress work is tracked by [#171](https://github.com/gitarman94/Euryphos/issues/171), and separate-host Agent enrollment qualification by [#53](https://github.com/gitarman94/Euryphos/issues/53). Do not advertise remote Agent enrollment until both pass. Remaining legacy HTTP/configuration compatibility is tracked by [#173](https://github.com/gitarman94/Euryphos/issues/173); Agent HTTPS is not an approved fallback. Agents do not use SSH. SSH is restricted to Setup-to-Server installation and maintenance.
 
 ## Implemented foundations
 
