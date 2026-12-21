@@ -5,6 +5,30 @@ import (
 	"testing"
 )
 
+func TestParseTargetInspectionFactsClassifiesDebian13(t *testing.T) {
+	output := strings.Join([]string{
+		"__EURYPHOS_PLATFORM_ID__=debian",
+		"__EURYPHOS_PLATFORM_VERSION__=13",
+		"__EURYPHOS_SYSTEMD__=/usr/bin/systemctl",
+		"__EURYPHOS_APT__=/usr/bin/apt-get",
+		"__EURYPHOS_DNF__=",
+	}, "\n")
+	facts := parseTargetInspectionFacts(output)
+	if facts.Distribution != "debian" || facts.Version != "13" {
+		t.Fatalf("parsed Debian 13 identity = distribution %q version %q; marker delimiters must not be retained", facts.Distribution, facts.Version)
+	}
+	osName, packageManager, err := classifySetupTarget(
+		facts.Distribution, facts.Version,
+		strings.HasPrefix(facts.SystemdPath, "/"),
+		strings.HasPrefix(facts.APTPath, "/"),
+		strings.HasPrefix(facts.DNFPath, "/"), "unavailable",
+	)
+	if err != nil { t.Fatalf("classify parsed Debian 13 target: %v", err) }
+	if osName != "Debian" || packageManager != "apt" {
+		t.Fatalf("Debian 13 classification = %q/%q, want Debian/apt", osName, packageManager)
+	}
+}
+
 func TestClassifySetupTargetAllowsOnlyQualifiedLinuxFamilies(t *testing.T) {
 	tests := []struct {
 		name, id, version string

@@ -2,6 +2,7 @@ package pki
 
 import (
 	"bytes"
+	"encoding/json"
 	"encoding/pem"
 	"math/big"
 	"testing"
@@ -29,6 +30,35 @@ func newRevocationFixture(t *testing.T) (time.Time, []byte, []byte, []byte, *big
 	cert, err := parseSingleCertificate(leaf, "test leaf")
 	if err != nil { t.Fatal(err) }
 	return now, intermediate, intermediateRequest.PrivateKeyPEM, leaf, cert.SerialNumber
+}
+
+func TestRevocationListMetadataUsesStableJSONFieldNames(t *testing.T) {
+	metadata := RevocationListMetadata{
+		Issuer: "CN=Euryphos Online Issuing Intermediate",
+		Number: "1",
+		ThisUpdate: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC),
+		NextUpdate: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC),
+		RevokedCount: 0,
+	}
+	encoded, err := json.Marshal(metadata)
+	if err != nil {
+		t.Fatalf("marshal CRL metadata: %v", err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatalf("decode CRL metadata JSON: %v", err)
+	}
+	for _, name := range []string{"issuer", "number", "this_update", "next_update", "revoked_count"} {
+		if _, ok := fields[name]; !ok {
+			t.Errorf("CRL metadata JSON is missing stable field %q: %s", name, encoded)
+		}
+	}
+	if len(fields) != 5 {
+		t.Fatalf("CRL metadata JSON has unexpected fields: %s", encoded)
+	}
+	if _, ok := fields["Number"]; ok {
+		t.Fatalf("CRL metadata leaked Go field-name JSON instead of the stable schema: %s", encoded)
+	}
 }
 
 func TestCreateAndValidateCertificateRevocationList(t *testing.T) {

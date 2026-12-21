@@ -17,6 +17,29 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
+func TestParseTargetInspectionFactsStripsMarkerDelimiter(t *testing.T) {
+	output := strings.Join([]string{
+		"__EURYPHOS_UID__=1000",
+		"__EURYPHOS_SUDO_UID__=0",
+		"__EURYPHOS_PLATFORM_ID__=debian",
+		"__EURYPHOS_PLATFORM_VERSION__=13",
+		"__EURYPHOS_SYSTEMD__=/usr/bin/systemctl",
+		"__EURYPHOS_APT__=/usr/bin/apt-get",
+		"__EURYPHOS_DNF__=",
+		"__EURYPHOS_SELINUX_MODE__=unavailable",
+		"__EURYPHOS_EXISTING__=no",
+	}, "\n")
+
+	got := parseTargetInspectionFacts(output)
+	if got.UID != "1000" || got.SudoUID != "0" ||
+		got.Distribution != "debian" || got.Version != "13" ||
+		got.SystemdPath != "/usr/bin/systemctl" || got.APTPath != "/usr/bin/apt-get" ||
+		got.DNFPath != "" || got.SELinuxMode != "unavailable" ||
+		got.ExistingInstallation != "no" {
+		t.Fatalf("target inspection markers were not parsed as exact values: %+v", got)
+	}
+}
+
 type timeoutTestCloser struct {
 	closed bool
 }

@@ -251,7 +251,7 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 		t.Fatalf("run migrations: %v", err)
 	}
 
-	server := &Server{db: db, testAdminToken: "admin-test-token", agentBootstrapTokenHash: hash("test-agent-bootstrap-token-0123456789")}
+	server := withReadyNATSForSetupTest(&Server{db: db, testAdminToken: "admin-test-token", agentBootstrapTokenHash: hash("test-agent-bootstrap-token-0123456789")})
 	handler := securityHeaders(legacyAgentJobTestRoutes(server))
 		setupBody := `{"username":"test-admin","password":"correct-horse-battery"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
@@ -1183,7 +1183,7 @@ func TestDuplicateDetectionFallsBackToSerialManufacturerModel(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil { t.Fatal(err) }
-	server := &Server{db: db}
+	server := withReadyNATSForSetupTest(&Server{db: db})
 	if err := server.recordDuplicateCandidates(ctx, tx, "serial-duplicate"); err != nil { tx.Rollback(); t.Fatal(err) }
 	if err := server.recordDuplicateCandidates(ctx, tx, "placeholder-two"); err != nil { tx.Rollback(); t.Fatal(err) }
 	if err := server.recordDuplicateCandidates(ctx, tx, "unknown-uuid-two"); err != nil { tx.Rollback(); t.Fatal(err) }
@@ -1219,7 +1219,7 @@ func TestAdminSessionAuditSuccessAndFailure(t *testing.T) {
 	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
 	defer cancel()
 	if err:=migrate(ctx,db);err!=nil { t.Fatal(err) }
-	handler:=securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	handler:=securityHeaders(legacyAgentJobTestRoutes(withReadyNATSForSetupTest(&Server{db:db,testAdminToken:"admin-test-token"})))
 		setupBody := `{"username":"audit-admin","password":"correct-horse-battery"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 	performRequest(t,handler,http.MethodPost,"/api/v1/auth/session","bad-token",`{"username":"audit-admin","password":"incorrect-password"}`,http.StatusUnauthorized)
@@ -1403,7 +1403,7 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
-	server := &Server{db:db,testAdminToken:"admin-test-token",cookieSecure:false}
+	server := withReadyNATSForSetupTest(&Server{db:db,testAdminToken:"admin-test-token",cookieSecure:false})
 	handler := securityHeaders(legacyAgentJobTestRoutes(server))
 
 	rootResponse := httptest.NewRecorder()
@@ -1560,7 +1560,7 @@ func TestAdminSessionPersistsAcrossDatabaseReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, cookieSecure: false}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(withReadyNATSForSetupTest(&Server{db: db, cookieSecure: false})))
 		setupBody := `{"username":"restart-admin","password":"restart-test-password"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 
@@ -1820,7 +1820,7 @@ func TestStorageInventoryNormalizationDetailAndUnavailablePreservation(t *testin
 	if err:=db.QueryRow("SELECT count(*) FROM device_storage_volumes WHERE device_id='storage-device'").Scan(&volumeCount);err!=nil { t.Fatal(err) }
 	if diskCount!=1 || volumeCount!=2 { t.Fatalf("unavailable collection erased known storage: disks=%d volumes=%d",diskCount,volumeCount) }
 
-	handler:=securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	handler:=securityHeaders(legacyAgentJobTestRoutes(withReadyNATSForSetupTest(&Server{db:db,testAdminToken:"admin-test-token"})))
 	detail:=performRequest(t,handler,http.MethodGet,"/api/v1/devices/storage-device","admin-test-token","",http.StatusOK)
 	for _,expected:=range []string{`"storage_disks"`,`"storage_volumes"`,`"model":"Example NVMe"`,`"mount_point":"/data"`,`"is_read_only":true`} {
 		if !strings.Contains(string(detail),expected) { t.Fatalf("device detail missing %s: %s",expected,detail) }
@@ -1880,7 +1880,7 @@ func TestServicesInventoryNormalizationAndUnavailablePreservation(t *testing.T) 
 	var count int
 	if err:=db.QueryRow("SELECT count(*) FROM device_services WHERE device_id='service-device'").Scan(&count);err!=nil { t.Fatal(err) }
 	if count!=2 { t.Fatalf("unavailable collection erased known services: count=%d",count) }
-	handler:=securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	handler:=securityHeaders(legacyAgentJobTestRoutes(withReadyNATSForSetupTest(&Server{db:db,testAdminToken:"admin-test-token"})))
 	detail:=performRequest(t,handler,http.MethodGet,"/api/v1/devices/service-device","admin-test-token","",http.StatusOK)
 	for _,expected:=range []string{`"services"`,`"ssh.service"`,`"OpenSSH server"`,`"start_type":"disabled"`} {
 		if !strings.Contains(string(detail),expected) { t.Fatalf("device detail missing %s: %s",expected,detail) }
@@ -1903,6 +1903,11 @@ func TestServiceControlJobPayloadIsStrictlyTyped(t *testing.T) {
 	for _,payload:=range invalid {
 		if validServiceControlPayload(payload) { t.Errorf("unsafe service-control payload accepted: %s",payload) }
 	}
+}
+
+func withReadyNATSForSetupTest(server *Server) *Server {
+	server.initialSetupNATSReadinessOverride = func() bool { return true }
+	return server
 }
 
 func performRequest(t *testing.T, handler http.Handler, method, path, token, body string, expectedStatus int) []byte {
@@ -1935,7 +1940,7 @@ func TestInitialAdministratorSetupRouteLifecycle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
-	server := &Server{db: db}
+	server := withReadyNATSForSetupTest(&Server{db: db})
 	ui := uiRoutes(server)
 
 	loginBefore := httptest.NewRecorder()
@@ -1971,7 +1976,7 @@ func TestResetPrimaryAdminPasswordRevokesSessions(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
-	server := &Server{db: db}
+	server := withReadyNATSForSetupTest(&Server{db: db})
 	setupBody := `{"username":"reset-admin","password":"original-admin-password"}`
 	performRequest(t, apiRoutes(server), http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 	user, err := loadUserByUsername(ctx, db, "reset-admin")
@@ -2045,7 +2050,7 @@ func TestInitialAdministratorSetupRequiresNoCodeAndLocksAfterFirstAccount(t *tes
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
-	server := &Server{db: db}
+	server := withReadyNATSForSetupTest(&Server{db: db})
 	ui := uiRoutes(server)
 	setupPage := httptest.NewRecorder()
 	ui.ServeHTTP(setupPage, httptest.NewRequest(http.MethodGet, "/setup", nil))
@@ -2121,7 +2126,7 @@ func TestLegacyPBKDF2PasswordIsUpgradedAfterSuccessfulVerification(t *testing.T)
 		t.Fatal(err)
 	}
 
-	server := &Server{db: db}
+	server := withReadyNATSForSetupTest(&Server{db: db})
 	handler := apiRoutes(server)
 	password := "legacy-account-password-passphrase"
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
@@ -2176,7 +2181,7 @@ func TestAdministratorCanResetAnotherAdministratorsPassword(t *testing.T) {
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
-		server := &Server{db: db, testAdminToken: "test-admin-token"}
+		server := withReadyNATSForSetupTest(&Server{db: db, testAdminToken: "test-admin-token"})
 	handler := securityHeaders(legacyAgentJobTestRoutes(server))
 	setupBody := `{"username":"first-admin","password":"first-admin-password"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
@@ -2223,7 +2228,7 @@ func TestMaintenanceAccountRoleAndEnableLifecycle(t *testing.T) {
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
-	server := &Server{db: db, testAdminToken: "maintenance-admin-token"}
+	server := withReadyNATSForSetupTest(&Server{db: db, testAdminToken: "maintenance-admin-token"})
 	handler := securityHeaders(legacyAgentJobTestRoutes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"primary-maintainer","password":"primary-maintainer-password"}`, http.StatusOK)
@@ -2286,7 +2291,7 @@ func TestSelfServicePasswordChangeVerifiesCurrentPasswordAndRevokesSessions(t *t
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
-	server := &Server{db: db, cookieSecure: false, testAdminToken: "test-admin-token"}
+	server := withReadyNATSForSetupTest(&Server{db: db, cookieSecure: false, testAdminToken: "test-admin-token"})
 	handler := securityHeaders(apiRoutes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"password-owner","password":"original-password-long"}`, http.StatusOK)
@@ -2386,7 +2391,7 @@ func TestReadinessRequiresNATSWhileLivenessRemainsAvailable(t *testing.T) {
 	}
 	defer db.Close()
 
-	server := &Server{db: db}
+	server := withReadyNATSForSetupTest(&Server{db: db})
 	handler := apiRoutes(server)
 
 	health := performRequest(t, handler, http.MethodGet, "/api/health", "", "", http.StatusOK)
@@ -2429,7 +2434,7 @@ func TestMaintenanceDatabaseHealthCheckOptimizeAndBackup(t *testing.T) {
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
-	server := &Server{db: db, dbPath: dbPath, backupDir: filepath.Join(t.TempDir(), "backups"), testAdminToken: "maintenance-db-token"}
+	server := withReadyNATSForSetupTest(&Server{db: db, dbPath: dbPath, backupDir: filepath.Join(t.TempDir(), "backups"), testAdminToken: "maintenance-db-token"})
 	handler := securityHeaders(apiRoutes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		"{\"username\":\"db-maintainer\",\"password\":\"database-maintainer-password\"}", http.StatusOK)
@@ -2528,10 +2533,10 @@ func TestMaintenanceBackupCleanupRequiresOffHostConfirmationAndPreservesTwoNewes
 	if err := migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	server := &Server{
+	server := withReadyNATSForSetupTest(&Server{
 		db: db, dbPath: dbPath, backupDir: backupDir,
 		testAdminToken: "maintenance-cleanup-admin",
-	}
+	})
 	handler := securityHeaders(apiRoutes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"cleanup-admin","password":"cleanup-admin-password-long"}`, http.StatusOK)
@@ -2612,7 +2617,7 @@ func TestMaintenanceBackupCleanupProtectsNewestYoungSetupAndPreRestoreFiles(t *t
 	if err := migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	server := &Server{db: db, dbPath: dbPath, backupDir: backupDir, testAdminToken: "cleanup-protection-admin"}
+	server := withReadyNATSForSetupTest(&Server{db: db, dbPath: dbPath, backupDir: backupDir, testAdminToken: "cleanup-protection-admin"})
 	handler := securityHeaders(apiRoutes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"cleanup-protection","password":"cleanup-protection-password-long"}`, http.StatusOK)
@@ -2681,7 +2686,7 @@ func TestMaintenanceBackupCleanupRequiresAtLeastThreeVerifiedServerBackups(t *te
 	if err := migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	server := &Server{db: db, backupDir: backupDir, testAdminToken: "cleanup-minimum-admin"}
+	server := withReadyNATSForSetupTest(&Server{db: db, backupDir: backupDir, testAdminToken: "cleanup-minimum-admin"})
 	handler := securityHeaders(apiRoutes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"cleanup-minimum","password":"cleanup-minimum-password-long"}`, http.StatusOK)
@@ -2708,7 +2713,7 @@ func TestRestoreSQLiteDatabaseValidatesAndPreservesRollbackSnapshot(t *testing.T
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
-	performRequest(t, apiRoutes(&Server{db: db}), http.MethodPost, "/api/v1/auth/setup", "",
+	performRequest(t, apiRoutes(withReadyNATSForSetupTest(&Server{db: db})), http.MethodPost, "/api/v1/auth/setup", "",
 		"{\"username\":\"restore-admin\",\"password\":\"restore-admin-password-long\"}", http.StatusOK)
 
 	if _, err := db.ExecContext(ctx, "INSERT INTO machine_groups(name,description,group_type) VALUES('Included in snapshot','snapshot row','static')"); err != nil {
@@ -2767,7 +2772,7 @@ func TestRestoreRejectsSQLiteSidecarSymlinkBeforeOpeningLiveDatabase(t *testing.
 	if err := migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	performRequest(t, apiRoutes(&Server{db: db}), http.MethodPost, "/api/v1/auth/setup", "",
+	performRequest(t, apiRoutes(withReadyNATSForSetupTest(&Server{db: db})), http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"sidecar-admin","password":"sidecar-admin-password-long"}`, http.StatusOK)
 	if _, err := db.ExecContext(ctx,
 		"INSERT INTO machine_groups(name,description,group_type) VALUES('Preserve before sidecar check','must remain','static')"); err != nil {
@@ -2844,7 +2849,7 @@ func TestRestoreAuditFailureRollsBackOriginalDatabase(t *testing.T) {
 	if err := migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	performRequest(t, apiRoutes(&Server{db: db}), http.MethodPost, "/api/v1/auth/setup", "",
+	performRequest(t, apiRoutes(withReadyNATSForSetupTest(&Server{db: db})), http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"restore-admin","password":"restore-admin-password-long"}`, http.StatusOK)
 	if _, err := db.ExecContext(ctx,
 		"INSERT INTO machine_groups(name,description,group_type) VALUES('Before snapshot','snapshot row','static')"); err != nil {
@@ -3149,6 +3154,104 @@ func TestServerListenerUsesIPv4Only(t *testing.T) {
 	}
 }
 
+func TestInitialAdministratorBootstrapRequiresNATSReadiness(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "bootstrap-nats-readiness.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	server := &Server{db: db}
+	body := strings.NewReader(`{"username":"bootstrap-admin","password":"a-long-enough-bootstrap-password"}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", body)
+	request.RemoteAddr = "127.0.0.1:43210"
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	apiRoutes(server).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("loopback bootstrap without NATS mTLS readiness returned HTTP %d, want %d: %s", recorder.Code, http.StatusServiceUnavailable, recorder.Body.String())
+	}
+
+	var users, deniedEvents int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&users); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM audit_log WHERE event_type='auth.setup.failure' AND outcome='denied' AND details_json LIKE '%required_nats_mtls_not_ready%'").Scan(&deniedEvents); err != nil {
+		t.Fatal(err)
+	}
+	if users != 0 || deniedEvents != 1 {
+		t.Fatalf("pre-readiness bootstrap had side effects: users=%d denied audit events=%d", users, deniedEvents)
+	}
+}
+
+func TestLocalHostAddressRequiresLoopbackOrAssignedInterfaceIP(t *testing.T) {
+	localIP := net.ParseIP("192.0.2.10")
+	for _, test := range []struct {
+		name string
+		remoteAddr string
+		localIPs []net.IP
+		want bool
+	}{
+		{name: "IPv4 loopback", remoteAddr: "127.0.0.1:43210", want: true},
+		{name: "IPv6 loopback", remoteAddr: "[::1]:43210", want: true},
+		{name: "assigned management IPv4", remoteAddr: "192.0.2.10:43210", localIPs: []net.IP{localIP}, want: true},
+		{name: "external peer", remoteAddr: "192.0.2.25:43210", localIPs: []net.IP{localIP}, want: false},
+		{name: "malformed peer", remoteAddr: "192.0.2.10", localIPs: []net.IP{localIP}, want: false},
+		{name: "invalid peer IP", remoteAddr: "not-an-ip:43210", localIPs: []net.IP{localIP}, want: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := isLocalHostAddress(test.remoteAddr, test.localIPs); got != test.want {
+				t.Fatalf("isLocalHostAddress(%q) = %t, want %t", test.remoteAddr, got, test.want)
+			}
+		})
+	}
+}
+
+func TestInitialAdministratorBootstrapAcceptsAssignedManagementAddress(t *testing.T) {
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatalf("enumerate local interface addresses: %v", err)
+	}
+	var managementIP net.IP
+	for _, address := range addresses {
+		ip, _, parseErr := net.ParseCIDR(address.String())
+		if parseErr == nil && ip.To4() != nil && !ip.IsLoopback() {
+			managementIP = ip
+			break
+		}
+	}
+	if managementIP == nil {
+		t.Skip("no non-loopback IPv4 address is assigned to this test host")
+	}
+
+	db, err := openDatabase(filepath.Join(t.TempDir(), "bootstrap-management-address.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	server := withReadyNATSForSetupTest(&Server{db: db})
+	body := strings.NewReader(`{"username":"bootstrap-admin","password":"a-long-enough-bootstrap-password"}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", body)
+	request.RemoteAddr = net.JoinHostPort(managementIP.String(), "43210")
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	apiRoutes(server).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("same-host management-address bootstrap returned HTTP %d, want %d: %s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+}
+
 func TestInitialAdministratorBootstrapRejectsRemoteCallers(t *testing.T) {
 	db, err := openDatabase(filepath.Join(t.TempDir(), "bootstrap-loopback.db"))
 	if err != nil {
@@ -3160,7 +3263,7 @@ func TestInitialAdministratorBootstrapRejectsRemoteCallers(t *testing.T) {
 	if err := migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	server := &Server{db: db}
+	server := withReadyNATSForSetupTest(&Server{db: db})
 	body := strings.NewReader(`{"username":"bootstrap-admin","password":"a-long-enough-bootstrap-password"}`)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", body)
 	request.RemoteAddr = "192.0.2.25:43210"
@@ -3483,7 +3586,7 @@ func TestJobForceCancelRejectsAlreadyCompletedInstruction(t *testing.T) {
 	if _,err:=db.ExecContext(ctx,"INSERT INTO devices(id,status,token_hash,hostname,last_seen) VALUES(?,'approved',?,?,'')",deviceID,hash("terminal-force-token"),"terminal-host");err!=nil{t.Fatal(err)}
 	if _,err:=db.ExecContext(ctx,"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'completed')",jobID,"inventory.refresh","{}");err!=nil{t.Fatal(err)}
 	if _,err:=db.ExecContext(ctx,"INSERT INTO job_targets(job_id,device_id,status,claim_id) VALUES(?,?,'succeeded',?)",jobID,deviceID,"44444444-4444-4444-8444-444444444444");err!=nil{t.Fatal(err)}
-	handler:=securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	handler:=securityHeaders(legacyAgentJobTestRoutes(withReadyNATSForSetupTest(&Server{db:db,testAdminToken:"admin-test-token"})))
 	performRequest(t,handler,http.MethodPost,"/api/v1/jobs/"+jobID+"/force-cancel","admin-test-token",`{"reason":"Too late"}`,http.StatusConflict)
 	var requests int
 	if err:=db.QueryRowContext(ctx,"SELECT count(*) FROM job_force_cancel_requests WHERE job_id=?",jobID).Scan(&requests);err!=nil{t.Fatal(err)}

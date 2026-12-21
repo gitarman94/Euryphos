@@ -1,22 +1,27 @@
+## Current source-pinned Setup alpha candidate
+
+Use only the exact-head candidate from PR validation [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829):
+- Source commit: `fb829a5a1760c7d841981454899b30e2b79f3f39` on PR #192 branch `p0a-installer-serialization`.
+- GitHub Actions artifact: `euryphos-setup-test-candidate`, ID `17453811376`.
+- GitHub artifact digest: `sha256:b8b8d9e61b302f22e84f5f0b6c2dd093bd7cce6bd540f145c5d42cb2066582cc`; 25,587,125 bytes; expires 2027-03-21.
+- The build embeds the exact source pin. Linux amd64 was built natively and its `-h` invocation passed. Windows amd64 and macOS arm64 were cross-compiled only.
+- Push validation [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR validation [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live NATS integration [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) all passed on this exact source head.
+
+The digest is GitHub's artifact archive digest, not an individual executable checksum. Verify the included `SHA256SUMS` before running the binary. Obtain the candidate only through the linked GitHub Actions run; no local or chat-supplied binary is canonical.
+
+See [the P0-A Alpha Test Plan](ALPHA_TEST_PLAN.md) for the controlled first-host sequence and exit criteria.
+
 # Euryphos Server — First-install qualification runbook
 
-**Status: DRAFT — NOT YET CLEARED FOR OWNER EXECUTION**
+**Status: ALPHA TEST ONLY — LIMITED OWNER EXECUTION ON DISPOSABLE TEST SYSTEMS; NOT APPROVED FOR PRODUCTION**
 
-**Installer source/CI status — 2026-12-21:** Server PR #190 is open and Ready for independent review (not merged) at head `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`. Exact-head push Go validation [#50203381626](https://github.com/gitarman94/Euryphos/actions/runs/50203381626), PR Go validation/supply-chain/OpenSSH 10.6p1 hybrid-composite interoperability [#50203390104](https://github.com/gitarman94/Euryphos/actions/runs/50203390104), and paired live pinned-NATS Agent/certificate lifecycle [#50203390218](https://github.com/gitarman94/Euryphos/actions/runs/50203390218) passed. Setup SSH, installer, browser ML-DSA trust lifecycle and cross-build checks are included in the PR validation. This does not qualify the owner workstation or a deployed Debian host; this runbook remains DRAFT and is not authorized for execution. The current branch head is the source candidate for review, not a production release. The first-install artifact/NSS scan remains bounded to two minutes and 64 KiB per output stream. Follow-on manifest inspection uses a two-minute whole-SSH-exchange deadline and 1 MiB + 4096-byte per-stream cap; live Master/SQLite inspection uses a 60-second whole-exchange deadline and 16 KiB per-stream cap. The live-inspection parser requires exactly one of each 15 expected records and exactly one final newline; it rejects missing, duplicate, unknown, malformed, blank, diagnostic, extra trailing and unterminated/truncated records. All inspection exchanges bound SSH channel creation, exec acknowledgement and command execution. On timeout, Setup closes SSH, marks the target disconnected, closes/clears workstation authentication resources and preserves verified target identity for a fresh host-key-verified reconnect. Incomplete or oversized responses remain unverified and cannot infer installed state or unlock PKI.
+This is the controlled alpha procedure for one disposable Linux Server host. It does not authorize production use. Independent review, full production qualification and release approval remain later gates.
 
-The first-install artifact/NSS response parser now requires exactly one marker record and exactly one terminal newline. It no longer trims SSH stdout or skips blank lines. Regression cases reject banners/diagnostics, blank or extra records, missing terminators, CRLF, whitespace-padded values, unknown/duplicate artifact names and truncation; the real isolated clean-target scanner output is passed through this parser in the integration test.
+PR #190 was merged into Server `main` as `b01436660bb398701aef135eeb3dd0265e383f25` after its exact-head Go, supply-chain, OpenSSH hybrid/composite and paired live NATS checks passed. PR #192 is the P0-A integration candidate, now targeting `main` from `p0a-installer-serialization`; its application/source checkpoint remains `fb829a5a1760c7d841981454899b30e2b79f3f39`. The previous PR #192 tip `73932674dfb5f70c837529e7b79eaa6008f439a7` passed exact-head push [#50878086767](https://github.com/gitarman94/Euryphos/actions/runs/50878086767), PR [#50878094315](https://github.com/gitarman94/Euryphos/actions/runs/50878094315) and paired NATS [#50878094063](https://github.com/gitarman94/Euryphos/actions/runs/50878094063); the present documentation-only correction does not change installer/runtime source. Check the live PR for its current head and checks.
 
-The preceding strict live-inspection parser source/test candidate `549c2049a3877c35a28095c79ceb0a5a83d7e72c` passed exact-head push and PR Go validation [#49576377605](https://github.com/gitarman94/Euryphos/actions/runs/49576377605), [#49576391397](https://github.com/gitarman94/Euryphos/actions/runs/49576391397). The previously validated docs-only Server PR head `727586119cd6be4f506819c2676281324240b608` also passed push/PR validation and paired pinned-NATS lifecycle [#49577726604](https://github.com/gitarman94/Euryphos/actions/runs/49577726604), [#49577745037](https://github.com/gitarman94/Euryphos/actions/runs/49577745037), [#49577745029](https://github.com/gitarman94/Euryphos/actions/runs/49577745029). The subsequent status-only documentation revision `97778fcfa438aa5e5965ac7267b1e9b6f5035446` also passed exact-head push/PR/NATS validation [#49579197830](https://github.com/gitarman94/Euryphos/actions/runs/49579197830), [#49579218629](https://github.com/gitarman94/Euryphos/actions/runs/49579218629), [#49579218599](https://github.com/gitarman94/Euryphos/actions/runs/49579218599). All three jobs passed: Go tests/vet, installer/systemd/SELinux/package checks, Server/PKI/Setup builds, Chrome/NSS ML-DSA trust lifecycle and Setup cross-compilation; OpenSSH 10.6p1 hybrid/composite interoperability; and SBOM/license/vulnerability scanning. The source/test candidate is the pinned build revision; subsequent branch updates are documentation-only. The paired pinned-NATS Server/Agent certificate lifecycle also passed on this PR candidate in [#49576391359](https://github.com/gitarman94/Euryphos/actions/runs/49576391359). **These are hosted CI/fixture results only; they do not authorize operator execution or satisfy workstation/host qualification.** The runbook remains DRAFT pending maintainer review and actual owner-workstation qualification.
+The validated source checkpoint `fb829a5a` passed push Go [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR Go [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live Agent/NATS lifecycle [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796). Before this documentation synchronization, branch tip `7c4e00763e6034ea81d4aa5b99dce18d1365293e` also passed exact-head push Go [#50868874445](https://github.com/gitarman94/Euryphos/actions/runs/50868874445), PR Go [#50868886487](https://github.com/gitarman94/Euryphos/actions/runs/50868886487) and paired live Agent/NATS lifecycle [#50868886288](https://github.com/gitarman94/Euryphos/actions/runs/50868886288). Hosted CI covered Go tests/vet, supply-chain, hybrid/composite OpenSSH, seven installer-lock images, clean-source Setup build, Debian 13/systemd container first install/readiness, Setup-over-SSH and SSH-loss/read-only recovery. These are hosted CI/container results only; they do not qualify an owner workstation or full-system host. Independent review remains deferred as the owner directed.
 
-This document records the intended operator path for one disposable Debian 13 qualification host. It is being written as part of P0-A installer / first-install readiness. It has not yet passed a complete end-to-end host test. Do not use it on a production system, and do not treat an install command or a green CI run as proof that the deployment is Ready.
-
-The operator should not begin the Debian 13 Gate 0 host test until this runbook is checked against the exact Setup build, automated install/activation tests pass, and the project explicitly changes this status to **READY FOR DISPOSABLE-HOST TEST**.
-
-## Automated browser trust regression — CI evidence only
-
-The current PR #190 head `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7` passed its exact-head CI browser trust lifecycle in Go workflow [#50203390104](https://github.com/gitarman94/Euryphos/actions/runs/50203390104): automated tests verified rejection before trust, successful UI access after exact temporary ML-DSA root import, rejection after trust removal and fresh-root behavior after Setup restart. The paired pinned-NATS lifecycle passed in [#50203390218](https://github.com/gitarman94/Euryphos/actions/runs/50203390218). This is headless CI evidence only, not owner-workstation trust-store qualification.
-
-This is an automated headless CI regression, not a qualification of the operator's workstation, browser profile, local trust store, process restart/reconnect workflow, or a real Debian target. The owner-workstation steps below remain mandatory. The runbook remains DRAFT and is not authorized for execution.
+The first real-host test is **one full Debian 13 systemd VM or bare-metal Server**, with Master + local SQLite + co-located NATS. This is also the intended small-fleet topology: separate Agents connect outbound to the NATS WSS listener on that same Server; they do not need a separate broker host. The PR #192 alpha branch already implements the explicit local-interface WSS bind on TCP4/443. First pass the Server install/activation/readiness stage, then qualify the selected DNS, firewall/routing and remote Agent connection under [#53](https://github.com/gitarman94/Euryphos/issues/53). The branch's direct-ingress code is implemented; external host/network qualification remains outstanding. Do not hand-edit the generated NATS config or use a wildcard bind.
 
 ## 1. What the installer currently is
 
@@ -34,7 +39,13 @@ The clean-install path has two stages:
 
 **NATS is mandatory.** A base installer exit code is not a completed or Ready Euryphos deployment. The README's direct `curl | bash` development example is not a substitute for this Setup sequence.
 
-The target installer serializes every mutating action with the host-wide non-blocking lock `/run/lock/euryphos-installer.lock`. It requires `flock` and `stat`, verifies that the lock directory is owned by the effective user and is not group/world-writable, rejects symlinked lock paths, and keeps the lock file owner-only (`0600`). A concurrent operation or unsafe lock path must stop the installer before bootstrap or host mutation; do not remove the lock file or bypass the check to force progress. The lock-owning parent shell waits for the installer worker and retains the lock for the complete operation; the worker closes the lock descriptor before starting helper/build/service child processes so they cannot accidentally retain it. The lock is released automatically when the installer exits.
+The target install summary identifies the HTTPS address as the **Management Console** only. It identifies Agent transport as authenticated NATS WSS/TLS on TCP 443; it must not label the Master HTTPS URL as an Agent API or provide the Master HTTPS certificate as Agent broker trust. On a clean install, the summary states that the deployment is not Ready until Setup completes NATS and Master mTLS activation. Setup also verifies the staged installer file's SHA-256 on the target against the digest stored in the reviewed plan before invoking it; transfer integrity is not inferred solely from the local pre-transfer hash.
+
+The final Setup administrator-creation request runs on the target through the verified SSH session but uses the configured Master management HTTPS IP, so the Server sees its own assigned interface address rather than a loopback source. `POST /api/v1/auth/setup` therefore permits only loopback or an exact IP currently assigned to a local interface (interface-enumeration failure denies access); it does not trust a subnet or forwarded client header. The handler independently checks live Master/NATS mTLS readiness, including both required connections and subscriptions. Before readiness it records a denial and returns HTTP 503 without creating an account. These checks are enforced server-side; the Setup UI check is not the security boundary.
+
+Before taking the Euryphos mutex, the installer may perform one narrowly scoped package-manager bootstrap if a supported minimal OS image lacks the required lock tools or package-manager frontend. It installs only missing `util-linux` (for `flock`), `coreutils` (for `stat`), and—on a RHEL/Rocky/Alma minimal image that exposes `microdnf` but not full `dnf`—the `dnf` frontend required by the existing RHEL package adapter. Debian uses APT; RHEL-family hosts use DNF when available or `microdnf` on minimal images. The package manager's own transaction lock protects this prerequisite operation, and repository/package signature verification remains enabled. This pre-lock exception must not alter Euryphos release files, configuration, databases, identities, services, systemd state, or deployment manifests. Any package bootstrap failure aborts before Euryphos host-state mutation.
+
+After that prerequisite transaction, the target installer serializes every Euryphos mutating action with the host-wide non-blocking lock `/run/euryphos-installer.lock`. It verifies that the lock directory is owned by the effective user and is not group/world-writable, rejects symlinked lock paths, verifies regular-file ownership, and keeps the lock file owner-only (`0600`). A concurrent operation or unsafe lock path must stop the installer; do not remove the lock file or bypass the check to force progress. The main installer shell retains FD 9; synchronous child processes inherit the same locked open-file description. If the owner shell is interrupted while a foreground child continues, that child keeps the mutex until it exits. The production regression kills the owner shell during a child operation, confirms a competing installer is still rejected, and confirms release after the child completes. The installer and sourced helpers were audited for detached/background operations; none was found.
 
 ## 2. Qualification target and network preparation
 
@@ -56,8 +67,8 @@ Example address plan (replace every documentation address/name):
 
 | Purpose | Example |
 |---|---|
-| Master HTTPS | `192.0.2.10:443` |
-| NATS WSS ingress | `192.0.2.11:443` |
+| Master HTTPS | `192.0.2.10:8443` |
+| NATS WSS ingress | `192.0.2.10:443` |
 | NATS DNS SAN / Agent URL | `nats.example.test` |
 | Server hostname | `master.example.test` |
 
@@ -137,25 +148,38 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-This runbook's Setup source/review candidate is Server PR #190 head `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`. Its exact-head push Go validation [#50203381626](https://github.com/gitarman94/Euryphos/actions/runs/50203381626), PR validation [#50203390104](https://github.com/gitarman94/Euryphos/actions/runs/50203390104) and paired pinned-NATS lifecycle [#50203390218](https://github.com/gitarman94/Euryphos/actions/runs/50203390218) passed. This updates the source pin and hosted-CI record only; it does not change the runbook's DRAFT status or satisfy workstation/target-host qualification.
+For a PR test candidate, use the artifact `euryphos-setup-test-candidate` attached to the **current exact-head PR Go workflow**. Do not download an artifact from an earlier run or use a moving-branch binary.
 
-The pinned Setup source uses a short-lived ML-DSA-44 root CA and separately keyed ML-DSA-44 localhost server leaf; only the public root certificate is written to a temporary PEM file, and the CA private key remains in process memory. Setup closes pending SSH authentication material and remote sessions on graceful shutdown and unexpected listener failure. It removes its public root PEM on process exit, with an explicit terminal warning if removal fails. Browser trust-store removal remains a separate mandatory operator action. The read-only recovery scanner recognizes a genuinely clean target while retaining strict checks for partial installs; only `getent` status 2 means an identity is absent. Service-group isolation reuses verified passwd lookups. Setup journals inspection-only state for dirty or unverifiable targets, consumes/quarantines superseded plans, binds inspection to the exact SSH host/port/account/fingerprint, and repeats the scan before approval and pre-execution. The remote shell installer independently guards both first-install entry and service-account creation. Regressions cover partial NATS state, post-review artifact creation, malformed scanner output, exact-target recovery, journal persistence, NSS errors, group isolation, SSH timeout/output limits, Setup cleanup and temporary-root cleanup. The runbook remains DRAFT; hosted CI does not authorize operator execution.
-
-Build exactly this source revision; do not follow a moving branch.
+After downloading and extracting the artifact:
 
 ```bash
-git clone --single-branch --branch pqc-gate0-implementation \
-  https://github.com/gitarman94/Euryphos.git
-cd Euryphos
-git checkout --detach 549c2049a3877c35a28095c79ceb0a5a83d7e72c
+cat BUILD-INFO.txt
+sha256sum --check SHA256SUMS
+file euryphos-setup-linux-amd64
+./euryphos-setup-linux-amd64 -h
+```
 
-test "$(git rev-parse HEAD)" = "549c2049a3877c35a28095c79ceb0a5a83d7e72c"
+Confirm the source SHA in BUILD-INFO.txt equals the immutable source SHA recorded for the selected candidate in the Alpha Test Plan (`fb829a5a1760c7d841981454899b30e2b79f3f39` for artifact 17453811376). Do not compare it to a later documentation-only PR head; do not substitute a moving-branch build. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This artifact is unsigned and is not a tagged release or production-approved installer.
+
+For a local build, pin the exact reviewed PR commit. Do not use a moving branch or omit the linker pin:
+
+```bash
+SOURCE_SHA="fb829a5a1760c7d841981454899b30e2b79f3f39" # exact alpha candidate source pin
+git clone https://github.com/gitarman94/Euryphos.git
+cd Euryphos
+git checkout --detach "$SOURCE_SHA"
+test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
 go version
 
 mkdir -p bin
-go build -trimpath -o bin/euryphos-setup ./cmd/euryphos-setup
+go build -trimpath \
+  -ldflags "-X main.setupInstallerSourceCommit=$SOURCE_SHA" \
+  -o bin/euryphos-setup ./cmd/euryphos-setup
 ./bin/euryphos-setup
 ```
+
+The linker variable is a security-relevant source pin: it makes the Setup deployment plan and target installer fetch the same immutable source commit used to build Setup. A binary with an empty `setupInstallerSourceCommit` may resolve from moving `main` and must not be used as the reviewed candidate.
+
 The repository pins Go toolchain 1.27.5. Build with that toolchain. A build may download the pinned Go toolchain and Go modules through the configured Go proxy; standard checksum-database verification remains enabled. The target installer follows the same pinned `go.mod` toolchain when source-building Server and PKI. The program prints:
 
 - The local HTTPS URL to open in the workstation browser.
@@ -212,6 +236,22 @@ fi
 
 Setup attempts to remove the temporary PEM file on every process exit. If filesystem permissions or another OS error prevents removal, Setup prints a visible warning with the exact path; verify that path is absent before considering workstation cleanup complete. The PEM contains only the public root certificate, but it is still temporary trust material and should not be left behind. Browser trust-store entries are separate and are not removed by Setup; verify removal of the exact root entry before considering workstation cleanup complete.
 
+### Owner-workstation profile acceptance — mandatory; not covered by headless CI
+
+The CI script `scripts/test-setup-browser.sh` deliberately replaces `HOME` and `XDG_CONFIG_HOME`, creates a temporary NSS database and launches headless Chrome. It proves the product trust lifecycle in an isolated profile; it does **not** test the owner's real browser profile, OS certificate manager, desktop session, journal ownership or SSH reconnect.
+
+Perform this procedure on the actual administrator workstation, under the normal desktop account (never with `sudo`):
+
+1. Build the exact reviewed Setup source revision in Section 4 and launch it from a terminal that remains open. Record the printed HTTPS loopback URL, temporary root-CA DER SHA-256 fingerprint and public PEM path. Confirm that the PEM is mode 0600 and contains only the public certificate.
+2. Before importing trust, open the printed URL in the actual supported browser profile. It must reject the connection as an untrusted root. Do not click through a warning.
+3. Import only the printed root CA into the actual browser/OS trust store, for TLS server authentication only. Compare the imported certificate's DER SHA-256 fingerprint to the exact value printed by Setup. Restart the real browser process and verify that the Setup UI loads. Do not import the leaf, enable email/object-signing trust, or add a classical fallback.
+4. Stop Setup normally. Verify the printed temporary PEM path no longer exists. Remove the exact root entry from the same browser profile/OS trust store. Restart the browser and verify the former Setup URL is rejected again. Record the browser version, trust-store/profile used, fingerprint, import result, removal result and restart evidence.
+5. Restart Setup under the same OS account and profile. Verify the new root fingerprint differs from the previous run and that the removed root does not trust it. Import the new root, restart the real browser, and verify the UI loads. Stop Setup, verify PEM cleanup, remove the new root, restart the browser and verify the URL is rejected.
+6. For the reconnect portion, use the disposable target from Section 5.2. Start an approved, non-production Setup operation, interrupt the Setup process/session at a documented transaction boundary, then restart Setup under the same workstation account. Verify the existing `operations.json` journal is read rather than replaced; reconnect only to the original SSH host, port, account and out-of-band verified host-key fingerprint; select **Inspect first-install outcome**; and verify the consumed plan is not replayed. Preserve the journal and logs if the state is partial or uncertain.
+7. Verify that no temporary root entry remains in the actual trust store and no temporary root PEM remains on disk. Do not upload the private Setup journal, private keys, passwords, bootstrap credentials or unredacted authorization material.
+
+**Pass criteria:** the actual profile rejects before import, accepts only after exact-root import, rejects again after exact-root removal, accepts a new ephemeral root only after its own verified import, and successfully restarts/reconnects to the exact original target without replaying a consumed plan. Any fingerprint mismatch, retained trust entry, missing PEM cleanup, changed SSH identity, lost journal or non-read-only recovery action is a fail. Attach redacted evidence to Server issue #22. For the owner-authorized disposable alpha, complete this workstation profile before proceeding to the full-system Server stage. Independent runbook review is not a prerequisite to this alpha; it remains required before release/production use.
+
 The Go `crypto/mldsa` package is part of the pinned Go 1.27.5 toolchain. Go documents that the package is unavailable in the Go FIPS 140-3 module v1.0.0 and available in v1.26.0 or later. Confirm the exact FIPS module/policy configuration used for the workstation build; if ML-DSA is unavailable under that policy, stop rather than substitute a classical certificate.
 
 ## 5. Connect, inspect and install the Basic profile
@@ -246,6 +286,55 @@ For a clean-install plan request, Setup performs a full read-only artifact inven
 5. If the target is not the exact original SSH host/port/account/fingerprint, the inspection is rejected before a remote command is issued. Resolve the identity mismatch before continuing.
 
 The recovery workflow, protected parent/release checks and manifest ownership checks passed exact-source-head CI on `2303409021886385fdf75dee8b74090a62017662`: Go validation, full tests/vet, Linux packaging, Server/PKI/Setup builds and cross-compilation, installer/deployment/systemd/SELinux and RHEL safety checks, OpenSSH 10.6p1 hybrid/composite interoperability and supply-chain/SBOM/license/vulnerability validation ([#49370120750](https://github.com/gitarman94/Euryphos/actions/runs/49370120750)); paired pinned-NATS Server/Agent integration ([#49370131478](https://github.com/gitarman94/Euryphos/actions/runs/49370131478)). The clean-target regression executes the real scanner through its inventory/clean branch with production paths redirected to a temporary filesystem and an isolated `getent` stub; it asserts the exact parseable `none` marker. The read-only scan also verifies the real non-symlink `/opt/euryphos`, releases and components parent directories, `/etc/euryphos`, and `/var/lib/euryphos`, deployment and backups directories with exact ownership/modes installed by `install.sh`; the root:root 0600 environment file; the active release pointer resolving to one direct protected releases child; active release directory and Server/PKI executable ownership/modes; the service-owned euryphos:euryphos mode-0600 manifest and protected data directories; dedicated Master/NATS primary and supplemental group isolation; `/etc/euryphos/nats` root:nats 0750, `/var/lib/nats` nats:nats 0700, root:root 0644 systemd unit files, and root-owned pinned NATS v2.15.3 runtime metadata, archive digest, exact architecture-specific upstream URL, non-symlink status for LICENSE, VERSION, ARCHIVE_SHA256 and UPSTREAM_URL, exact amd64/arm64 upstream URL mapping, file modes and binary version. Setup's read-only health probe uses the explicit configured Master management IPv4 and confirms that address is assigned on the target; wildcard fallback and loopback assumptions are not accepted. Runbook maintainer review and manual workstation restart/UI qualification are still pending. These steps are not authorized for owner execution and do not replace the required disposable Debian 13/systemd/SELinux test.
+
+## 5.2 Native installer operation matrix — mandatory on every supported host class
+
+Run this matrix on **native full-system VMs or bare-metal hosts**, not Docker/Podman/OCI containers, LXC, or an Ubuntu-hosted CI runner. Use a disposable VM with a restorable snapshot and no customer data. The currently supported Linux qualification rows are Debian 13, RHEL 9, RHEL 10, Rocky Linux 9, Rocky Linux 10, AlmaLinux 9 and AlmaLinux 10. Use a separate clean host/snapshot for each distribution and version. On every RHEL-family target, SELinux must remain **Enforcing**; do not switch to Permissive to obtain a pass.
+
+Before each row, record the exact OS ID/version, architecture, kernel, systemd, SELinux mode, package-manager version, source SHA, installer SHA-256, target snapshot ID and test evidence directory. Start from a clean snapshot. Use the exact pinned source checkout and adjacent helper files; never pull a moving `main` branch for a qualification run. Keep all confirmations interactive on the target console. Do not set `EURYPHOS_CONFIRM_UPGRADE=1` for this manual acceptance.
+
+The installer exposes these public action semantics:
+
+- `install` is the clean first-install path. Use the Setup-reviewed plan from Sections 4–5, with the independent target clean-state guard intact.
+- A direct `upgrade` argument is intentionally rejected before host mutation. The supported upgrade/preserve-data entry point is `reinstall --preserve-data`, which internally selects the guarded upgrade path and requires one explicit maintenance approval. Test the direct rejection as a negative case; do not bypass it.
+- `reinstall --purge` requires typing the exact destructive confirmation `DELETE EURYPHOS DATA`, removes the prior Euryphos deployment/data/service identities, then enters the clean-install path.
+- `restore-database <verified-backup-file-name>` accepts only a timestamped Euryphos backup/pre-restore name, requires the exact restore confirmation, validates the restored database, and retains a pre-restore rollback snapshot.
+- `uninstall` removes binaries and services while preserving configuration, accounts, SQLite data, backups, device credentials and NATS data. `uninstall --purge` is a separate destructive action and requires the same exact data-deletion confirmation.
+
+On the target, from the pinned source checkout, the maintenance command forms are:
+
+```bash
+sudo bash scripts/install.sh upgrade                         # negative test: must reject before mutation
+sudo bash scripts/install.sh reinstall --preserve-data       # supported upgrade/preserve-data path
+sudo bash scripts/install.sh restore-database '<exact-verified-backup-filename>' # replace with an existing verified filename
+sudo bash scripts/install.sh reinstall --purge               # destructive purge followed by clean install
+sudo bash scripts/install.sh uninstall                       # remove binaries/services; preserve data
+sudo bash scripts/install.sh uninstall --purge               # destructive final cleanup
+```
+
+Use a real, non-secret application-level sentinel record created through the UI/API to prove preservation and restore. Do not edit SQLite tables or deployment manifests directly. The exact sequence for each native target is:
+
+1. **First install:** from the clean snapshot, complete the Setup plan and Basic single-node install. Confirm the expected service accounts, protected files, releases, manifest, SQLite integrity and service units. Record deployment ID, node ID, database path, active release and NATS runtime version. Do not treat the base install as Ready; complete Section 6 before creating the first primary administrator.
+2. **Direct-upgrade negative test:** invoke the `upgrade` command shown above from the pinned source checkout. It must fail with the unsupported-action diagnostic before package-manager bootstrap, helper download, lock creation or Euryphos state mutation. Compare the before/after service, filesystem, configuration and database evidence.
+3. **Upgrade / preserve-data reinstall:** create a unique application-level sentinel and record its immutable ID and relevant state. Run `reinstall --preserve-data` and approve its single maintenance window. Verify the sentinel, primary administrator, device/group data, deployment ID, node ID, configuration, NATS identity and database contents remain. Verify the new release is active and the service passed its trusted HTTPS/SQLite health checks. An incomplete upgrade must restore the previous release/service state or retain its recovery evidence and stop.
+4. **Database restore:** create a verified backup while the known sentinel is present. Add a second unique sentinel after that backup. Run `restore-database` against the exact verified filename and type the required restore confirmation. Verify the pre-restore snapshot was retained, SQLite integrity passes, the first sentinel is restored, and the later sentinel is absent. Verify the service health check succeeds; otherwise confirm the transaction restores the pre-restore snapshot and leaves the service safely stopped if rollback fails.
+5. **Purge reinstall:** create a final unique sentinel, then run `reinstall --purge` and type `DELETE EURYPHOS DATA`. Verify the old database, backups, accounts, credentials, deployment manifest and old identity are gone; the clean installation receives a new deployment/node identity and does not inherit the old primary administrator or application data. Complete the full Section 6 setup again before declaring it Ready.
+6. **Non-purge uninstall:** run `uninstall`. Verify binaries and both Euryphos systemd units are removed/disabled, while `/etc/euryphos`, `/var/lib/euryphos`, `/var/lib/nats`, service accounts, SQLite, backups and device credentials remain. Record the exact preserved ownership and modes.
+7. **Purge uninstall:** from the same pinned source checkout, run `uninstall --purge` and type `DELETE EURYPHOS DATA`. Verify `/opt/euryphos`, `/etc/euryphos`, `/var/lib/euryphos`, `/var/lib/nats`, service units and Euryphos/NATS service accounts are absent; on RHEL-family targets verify the Euryphos SELinux module is removed. Record remaining OS dependency packages; the installer does not perform a general OS package cleanup.
+
+Take a fresh snapshot before each destructive sub-case if a prior failure leaves the host uncertain. Preserve logs and journals on failure; never delete evidence to make a subsequent case pass. Do not perform unrelated OS upgrades or package cleanup. A native row passes only when every applicable action, preserved/deleted data assertion, health check and recovery check passes. Record a separate PASS/FAIL and evidence path for every action on every host:
+
+| Native target | First install | Direct upgrade rejected | Preserve-data reinstall | DB restore/rollback | Purge reinstall | Uninstall preserve | Uninstall purge | SELinux |
+|---|---|---|---|---|---|---|---|---|
+| Debian 13 full systemd | Pending | Pending | Pending | Pending | Pending | Pending | Pending | Enforcing required |
+| RHEL 9 full systemd | Pending | Pending | Pending | Pending | Pending | Pending | Pending | Enforcing required |
+| RHEL 10 full systemd | Pending | Pending | Pending | Pending | Pending | Pending | Pending | Enforcing required |
+| Rocky Linux 9 full systemd | Pending | Pending | Pending | Pending | Pending | Pending | Pending | Enforcing required |
+| Rocky Linux 10 full systemd | Pending | Pending | Pending | Pending | Pending | Pending | Pending | Enforcing required |
+| AlmaLinux 9 full systemd | Pending | Pending | Pending | Pending | Pending | Pending | Pending | Enforcing required |
+| AlmaLinux 10 full systemd | Pending | Pending | Pending | Pending | Pending | Pending | Pending | Enforcing required |
+
+Hosted minimal-image tests qualify only the lock-tool bootstrap prerequisites. They do not count as any row above.
 
 ## 6. Complete required PKI and NATS activation
 
@@ -292,23 +381,59 @@ For the NATS listener identity, use the single DNS name that the Agent will conn
 2. Click **Validate and write protected NATS configuration**. The expected target config path is `/etc/euryphos/nats/nats.conf`; Setup must report direct NATS TLS termination, local native listener `127.0.0.1:4222`, and the selected dedicated WSS ingress IP on TCP 443. This action writes configuration; it does not itself start the service.
 3. Copy the SHA-256 fingerprint of the NATS server leaf certificate from the issuance/import result.
 4. Enter that exact 64-character fingerprint and select **Confirm fingerprint and activate NATS service**.
-5. Require Setup to report the NATS service enabled/active and the authorized mTLS publish/subscribe probe successful. If activation fails or is interrupted, use the explicit Setup recovery/inspection flow; do not hand-edit the activation journal or simply re-run activation.
+5. Require Setup to report the NATS service enabled/active and the authorized mTLS publish/subscribe probe successful. The implementation uses a short-lived, one-use systemd start permit bound to the pending activation journal; systemd consumes it automatically for the intended start. Operators must not create, copy, or modify permits. If activation fails or is interrupted, use the explicit Setup recovery/inspection flow; do not hand-edit the activation journal or simply re-run activation.
 
 ### 6.5 Activate the Master mTLS client
 
 1. Copy the exact SHA-256 fingerprints for the NATS server leaf and the Master→NATS client leaf.
 2. Enter both in **Master NATS client activation**.
 3. Select **Confirm both fingerprints and enable Master NATS client**.
-4. Require the receipt to confirm `euryphos.service` active, `messaging=nats-mtls`, both exact fingerprints and a fresh authorized mTLS publish/subscribe probe.
+4. Require the receipt to confirm `euryphos.service` active, `messaging=nats-mtls`, both exact fingerprints and a fresh authorized mTLS publish/subscribe probe. The one-use systemd permit is bound to the durable journal and exact enabled protected environment; systemd consumes it automatically. After restart or reboot with an incomplete journal and no volatile permit, the pre-start recovery hook restores the prior disabled environment.
 5. Select **Inspect NATS readiness**. The deployment must not proceed to primary-admin creation while any readiness field is false or an activation journal is pending.
 
 ### 6.6 Create the first primary administrator
 
 Only after NATS and Master mTLS readiness pass should the first-admin controls become available. Create the primary administrator through Setup, record the HTTPS Console URL and complete the first login using the verified Master certificate identity.
 
+### 6.7 Full Debian 13/systemd/SELinux-Enforcing acceptance and failure injection
+
+This is the primary P0-A/#22 host qualification. Use a **full disposable Debian 13 systemd VM or bare-metal target** with SELinux Enforcing, a recoverable snapshot and the same two-address/one-NIC-capable layout in Section 2. A container, isolated systemd unit fixture, Proxmox LXC or green CI workflow is not a substitute. Do not use a production host.
+
+Complete the positive transaction first:
+
+1. Complete Sections 4–6.6 on the actual workstation/target pair. Before NATS activation, record that `/api/ready` is not Ready and that the first-primary-admin action is unavailable.
+2. Configure NATS with the exact listener identity and protected config. Record the NATS server leaf DER fingerprint, DNS/IP/SPIFFE SANs, listener bindings, unit state, process identity and SELinux domain/port labels.
+3. Activate NATS using the exact fingerprint. Verify the service is enabled/active and the authorized mTLS publish/subscribe plus scoped ACL probe succeeds.
+4. Activate the Master mTLS client with both exact fingerprints. Verify the receipt reports `euryphos.service` active, `messaging=nats-mtls`, both fingerprints and a fresh authorized probe.
+5. Inspect readiness and require every NATS, subscription and Master-client field true. Only now create the first primary administrator and complete a real first login over verified HTTPS. Save redacted receipts and fingerprints, not key material.
+
+Run each failure case from a fresh snapshot or a known restored baseline; capture the exact prior environment values and service active/enabled states before injecting the failure:
+
+| Failure case | Controlled injection | Required result |
+|---|---|---|
+| NATS unavailable before activation | On the disposable host only, stop `euryphos-nats.service`; attempt the explicit Setup activation. | Activation fails closed; Master NATS client remains disabled; no Ready state or first-admin action; no HTTPS Agent fallback. Restore NATS and prove readiness only after a fresh valid activation. |
+| Wrong NATS server or Master client fingerprint | Supply a deliberately incorrect test fingerprint (not a modified certificate). | Setup rejects before mutation; exact previous environment/service state remains unchanged. |
+| mTLS/ACL probe rejection | Use a separate CA-valid test identity with the wrong service role/subject for a negative probe; do not export or replace a production key or weaken TLS/ACL policy. | Broker rejects the wrong identity/operation; no unauthorized publish/subscribe; activation does not report success or Ready. Then verify the correct identity still passes. If the product preflight rejects before reaching the broker, record that earlier fail-closed boundary instead of bypassing it. |
+| Master service restart failure | On a disposable snapshot only, add a temporary systemd drop-in for `euryphos.service` containing `[Service]` and `ExecStartPre=/usr/bin/false`, then `systemctl daemon-reload`. Attempt the Master mTLS activation and capture the transaction result. | The service restart fails. If automatic rollback cannot restore the prior active state while the injected failure remains, the protected journal must remain and unattended startup must stay blocked. Remove the drop-in, run `systemctl daemon-reload`, and use Setup's explicit inspect/recovery workflow to restore the exact prior state. Verify no override remains. |
+| Setup/SSH/process interruption | Interrupt Setup or the verified SSH session at an activation transaction boundary on a disposable snapshot; do not kill or edit the journal file manually. | The original operation remains journaled and consumed; Setup reconnects only to the exact host/port/account/fingerprint, inspects read-only, never replays the old plan, and either proves exact rollback or retains the journal for explicit recovery. |
+| Reboot with valid pending activation journal | Create a real pending journal through the interrupted transaction above, preserve it, then reboot the disposable VM. | Pre-start recovery restores the exact prior environment and service active/enabled state before systemd starts the application. A successful recovery leaves no pending marker; an incomplete recovery keeps the service blocked and the journal intact. |
+| Malformed/insecure journal | Run the existing isolated systemd recovery harness `sudo bash scripts/qualify-master-nats-systemd.sh` against its temporary `BindPaths` fixture. Do not corrupt the real protected journal. | Malformed or insecure fixture journals fail closed before `ExecStart`; the fixture journal/environment remain preserved. Record this as isolated systemd fixture evidence, not as a real reboot test. |
+| Broker fails after activation | After the positive activation path, stop NATS on the disposable host and inspect readiness/Agent connectivity. | Readiness becomes degraded/not Ready, no Agent HTTPS fallback is used, and recovery proceeds through NATS/Setup only. Restore the broker and confirm authenticated NATS recovery. |
+
+After each injected failure, compare the post-test environment file, journal, service enabled/active state, NATS listener, Master mTLS identity and readiness against the recorded prior state. Do not force a pass by editing the protected activation journal, changing trust roots, disabling certificate verification, enabling classical TLS fallback, or leaving the SELinux policy non-Enforcing. If a failure cannot be injected without editing protected state, record it as not tested and stop rather than improvise.
+
+The real Debian 13 host evidence package must include the OS/kernel/systemd/SELinux versions; exact Setup, Server and installer source hashes; target host-key fingerprint; management/NATS addresses and DNS; plan ID/digest; redacted install/activation receipts; public certificate fingerprints/SANs; service active/enabled state before and after every case; `/api/ready`; SQLite integrity; SELinux AVC review; restart/reboot recovery output; and a dated PASS/FAIL for every row above. Never include private keys, passwords, bootstrap credentials, private environment files, full database contents or workstation journal contents.
+
+External Agent WSS/TCP 443 enrollment is a dependent acceptance stage under Server #53 and must run only **after #22's local NATS and Master mTLS readiness passes**. Its separate endpoint/DNS/firewall and NATS-only bootstrap requirements are in Section 7 and #53; do not mark #53 host-qualified before its own evidence is recorded.
+
 ## 7. External Agent validation (after the Server is Ready)
 
 The Agent installer is maintained separately. Use one disposable Linux endpoint outside the Server VM so the test proves the actual external DNS, firewall and TCP443 path.
+
+
+**Direct ingress is implemented on the PR #192 alpha branch.** Setup's `configure-nats` operation validates the NATS server identity, requires the selected ingress IPv4 to be assigned to a local interface, rejects a Master HTTPS IP:port collision, and writes a direct NATS WSS listener on the selected ingress IPv4 at TCP 443. The native Master-to-NATS TLS listener remains on `127.0.0.1:4222`; do not expose it. NATS terminates WSS/TLS directly; no proxy or separate broker host is needed for this single-node profile.
+
+**External reachability is still an acceptance test.** A separate Agent host must resolve the NATS DNS SAN to the intended ingress, reach TCP4/443 through the actual network/firewall path, and complete TLS 1.3 hybrid WSS plus NATS-only bootstrap. The direct bind/render path has source-level tests, but the paired live CI broker fixture binds its WSS listener to loopback; it is not a substitute for the separate-host test under Server [#53](https://github.com/gitarman94/Euryphos/issues/53), after the Server activation/host gate [#22](https://github.com/gitarman94/Euryphos/issues/22). Issue [#171](https://github.com/gitarman94/Euryphos/issues/171) remains the wider deployment-profile/scale-out workstream, not a requirement to install a separate NATS server for the first five Agents.
 
 Current Agent README install form (development/testing only; confirm #173 configuration cleanup before final release):
 
@@ -367,6 +492,51 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 
 ## 10. Current execution instruction
 
-**No operator execution is authorized yet.** The current Server PR #190 source/review candidate is `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`. Exact-head push Go [#50203381626](https://github.com/gitarman94/Euryphos/actions/runs/50203381626), PR validation [#50203390104](https://github.com/gitarman94/Euryphos/actions/runs/50203390104), and paired pinned-NATS lifecycle [#50203390218](https://github.com/gitarman94/Euryphos/actions/runs/50203390218) passed. These hosted checks include Go tests/vet, installer/systemd/SELinux/package checks, Server/PKI/Setup builds, browser ML-DSA trust lifecycle, Setup cross-compilation, checksum-pinned OpenSSH 10.6p1 hybrid/composite interoperability and SBOM/license/vulnerability checks. PR #190 is Ready for review but remains unmerged; this candidate is not a release artifact or an authorization to install. Do not build or run it on an owner or production host.
+**Owner alpha execution is allowed only on disposable test systems under the scope below. Production execution is not authorized.** Do not use a production host, a host with an existing/partial Euryphos footprint, or a target without a recoverable snapshot.
 
-Mandatory gates remain, in order: maintainer review/approval of this DRAFT runbook; actual owner-workstation/profile browser trust import/removal and Setup restart/reconnect; then full disposable Debian 13/systemd/SELinux-Enforcing installation, NATS/Master mTLS activation/readiness, first-admin gating, external Agent WSS/TCP 443, invalid-bootstrap rejection, retry/rollback, Setup/SSH interruption and reboot/recovery. Complete #22 before #53. Proxmox LXC and Windows are separate qualification classes. Only after these gates may an exact reviewed/merged source commit be pinned for disposable-host execution. The runbook remains DRAFT; no production host may be used.
+Current state:
+- PR #190 is merged to `main` as `b01436660bb398701aef135eeb3dd0265e383f25`; its numeric NATS/Master listener-port collision regression passed exact-head CI.
+- PR #192 is the remaining P0-A integration PR, targeting `main` from `p0a-installer-serialization`. Its validated installer/source head is `fb829a5a1760c7d841981454899b30e2b79f3f39`; use the live PR for its current documentation-only tip/checks.
+- Installer source-head push [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live NATS [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) passed.
+- Exact-source Setup test candidate: PR workflow [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), artifact [17453811376](https://github.com/gitarman94/Euryphos/actions/runs/50835907829/artifacts/17453811376). It is source-pinned to `fb829a5a1760c7d841981454899b30e2b79f3f39`; archive digest and internal checksum instructions are recorded above.
+- The controlled owner sequence is in [docs/ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md). First target is one full Debian 13 systemd VM or bare-metal host with Master + local SQLite + mandatory co-located NATS, no separate Agent.
+
+**Alpha execution order:**
+
+1. Read [the P0-A Alpha Test Plan](ALPHA_TEST_PLAN.md) and use only its exact-source GitHub Actions candidate. Verify `SHA256SUMS`, Setup source pin, candidate binary and Linux `-h`.
+2. Verify the owner workstation's temporary browser root fingerprint and trust import/removal lifecycle. Never bypass certificate warnings. Use Linux amd64 for the first alpha; Windows/macOS have not been natively runtime-qualified.
+3. Connect to one disposable full Debian 13 target through the documented OpenSSH 10.6+ hybrid/composite profile. Independently verify the host fingerprint; do not weaken KEX or signatures.
+4. Review and approve the clean single-node plan, run the first installation, then complete PKI, exact-fingerprint NATS activation, Master mTLS activation/readiness and first-admin gating through Setup.
+5. Retain redacted evidence and record results against issue #22. Stop on errors or ambiguity and use only Setup's exact-host read-only inspection/recovery path; do not manually mutate protected state.
+
+**Later gates, not alpha prerequisites:**
+
+- Independent review of the merged #190/#192 source and explicit runbook approval are deferred until after alpha and remain release/production gates. They do not block integration merge or the owner-directed disposable alpha.
+- Full-system host evidence under issue #22 is required before production qualification.
+- The PR #192 branch already implements explicit NATS WSS bind to a selected local ingress IPv4:443, with native NATS TCP/TLS remaining loopback-only. DNS, routing/firewall, one-NIC layout and separate-host Agent connectivity still require owner qualification under #53 after #22.
+- Separate-host Agent enrollment #53 remains a real-host/package/network qualification gate; it does not require another NATS server or a cluster.
+- Gate 0 remains open; Gate 1 remains blocked. No production readiness, external Agent reachability, multi-node/HA support or PQC Gate 0 closure is implied.
+
+**Current known limits:** No owner-workstation alpha result or owner full-system host result has been recorded yet. Hosted Debian 13/systemd container CI is useful automation evidence but is not the full-system VM/bare-metal test. Production execution is not authorized.
+
+## Approval and qualification evidence register — 2026-12-21
+
+| Gate | Required evidence | Status | Reviewer / evidence reference |
+|---|---|---|---|
+| Source-pinned Setup candidate | Exact source pin, clean build, internal checksums, formats, Linux help | **PASS — UNSIGNED ALPHA CANDIDATE** | PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), artifact [17453811376](https://github.com/gitarman94/Euryphos/actions/runs/50835907829/artifacts/17453811376); source `fb829a5`; archive digest `sha256:b8b8d9e61b302f22e84f5f0b6c2dd093bd7cce6bd540f145c5d42cb2066582cc`. |
+| Installer source-head automation | Go/vet, supply chain, hybrid/composite SSH, minimal-image matrix, Debian 13/systemd, Setup-over-SSH and SSH-loss recovery | **PASS — HOSTED CI** | Push [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), NATS [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796). |
+| Owner workstation alpha | Browser trust import/removal, fingerprint, Setup restart/reconnect | **PENDING — ALPHA** | Owner test; record results. |
+| Full Debian 13/systemd Server | Full-system VM/bare metal, SELinux Enforcing, activation/failure/rollback/interruption and reboot/recovery | **PENDING — ISSUE #22** | Hosted container CI is not a substitute. |
+| Independent review and production runbook approval | Review #190 then #192; approve exact source/runbook for production use | **DEFERRED UNTIL AFTER ALPHA** | No independent review submitted. |
+| Direct NATS WSS configuration | Source binds selected local ingress IPv4:443; native NATS TLS remains loopback; identity SAN and IP:port separation are validated | **IMPLEMENTED — PR #192** | `internal/natsconfig` direct-ingress renderer; Setup configure/activation path; unit tests. |
+| External Agent connectivity | DNS, firewall/routing, separate-host TLS 1.3 hybrid WSS and NATS-only bootstrap | **PENDING — ISSUE #53** | Must be exercised after #22 Server activation/host acceptance. One NATS service can serve multiple Agents. |
+
+## 10.1 First-install CRL bootstrap — security boundary
+
+The one-time initial CRL bootstrap is part of Setup's verified SSH install-intermediate operation. It is not a general refresh API or installer shortcut. It may create CRL #1 with zero revoked entries only during journaled first-install CA publication. The helper publishes the issuing chain, creates and reads back the protected CRL, and publishes the trust-root marker only after CRL validation. Retries may resume only the same interrupted first-install operation and must never replace an existing different CA chain, trust root or CRL. If CA/root publication is complete but CRL is missing, fail closed and use centrally audited recovery. Existing-deployment CRL refresh/revocation remains in authenticated Maintenance. No manual CRL writes, reset of revocation entries or synthetic capabilities.
+
+## 10.2 Scoped Setup/Maintenance bearer storage
+
+The scoped bearer travels only through the verified SSH stdin stream, not in remote command strings or curl process arguments. Before use, the remote command verifies /dev/shm is a real, non-symlink root-owned tmpfs directory and its permissions parse safely. Group/other write permission is accepted only with sticky protection. The temporary curl config is created under tmpfs, mode 0600, removed by the cleanup trap, and the shell variable is unset after writing. Unverifiable/unsafe storage fails closed.
+
+These source guards and regressions are in the current PR #192 tree. Full-system runtime behavior still must be qualified under issue #22; a CI/container pass does not replace that host evidence.

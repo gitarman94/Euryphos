@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/pem"
 	"encoding/json"
+	"encoding/hex"
 	"math/big"
 	"fmt"
 	"strings"
@@ -48,6 +49,14 @@ func TestInspectPKIInventoryReturnsPublicFixedSlotMetadataOnly(t *testing.T) {
 	if err!=nil { t.Fatal(err) }
 	if inventory.CRLStatus!="current" || inventory.CRLNumber!="1" || inventory.PrivateKeysExposed {
 		t.Fatalf("unexpected CRL inventory summary: %#v",inventory)
+	}
+	storedCRL, err := store.ReadCertificateRevocationList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	crlDigest := sha256.Sum256(storedCRL)
+	if inventory.CRLSHA256 != hex.EncodeToString(crlDigest[:]) {
+		t.Fatalf("inventory CRL digest %q does not match protected bytes", inventory.CRLSHA256)
 	}
 	var found bool
 	for _,certificate:=range inventory.Certificates {

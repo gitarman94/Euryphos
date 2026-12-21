@@ -146,13 +146,14 @@ euryphos_selinux_restore_contexts() {
   local config_dir="${2:-/etc/euryphos}"
   local data_dir="${3:-/var/lib/euryphos}"
   local systemd_dir="${4:-/etc/systemd/system}"
+  local setup_proof_dir="${5:-/run/euryphos-setup-bootstrap}"
   local nats_data="/var/lib/nats"
   local -a paths=()
   local path
   for path in "$install_root" "$config_dir" "$data_dir" "$nats_data" \
     "$systemd_dir/euryphos.service" "$systemd_dir/euryphos-nats.service" \
     "$systemd_dir/multi-user.target.wants/euryphos.service" \
-    "$systemd_dir/multi-user.target.wants/euryphos-nats.service"; do
+    "$systemd_dir/multi-user.target.wants/euryphos-nats.service" "$setup_proof_dir"; do
     [[ -e "$path" || -L "$path" ]] && paths+=("$path")
   done
   if (("${#paths[@]}" > 0)); then
@@ -168,7 +169,7 @@ euryphos_selinux_restore_contexts() {
 }
 
 euryphos_selinux_install() {
-  local module="${1:-}" install_root="${2:-/opt/euryphos}" config_dir="${3:-/etc/euryphos}" data_dir="${4:-/var/lib/euryphos}" systemd_dir="${5:-/etc/systemd/system}"
+  local module="${1:-}" install_root="${2:-/opt/euryphos}" config_dir="${3:-/etc/euryphos}" data_dir="${4:-/var/lib/euryphos}" systemd_dir="${5:-/etc/systemd/system}" setup_proof_dir="${6:-/run/euryphos-setup-bootstrap}"
   [[ -n "$module" && -f "$module" && ! -L "$module" && -s "$module" ]] || {
     die "Compiled Euryphos SELinux policy module is missing or unsafe."
     return 1
@@ -182,19 +183,19 @@ euryphos_selinux_install() {
   euryphos_selinux_remove_legacy_fcontexts || return 1
   semodule -i "$module" || { die "Could not load the Euryphos SELinux policy module."; return 1; }
   euryphos_selinux_ensure_nats_port || return 1
-  euryphos_selinux_restore_contexts "$install_root" "$config_dir" "$data_dir" "$systemd_dir" || return 1
+  euryphos_selinux_restore_contexts "$install_root" "$config_dir" "$data_dir" "$systemd_dir" "$setup_proof_dir" || return 1
   log "Dedicated Euryphos server, PKI-helper and NATS SELinux domains are installed."
 }
 
 euryphos_selinux_remove() {
-  local install_root="${1:-/opt/euryphos}" config_dir="${2:-/etc/euryphos}" data_dir="${3:-/var/lib/euryphos}" systemd_dir="${4:-/etc/systemd/system}"
+  local install_root="${1:-/opt/euryphos}" config_dir="${2:-/etc/euryphos}" data_dir="${3:-/var/lib/euryphos}" systemd_dir="${4:-/etc/systemd/system}" setup_proof_dir="${5:-/run/euryphos-setup-bootstrap}"
   euryphos_selinux_require_tools || return 1
   euryphos_selinux_remove_legacy_nats_port || return 1
   if euryphos_selinux_module_installed; then
     semodule -r euryphos || { die "Could not unload the Euryphos SELinux policy module."; return 1; }
   fi
   euryphos_selinux_remove_legacy_fcontexts || return 1
-  euryphos_selinux_restore_contexts "$install_root" "$config_dir" "$data_dir" "$systemd_dir" || return 1
+  euryphos_selinux_restore_contexts "$install_root" "$config_dir" "$data_dir" "$systemd_dir" "$setup_proof_dir" || return 1
   log "Dedicated Euryphos SELinux policy has been removed; preserved files were relabeled using the remaining host policy."
 }
 
@@ -214,6 +215,6 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
         log "Euryphos policy module is not installed."
       fi
       ;;
-    *) die "Usage: selinux-policy.sh install <module.pp> [install-root] [config-dir] [data-dir] [systemd-dir] | remove [install-root] [config-dir] [data-dir] [systemd-dir] | status" ;;
+    *) die "Usage: selinux-policy.sh install <module.pp> [install-root] [config-dir] [data-dir] [systemd-dir] [setup-proof-dir] | remove [install-root] [config-dir] [data-dir] [systemd-dir] [setup-proof-dir] | status" ;;
   esac
 fi

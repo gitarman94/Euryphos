@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -53,6 +54,10 @@ type firstInstallSSHFixture struct {
 	liveInspectionResponse string
 	adminRequests        int
 	dropInstallerSession bool
+	dropInstallerTransport bool
+	corruptInstallerTransfer bool
+	installerTransferStarted chan struct{}
+	installerTransferRelease chan struct{}
 }
 
 func (f *firstInstallSSHFixture) execute(command string, input []byte) ([]byte, []byte, uint32) {
@@ -67,10 +72,19 @@ func (f *firstInstallSSHFixture) execute(command string, input []byte) ([]byte, 
 		return []byte("management-bind-ready\n"), nil, 0
 	case strings.Contains(command, "cat > /tmp/euryphos-setup-"):
 		f.installer = append([]byte(nil), input...)
+		if f.corruptInstallerTransfer && len(f.installer) > 0 {
+			f.installer[0] ^= 0xff
+		}
 		return nil, nil, 0
 	case strings.Contains(command, "bash /tmp/euryphos-setup-"):
 		if f.installerExit != 0 {
 			return nil, []byte("simulated target source-build failure"), f.installerExit
+		}
+		remoteHash := sha256.Sum256(f.installer)
+		remoteHashText := hex.EncodeToString(remoteHash[:])
+		if !strings.Contains(command, "sha256sum --check --status") ||
+			!strings.Contains(command, "printf '%s  %s\\n' '"+remoteHashText+"'") {
+			return nil, []byte("remote installer SHA-256 verification failed"), 74
 		}
 		return nil, nil, 0
 	case strings.Contains(command, "EURYPHOS_INITIAL_INSTALL_INSPECTION"):
@@ -158,6 +172,25 @@ func (f *firstInstallSSHFixture) shouldDropInstallerSession() bool {
 	return f.dropInstallerSession
 }
 
+func (f *firstInstallSSHFixture) shouldDropInstallerTransport() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dropInstallerTransport
+}
+
+func (f *firstInstallSSHFixture) waitForInstallerTransferRelease() {
+	f.mu.Lock()
+	started := f.installerTransferStarted
+	release := f.installerTransferRelease
+	f.mu.Unlock()
+	if started != nil {
+		close(started)
+	}
+	if release != nil {
+		<-release
+	}
+}
+
 func (f *firstInstallSSHFixture) uploadedInstaller() []byte {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -204,7 +237,7 @@ func startFirstInstallSSHFixture(t *testing.T, fixture *firstInstallSSHFixture) 
 			if channelErr != nil {
 				continue
 			}
-			go serveFirstInstallSSHSession(channel, channelRequests, fixture)
+			go serveFirstInstallSSHSession(channel, channelRequests, fixture, serverConnection)
 		}
 	}()
 
@@ -223,7 +256,7 @@ func startFirstInstallSSHFixture(t *testing.T, fixture *firstInstallSSHFixture) 
 	return client
 }
 
-func serveFirstInstallSSHSession(channel ssh.Channel, requests <-chan *ssh.Request, fixture *firstInstallSSHFixture) {
+func serveFirstInstallSSHSession(channel ssh.Channel, requests <-chan *ssh.Request, fixture *firstInstallSSHFixture, serverConnection *ssh.ServerConn) {
 	for request := range requests {
 		if request.Type != "exec" {
 			_ = request.Reply(false, nil)
@@ -240,6 +273,9 @@ func serveFirstInstallSSHSession(channel ssh.Channel, requests <-chan *ssh.Reque
 		_ = request.Reply(true, nil)
 		if strings.Contains(payload.Command, "bash /tmp/euryphos-setup-") && fixture.shouldDropInstallerSession() {
 			_ = channel.Close()
+			if fixture.shouldDropInstallerTransport() {
+				_ = serverConnection.Close()
+			}
 			return
 		}
 		go func(command string) {
@@ -249,6 +285,9 @@ func serveFirstInstallSSHSession(channel ssh.Channel, requests <-chan *ssh.Reque
 				strings.Contains(command, "--data-binary @-")
 			if needsInput {
 				input, _ = io.ReadAll(channel)
+			}
+			if strings.Contains(command, "cat > /tmp/euryphos-setup-") {
+				fixture.waitForInstallerTransferRelease()
 			}
 			stdout, stderr, exitStatus := fixture.execute(command, input)
 			if len(stdout) > 0 {
@@ -627,6 +666,21 @@ func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *
 	if uploaded := fixture.uploadedInstaller(); !bytes.Equal(uploaded, plan.installer) {
 		t.Fatal("Setup did not transfer the exact installer bytes bound to the reviewed plan")
 	}
+	fixture.mu.Lock()
+	commands := append([]string(nil), fixture.commands...)
+	fixture.mu.Unlock()
+	verifiedRemoteHash := false
+	for _, command := range commands {
+		if strings.Contains(command, "bash /tmp/euryphos-setup-") &&
+			strings.Contains(command, "sha256sum --check --status") &&
+			strings.Contains(command, plan.InstallerSHA256) {
+			verifiedRemoteHash = true
+			break
+		}
+	}
+	if !verifiedRemoteHash {
+		t.Fatal("Setup did not verify the staged installer SHA-256 on the target before execution")
+	}
 	if _, _, err := app.setupPKITarget(); err != nil {
 		t.Fatalf("freshly installed and manifest-verified target was not enabled for PKI/NATS operations: %v", err)
 	}
@@ -675,6 +729,7 @@ func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *
 		"config_path": "/etc/euryphos/nats/nats.conf",
 		"listen": "127.0.0.1:4222",
 		"authentication": "mutual_tls_uri_san_mapping",
+		"websocket_authentication": "mutual_tls_uri_san_mapping",
 		"websocket_listen": wssListen,
 		"websocket_url": "wss://nats.example.test",
 		"websocket_exposure": "direct_nats_tls",
@@ -825,6 +880,99 @@ func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *
 	}
 }
 
+func TestInitialInstallContextCancelsBlockedInstallerTransfer(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	fixture := &firstInstallSSHFixture{
+		installerTransferStarted: started,
+		installerTransferRelease: release,
+	}
+	app, target, plan := newFirstInstallAcceptanceApp(t, fixture)
+	if err := app.updateOperation(plan.ID, func(op *setupOperation) error {
+		op.Status = setupOperationApproved
+		return nil
+	}); err != nil {
+		t.Fatalf("approve test operation: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		app.runInitialInstallWithContext(ctx, plan)
+		close(done)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Setup did not reach the deliberately blocked installer upload")
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("canceling the install context did not interrupt the blocked SSH installer upload")
+	}
+
+	app.mu.Lock()
+	connected := target.state.Connected
+	installed := app.installed
+	lastError := app.lastError
+	app.mu.Unlock()
+	if connected {
+		t.Fatal("Setup still reported the timed-out SSH target as connected")
+	}
+	if installed {
+		t.Fatal("Setup treated an interrupted installer transfer as a completed installation")
+	}
+	if !strings.Contains(lastError, context.Canceled.Error()) {
+		t.Fatalf("Setup did not surface the canceled install context: %q", lastError)
+	}
+	operations := app.journal.list()
+	if len(operations) != 1 || operations[0].Status != setupOperationNeedsInspection || !operations[0].RequiresInspection {
+		t.Fatalf("interrupted upload operation = %+v; expected durable needs_inspection state", operations)
+	}
+}
+
+func TestFirstInstallAcceptanceRejectsAlteredInstallerTransfer(t *testing.T) {
+	fixture := &firstInstallSSHFixture{corruptInstallerTransfer: true}
+	app, target, plan := newFirstInstallAcceptanceApp(t, fixture)
+	response := submitFirstInstallPlan(t, app, plan)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("install response = %d: %s", response.Code, response.Body.String())
+	}
+	waitForFirstInstallStop(t, app)
+
+	app.mu.Lock()
+	installed := app.installed
+	connected := target.state.Connected
+	lastError := app.lastError
+	app.mu.Unlock()
+	if installed {
+		t.Fatal("Setup accepted a staged installer whose target-side SHA-256 did not match the reviewed plan")
+	}
+	if !connected {
+		t.Fatal("a completed integrity rejection should retain the verified SSH connection for read-only inspection")
+	}
+	if !strings.Contains(lastError, "remote installer failed") {
+		t.Fatalf("unexpected integrity rejection diagnostic: %q", lastError)
+	}
+	operations := app.journal.list()
+	if len(operations) != 1 || operations[0].Status != setupOperationNeedsInspection || !operations[0].RequiresInspection {
+		t.Fatalf("altered installer transfer operation = %+v; expected durable needs_inspection state", operations)
+	}
+	fixture.mu.Lock()
+	commands := append([]string(nil), fixture.commands...)
+	fixture.mu.Unlock()
+	for _, command := range commands {
+		if strings.Contains(command, "bash /tmp/euryphos-setup-") && !strings.Contains(command, "sha256sum --check --status") {
+			t.Fatal("Setup attempted to execute a staged installer without target-side SHA-256 verification")
+		}
+	}
+}
+
 func TestFirstInstallAcceptanceRequiresInspectionAfterSSHSessionLoss(t *testing.T) {
 	fixture := &firstInstallSSHFixture{dropInstallerSession: true}
 	app, target, plan := newFirstInstallAcceptanceApp(t, fixture)
@@ -847,6 +995,41 @@ func TestFirstInstallAcceptanceRequiresInspectionAfterSSHSessionLoss(t *testing.
 	}
 	if replay := submitFirstInstallPlan(t, app, plan); replay.Code != http.StatusConflict {
 		t.Fatalf("replaying the interrupted plan returned %d, want conflict: %s", replay.Code, replay.Body.String())
+	}
+}
+
+func TestFirstInstallMarksTargetDisconnectedAfterSSHTransportLoss(t *testing.T) {
+	fixture := &firstInstallSSHFixture{
+		dropInstallerSession:    true,
+		dropInstallerTransport: true,
+	}
+	app, target, plan := newFirstInstallAcceptanceApp(t, fixture)
+	response := submitFirstInstallPlan(t, app, plan)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("install response = %d: %s", response.Code, response.Body.String())
+	}
+	waitForFirstInstallStop(t, app)
+
+	app.mu.Lock()
+	connected := target.state.Connected
+	installed := app.installed
+	app.mu.Unlock()
+	if connected {
+		t.Fatal("Setup reported the SSH target connected after the underlying SSH transport was closed")
+	}
+	status := app.statusSnapshot()
+	if status.Connected || status.Target.Connected {
+		t.Fatalf("Setup status exposed a lost SSH transport as connected: top-level=%t target=%t", status.Connected, status.Target.Connected)
+	}
+	if installed {
+		t.Fatal("Setup treated an installer interrupted by SSH transport loss as a completed installation")
+	}
+	operations := app.journal.list()
+	if len(operations) != 1 || operations[0].Status != setupOperationNeedsInspection || !operations[0].RequiresInspection {
+		t.Fatalf("SSH transport-loss journal = %+v; expected durable needs_inspection", operations)
+	}
+	if !hasUnresolvedInitialInstallInspection(operations, target.state) {
+		t.Fatal("SSH transport loss must keep the exact target blocked until read-only recovery inspection")
 	}
 }
 
@@ -879,3 +1062,70 @@ func TestFirstInstallAcceptanceRequiresInspectionAfterRemoteInstallerFailure(t *
 		t.Fatal("failed installation must remain inspection-gated until a new reviewed operation is created")
 	}
 }
+
+func TestConfigureNATSValidatesInternalAndWebsocketAuthenticationReceipt(t *testing.T) {
+	request := setupPKIServiceIdentityRequest{
+		Service: "nats", Purpose: pki.PurposeInternalServiceServer,
+		DeploymentID: "deployment-01", NodeID: "master-01",
+		DNSNames: []string{"nats.euryphos.invalid"},
+		IPAddresses: []string{"127.0.0.1", "192.0.2.10"},
+	}
+	identity, err := setupNATSActivationIdentity(request)
+	if err != nil {
+		t.Fatalf("build NATS service identity: %v", err)
+	}
+	websocketListen, err := natsconfig.AgentWSSListenAddress(identity)
+	if err != nil {
+		t.Fatalf("derive expected WSS listen address: %v", err)
+	}
+	validReceipt := map[string]any{
+		"ready": true,
+		"config_path": "/etc/euryphos/nats/nats.conf",
+		"listen": "127.0.0.1:4222",
+		"authentication": "mutual_tls_uri_san_mapping",
+		"websocket_authentication": "mutual_tls_uri_san_mapping",
+		"websocket_listen": websocketListen,
+		"websocket_url": "wss://" + identity.DNSNames[0],
+		"websocket_exposure": "direct_nats_tls",
+		"allowed_subjects": []string{"euryphos.v1.health.probe"},
+		"service_started": false,
+	}
+	for _, test := range []struct {
+		name string
+		mutate func(map[string]any)
+		wantStatus int
+	}{
+		{name: "valid strict receipt", wantStatus: http.StatusOK},
+		{name: "missing websocket authentication", wantStatus: http.StatusBadGateway, mutate: func(v map[string]any) {
+			delete(v, "websocket_authentication")
+		}},
+		{name: "non-mTLS websocket authentication", wantStatus: http.StatusBadGateway, mutate: func(v map[string]any) {
+			v["websocket_authentication"] = "token"
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			receipt := make(map[string]any, len(validReceipt))
+			for key, value := range validReceipt { receipt[key] = value }
+			if test.mutate != nil { test.mutate(receipt) }
+			receiptJSON, err := json.Marshal(receipt)
+			if err != nil { t.Fatal(err) }
+			fixture := &firstInstallSSHFixture{natsConfigReceipt: string(receiptJSON)}
+			app, target, _ := newFirstInstallAcceptanceApp(t, fixture)
+			target.state.ExistingInstallation = true
+			requestJSON, err := json.Marshal(request)
+			if err != nil { t.Fatal(err) }
+			response := invokeFirstInstallHandler(app, "/api/pki/configure-nats", app.configureNATS, requestJSON)
+			if response.Code != test.wantStatus {
+				t.Fatalf("configure NATS status = %d, want %d: %s", response.Code, test.wantStatus, response.Body.String())
+			}
+			if test.wantStatus == http.StatusOK {
+				var decoded map[string]any
+				if err := json.Unmarshal(response.Body.Bytes(), &decoded); err != nil { t.Fatal(err) }
+				if decoded["websocket_authentication"] != "mutual_tls_uri_san_mapping" {
+					t.Fatalf("successful response omitted the verified WSS authentication mode: %#v", decoded)
+				}
+			}
+		})
+	}
+}
+

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -90,6 +91,24 @@ if [[ "$euryphos_user_present" == true && "$nats_user_present" == true ]]; then
     exit 55
   }
 fi
+
+
+# BEGIN active Setup bootstrap process guard
+# A lost SSH channel does not prove the target-side command was terminated.
+# Never report a clean or recoverable state while the exact staged installer
+# is still executing; the operator must wait and then repeat read-only inspection.
+for proc in /proc/[0-9]*; do
+  [[ -r "$proc/comm" && -r "$proc/cmdline" ]] || continue
+  IFS= read -r process_comm <"$proc/comm" || continue
+  [[ "$process_comm" == "bash" ]] || continue
+  process_args=()
+  mapfile -d '' -t process_args <"$proc/cmdline" 2>/dev/null || continue
+  (("${#process_args[@]}" >= 3)) || continue
+  [[ "${process_args[1]}" == /tmp/euryphos-setup-*.sh && "${process_args[2]}" == "install" ]] || continue
+  echo "a Setup bootstrap script process is still active; the remote outcome cannot yet be inspected safely" >&2
+  exit 72
+done
+# END active Setup bootstrap process guard
 
 # A clean target has no Euryphos-owned paths or service identities. Return before
 # requiring the protected NATS directories, which are correctly absent on a clean
@@ -343,11 +362,70 @@ func inspectInitialInstallArtifactsWithTimeout(client *ssh.Client, useSudo bool,
 // markTargetDisconnectedOnTimeout keeps the verified target identity for recovery
 // but never reports a client closed by the bounded inspection helper as connected.
 func (a *setupApp) markTargetDisconnectedOnTimeout(target *targetConnection, err error) {
-	if target == nil || !errors.Is(err, errRemoteCommandTimeout) {
+	if target == nil || (!errors.Is(err, errRemoteCommandTimeout) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)) {
 		return
 	}
 	a.mu.Lock()
 	if a.target == target {
+		target.state.Connected = false
+		if target.authCloser != nil {
+			_ = target.authCloser.Close()
+			target.authCloser = nil
+		}
+	}
+	a.mu.Unlock()
+}
+
+// markTargetDisconnectedIfSSHUnavailable checks whether a new authenticated
+// session can still be opened after an installer command fails. A command-level
+// non-zero exit does not by itself mean the SSH transport is lost; an unavailable
+// or unresponsive connection is marked disconnected so the UI cannot offer it as
+// a usable recovery session. The verified target identity remains in memory and
+// in the durable journal for exact-host reconnection and read-only inspection.
+func (a *setupApp) markTargetDisconnectedIfSSHUnavailable(target *targetConnection) {
+	if target == nil {
+		return
+	}
+
+	a.mu.Lock()
+	if a.target != target || target.client == nil {
+		a.mu.Unlock()
+		return
+	}
+	client := target.client
+	a.mu.Unlock()
+
+	type probeResult struct {
+		session *ssh.Session
+		err     error
+	}
+	probe := make(chan probeResult, 1)
+	go func() {
+		session, err := client.NewSession()
+		probe <- probeResult{session: session, err: err}
+	}()
+
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	var result probeResult
+	unavailable := false
+	select {
+	case result = <-probe:
+		unavailable = result.err != nil
+	case <-timer.C:
+		unavailable = true
+	}
+
+	if !unavailable {
+		_ = result.session.Close()
+		return
+	}
+
+	// Closing the client bounds any late channel-open attempt and ensures later
+	// status/reconnect handling does not mistake a half-open socket for a session.
+	_ = client.Close()
+	a.mu.Lock()
+	if a.target == target && target.client == client {
 		target.state.Connected = false
 		if target.authCloser != nil {
 			_ = target.authCloser.Close()

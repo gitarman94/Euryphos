@@ -1,95 +1,54 @@
 # Euryphos — Continuation Handoff
 
 **Snapshot:** 2026-12-21  
-**Repositories:** [Server](https://github.com/gitarman94/Euryphos) · [Agent](https://github.com/gitarman94/Euryphos-Agent)  
-**Maturity:** early development; not production-ready.
+**Server:** [gitarman94/Euryphos](https://github.com/gitarman94/Euryphos)  
+**Agent:** [gitarman94/Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent)  
+**Product status:** early development; not production-ready.
 
-## Authority and navigation
+## Read first
 
-- [Implementation Backlog](IMPLEMENTATION_BACKLOG.md) is the single source of truth for product requirements, owner decisions, deferred scope, milestone status and the active work queue. Do not duplicate its detailed requirements here.
-- [Cryptographic Transport Profile](CRYPTO_TRANSPORT_PROFILE.md) is the canonical TLS/SSH algorithm inventory, exception register and PQC Gate 0 checklist.
-- [Installer / First-Install Runbook](INSTALLER_OPERATOR_RUNBOOK.md) is a DRAFT procedure. It is not authorized for owner execution.
-- GitHub issues hold acceptance criteria and open questions; PRs/commits hold implementation and validation history.
+Read [AGENTS.md](../AGENTS.md), this handoff and the [Implementation Backlog](IMPLEMENTATION_BACKLOG.md). Verify live GitHub branch, PR, issue and CI state before continuing. Preserve project decisions and dependency order. Keep all code, artifacts, evidence and documentation in GitHub.
 
-## Current priority: P0-A installer / first-install readiness
+## Current repository state
 
-**Server PR #190 is open and Ready for review at `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7`; it is not merged. Exact-head push/PR validation and paired NATS integration are green. Independent review and Gate 0 host/owner evidence remain outstanding.
+- Server main includes PR #190, merged with commit `b01436660bb398701aef135eeb3dd0265e383f25`. The merged PR head was `cbc7787c677a9cdd26fe32a6c0e547de2d62b781`; exact-head push Go [#50877890242](https://github.com/gitarman94/Euryphos/actions/runs/50877890242), PR Go [#50877902415](https://github.com/gitarman94/Euryphos/actions/runs/50877902415), and paired live NATS [#50877902480](https://github.com/gitarman94/Euryphos/actions/runs/50877902480) all passed.
+- PR [#192](https://github.com/gitarman94/Euryphos/pull/192) is the remaining P0-A integration change. It now targets `main`; the application/source checkpoint is `fb829a5a1760c7d841981454899b30e2b79f3f39`. The exact branch tip before this documentation-policy correction was `73932674dfb5f70c837529e7b79eaa6008f439a7`; see the live PR for the new documentation-only tip and current checks.
+- That PR #192 tip passed exact-head push Go [#50878086767](https://github.com/gitarman94/Euryphos/actions/runs/50878086767), PR Go [#50878094315](https://github.com/gitarman94/Euryphos/actions/runs/50878094315), and paired live NATS [#50878094063](https://github.com/gitarman94/Euryphos/actions/runs/50878094063). The branch correction in this commit changes documentation only; no installer/runtime source is changed.
+- The exact-source Setup alpha candidate remains artifact [17453811376](https://github.com/gitarman94/Euryphos/actions/runs/50835907829/artifacts/17453811376) from PR run [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), source-pinned to `fb829a5a1760c7d841981454899b30e2b79f3f39`. Archive digest: `sha256:b8b8d9e61b302f22e84f5f0b6c2dd093bd7cce6bd540f145c5d42cb2066582cc`; verify the binaries using the artifact's internal `SHA256SUMS`. Linux amd64 is native; Windows/macOS are cross-compiled only.
+- Agent PR [#88](https://github.com/gitarman94/Euryphos-Agent/pull/88) is a docs-only handoff synchronization; its exact-head push and PR validation passed. No Agent runtime source changed.
 
-**Cross-repository Gate 0 supply-chain blocker — Agent PR #86:** Current head `0b7dd9741caf5547f2fc70eb64e50f69c0c93adc` passed `validate` and Windows process-tree jobs on push [#50835903313](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50835903313) and PR [#50835919906](https://github.com/gitarman94/Euryphos-Agent/actions/runs/50835919906). Both exact-head supply-chain jobs failed at the strict license gate after retaining reports. No DEC-086 allow-list entry or ignore was added; do not represent Agent supply-chain qualification as green. The Agent runtime remains SSH-free and unchanged.
+## Next action — merge P0-A, then run the owner alpha
 
-**Validation checkpoint — 2026-12-21:** Server PR #190 head `9e8b94aede6ee5c2eb8b17d5fc7f2fa874cd22c7` passed push Go validation [#50203381626](https://github.com/gitarman94/Euryphos/actions/runs/50203381626), PR Go validation plus SBOM/license/vulnerability and checksum-pinned OpenSSH 10.6p1 hybrid/composite checks [#50203390104](https://github.com/gitarman94/Euryphos/actions/runs/50203390104), and paired pinned-NATS Agent/certificate lifecycle [#50203390218](https://github.com/gitarman94/Euryphos/actions/runs/50203390218). The PR was moved from draft to Ready for review; no independent review has been submitted. The Setup operator runbook remains DRAFT. Hosted CI does not satisfy workstation or installed-host acceptance.
+The owner has directed that a CI-green development candidate be merged so that the integrated deployment can be tested. Do not create a circular gate by requiring owner-host deployment results before merging the code needed to run those tests. PR #192 should be merged after its current exact-head CI is green. This integration merge is not a production deployment or release approval.
 
-The earlier bounded-recovery source/test candidate `a3611e6841634459ef1aaa963c6b3b0202a4673a` was CI-qualified. Earlier strict live-inspection parser source/test candidate: `549c2049a3877c35a28095c79ceb0a5a83d7e72c`. It passed exact-head push and PR validation [push #49576377605](https://github.com/gitarman94/Euryphos/actions/runs/49576377605), [PR #49576391397](https://github.com/gitarman94/Euryphos/actions/runs/49576391397): Go tests/vet, installer/systemd/SELinux/package checks, Linux packaging, Server/PKI/Setup builds, Chrome/NSS ML-DSA trust lifecycle, Setup cross-compilation, OpenSSH 10.6p1 hybrid/composite interoperability and SBOM/license/vulnerability scanning. The final source/test candidate includes the complete strict parser and truncation regression. The previously validated docs-only Server PR head `727586119cd6be4f506819c2676281324240b608` also passed exact-head push/PR validation and paired NATS lifecycle [#49577726604](https://github.com/gitarman94/Euryphos/actions/runs/49577726604), [#49577745037](https://github.com/gitarman94/Euryphos/actions/runs/49577745037), [#49577745029](https://github.com/gitarman94/Euryphos/actions/runs/49577745029). The subsequent status-only documentation revision `97778fcfa438aa5e5965ac7267b1e9b6f5035446` also passed exact-head push/PR/NATS validation [#49579197830](https://github.com/gitarman94/Euryphos/actions/runs/49579197830), [#49579218629](https://github.com/gitarman94/Euryphos/actions/runs/49579218629), [#49579218599](https://github.com/gitarman94/Euryphos/actions/runs/49579218599). It closes a bounded-recovery gap after the initial artifact/NSS scan: the protected deployment-manifest read now has a two-minute whole-SSH-exchange deadline and a per-stream output cap of 1 MiB + 4096 bytes; live Master/SQLite inspection has a 60-second whole-exchange deadline and a 16 KiB per-stream cap. Both use the strict deadline covering SSH channel creation, exec acknowledgement and command execution. On timeout, Setup closes the SSH connection, marks the exact target disconnected, closes/clears its authentication-resource handle and retains the verified host/port/account/fingerprint for a fresh host-key-verified reconnect. Oversized or timed-out responses remain unverified and cannot restore installed state, release recovery quarantine, authorize a plan or permit mutation. The first-install artifact/NSS scan retains its two-minute whole-exchange deadline and 64 KiB stdout/stderr caps.
+After merge, follow [docs/ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md) and the [Installer Operator Runbook](INSTALLER_OPERATOR_RUNBOOK.md). First use the immutable Setup candidate above on the intended Linux workstation to qualify temporary browser-root trust import/removal and hybrid/composite SSH. Then install Master + local SQLite + mandatory co-located NATS on one disposable full Debian 13 systemd VM or bare-metal host with SELinux Enforcing under issue [#22](https://github.com/gitarman94/Euryphos/issues/22). Only after #22 passes, qualify DNS/firewall/routing and one, then five, separate Agents against the same NATS service under [#53](https://github.com/gitarman94/Euryphos/issues/53).
 
-**2026-12-15 first-install protocol hardening:** Review of the clean-target artifact/NSS response parser found that it trimmed the complete SSH stdout and ignored blank lines. It now accepts only one exact `__EURYPHOS_INITIAL_INSTALL_ARTIFACTS__=` record followed by one final newline; unexpected/blank/diagnostic records, truncation, CRLF, whitespace padding, unknown/duplicate artifacts and trailing output fail closed. The regression suite covers these malformed responses, and the isolated real clean-target scanner output is parsed by the production parser. Implementation commit `a5ffce0e4a92a83d61d971e62cf910016c78b6ec`, parser tests `ca4b66befba838e7022c7d089dca4be8be4a6306`, and scanner integration regression `8b15d3f5356bdd3829635dd82291d62f1dfc860e` are included in Server PR #190. Exact-head push validation [#49583309332](https://github.com/gitarman94/Euryphos/actions/runs/49583309332), PR validation [#49583329540](https://github.com/gitarman94/Euryphos/actions/runs/49583329540), and paired pinned-NATS lifecycle [#49583329482](https://github.com/gitarman94/Euryphos/actions/runs/49583329482) all passed. Both push and PR Go validation, OpenSSH 10.6p1 hybrid/composite interoperability and supply-chain checks passed; Go tests/vet, package/SELinux checks, Setup ML-DSA/Chromium trust lifecycle and Setup cross-compilation passed. These are hosted CI/fixture results only. The runbook remains DRAFT; they do not authorize owner execution or replace workstation/host qualification.
+Hosted CI/container runs are not full-system host evidence. No owner-workstation, full-system VM/bare-metal, SELinux-Enforcing or separate-host Agent result is recorded yet.
 
-The earlier bounded-recovery source candidate `a3611e6841634459ef1aaa963c6b3b0202a4673a` passed push/PR Go validation, OpenSSH hybrid/composite interoperability, supply-chain checks and paired pinned-NATS lifecycle [#49556259555](https://github.com/gitarman94/Euryphos/actions/runs/49556259555), [#49556271831](https://github.com/gitarman94/Euryphos/actions/runs/49556271831), [#49556272468](https://github.com/gitarman94/Euryphos/actions/runs/49556272468). The current strict-parser candidate is qualified by the separate exact-head run #49576377605 above; the paired pinned-NATS lifecycle passed on the same PR candidate in [#49576391359](https://github.com/gitarman94/Euryphos/actions/runs/49576391359). Added regressions reject duplicate, missing, unknown, malformed, blank, diagnostic, extra trailing and unterminated live-inspection records, in addition to existing path/checksum and missing-marker cases. These are hosted CI/fixture results only, not owner-workstation or installed-host qualification.
+## Alpha boundaries and downstream work
 
-Agent PR #84 is merged as `465558c92e5340d3d55bdccaa354099d5261fd6b`; its final documentation-only head `646f6857188840b0769d11eea9f742db03ff871b` passed exact-head push [#49585035096](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49585035096) and PR [#49585055600](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49585055600) Go, supply-chain and Windows process-tree validation. No Agent runtime, identity, transport, installer or SSH behavior changed; Agent remains SSH-free.
+- One Server is the intended small-fleet layout: Master + local SQLite + one co-located NATS service. PR #192 implements direct Agent WSS binding to the selected local IPv4:443; native NATS TLS remains on loopback. One NIC/IP is sufficient when Master HTTPS uses another port (for example 8443). Test one Agent, then five, against the same broker. No separate NATS host/cluster is needed for this profile; multi-node/HA remains under #171.
+- Issue #22 is an owner-run disposable-host qualification gate after merge, not a merge prerequisite. Issue #53 remains dependent on #22.
+- Independent review of the merged #190/#192 source and explicit production runbook approval are deferred until after alpha; they remain release/production gates, not blockers to merging the controlled alpha candidate.
+- PQC Gate 0 remains open and Gate 1 blocked. Do not claim production readiness, external Agent connectivity, multi-node/HA support, FIPS/NIST/FedRAMP/CNSA claims or million-endpoint capacity.
+- Agent PR [#86](https://github.com/gitarman94/Euryphos-Agent/pull/86) remains separately blocked by DEC-086 supply-chain scanner license findings. Do not weaken license policy or add unapproved exceptions.
 
-The current Setup slice provides:
-- Fail-closed clean-target inventory at plan creation, approval and independently in the shell installer; only `getent` status 2 means an identity is absent.
-- Durable inspection-only recovery bound to the original SSH host, port, account and verified host-key fingerprint. Consumed plans are not replayed; partial or unverifiable state blocks a new plan.
-- Strict live-inspection response parsing requires exactly one of the 15 shell-emitted markers and exactly one final newline; duplicate, missing, unknown, malformed, blank, diagnostic, extra trailing and truncated/unterminated responses are rejected before recovery state is accepted.
-- CI-qualified bounded first-install artifact/NSS inventory: two-minute whole-exchange deadline, 64 KiB stdout/stderr per-stream caps, fail-closed timeout/oversize handling, SSH disconnect and auth-resource cleanup, preserved verified target identity, and fresh host-key-verified reconnect. Follow-on read-only recovery is now bounded too: protected manifest read uses a two-minute whole-exchange deadline and 1 MiB + 4096-byte per-stream cap; live Master/SQLite inspection uses 60 seconds and a 16 KiB per-stream cap. These strict probes cover SSH channel creation, exec acknowledgement and command execution; timeout closes SSH, clears auth resources and marks the target disconnected without losing the verified host identity. Regressions include `TestInspectRemoteDeploymentManifestRejectsOversizedSSHOutput`, `TestInitialInstallRecoveryRejectsOversizedManifestOutput`, `TestMarkTargetDisconnectedOnTimeoutRetainsVerifiedIdentity` and `TestMarkTargetDisconnectedOnTimeoutDoesNotMutateReplacedTarget`.
-- Protected manifest, release, NATS runtime, service-account, directory, ownership and mode verification before restoring installed state.
-- Required first-install order: Master + local SQLite + NATS install; protected NATS configuration; fingerprint-confirmed NATS activation; fingerprint-confirmed Master mTLS activation; readiness checks; then first-administrator creation.
-- Setup cleanup on graceful or unexpected server exit, including pending SSH material/session closure and temporary public root-PEM removal with explicit failure reporting.
-- Automated headless Chrome/NSS testing of the ephemeral ML-DSA-44 root/leaf trust lifecycle: reject before trust, allow after exact-root import, reject after trust removal, and require a fresh trust root after Setup restart. Playwright 1.66.0 / Chrome for Testing 159.0.8154.59 passed. The browser setup action is pinned to verified signed release commit `48ad923757ca74d66703209fe939badbdf80f2f4`.
+## Architecture constraints to retain
 
-**Still blocking operator handoff:**
-1. Maintainer review and approval of the DRAFT runbook.
-2. Actual owner-workstation/profile test of browser trust import/removal, Setup restart and reconnect. Headless CI does not qualify the operator's trust store or profile.
-3. After those gates, one disposable **full Debian 13 systemd VM or bare-metal host with SELinux Enforcing**: clean install, Master/NATS mTLS activation and readiness, first-admin gate, external Agent WSS/TLS TCP 443, invalid bootstrap rejection, retry, rollback, Setup/SSH interruption, restart, reboot and recovery.
-4. #22 full-system activation qualification precedes #53 Agent installer/enrollment qualification. Proxmox LXC and Windows are separate qualification classes.
+- Current selectable deployment: Master + local SQLite + mandatory co-located NATS only.
+- Agents use outbound NATS WSS/TLS on TCP 443; no Agent HTTPS fallback. Agents never use SSH.
+- SSH is only workstation Setup → Server installation/maintenance, using hybrid ML-KEM/X25519 KEX and composite ML-DSA/Ed25519 host/user signatures; no classical fallback.
+- TLS 1.3 with approved standardized hybrid key establishment on every Euryphos TLS leg, including private links.
+- TCP4 preferred. NATS WSS uses dedicated ingress IPv4/TCP 443. Master and NATS can share port 443 only on distinct local IPs.
+- Private keys stay on destination hosts. No live CA/device/NKEY/JWT/XKey identity migration without interoperability and rollback evidence.
+- Do not execute Policy snapshots until the owner approves language, triggers, execution identity, conflicts, signing and rollback semantics.
 
-**No owner or production-host execution is authorized.** The runbook must remain DRAFT until maintainer approval; do not use the README's low-level shell example as a completed Ready install.
+## Core references
 
-## Current architecture and security invariants
-
-| Area | Approved / implemented boundary |
-|---|---|
-| Supported install profile | Master + local SQLite + co-located NATS. NATS is mandatory. Remote SQL, remote broker placement, multi-Master and clustered/distributed topologies are not currently selectable or qualified. |
-| Agent management | Outbound per-device NATS over WSS/TLS on TCP 443 only. No Agent HTTPS primary path, compatibility path or fallback. Agent remains SSH-free and receives no SSH credentials or trust material. |
-| SSH | Setup-to-remote-Server infrastructure installation/maintenance only. On PR #190, require hybrid KEX `mlkem768x25519-sha256` and composite host/user public-key signatures `ssh-mldsa44-ed25519`; classical-only peers fail closed. OpenSSH 10.6+ is the interop baseline. Actual target key migration/rollback qualification remains open. |
-| TLS/PQC | TLS 1.3 and the endpoint-assigned standardized hybrid key-establishment group on every Euryphos TLS leg, including private links. No classical fallback or downgrade. Exact groups and source inventory are in [CRYPTO_TRANSPORT_PROFILE.md](CRYPTO_TRANSPORT_PROFILE.md). |
-| Direct ingress | NATS terminates Agent WSS directly on a dedicated ingress IPv4 at TCP 443. Master HTTPS uses an explicit TCP4 management IP:port; in the all-in-one TCP 443 layout these listeners need distinct local IPs. Native NATS TCP remains private/loopback. No default TLS-terminating reverse proxy. One ingress IP per NATS process is implemented; multi-NIC/multi-broker orchestration is not. |
-| Identity and keys | Keep private keys on their destination host; offline root signing keys stay outside the Server process. Do not migrate live CA/device/NATS identity formats during Gate 0. Agent device-certificate mTLS is currently Linux-only; Windows DPAPI protection of the local-state key is not Windows device-identity qualification. |
-| Execution | Questions, Actions and Tasks are distinct revision-pinned authoring objects but share the device-scoped instruction/Job/NATS lifecycle. Jobs/job_targets remain the execution/status substrate. Policy assignment/snapshot sync is implemented; Policy evaluation/enforcement semantics remain owner-deferred. |
-| Data protection | Agent local state uses encrypted SQLite (AES-256-GCM state key). Server SQLite is protected by filesystem permissions/WAL, not SQLCipher/application-level database encryption; at-rest/backup encryption policy remains open. |
-
-## Active work after P0-A
-
-1. **#22 → #53:** disposable full Debian 13 installation, Master/NATS activation and rollback, then Linux NATS-only Agent enrollment/retry/interruption and no-HTTPS-fallback proof.
-2. **#183 PQC Gate 0:** remains open; Gate 1 remains blocked. Complete trust/MITM inventory, runtime/provider reconciliation, exact hybrid TLS evidence on installed listeners, external reachability and owner exception dispositions. Do not migrate live identities or claim PQ signatures from hybrid TLS.
-3. **#173:** retire remaining Agent `ServerURL`/`AgentAPIURL` and unused HTTP client/config compatibility, then remove Server device-mTLS listener/routes only after confirming shared handler callers have NATS replacements. Complete paired source audit.
-4. **#107:** owner decisions for CRL freshness and established-session behavior; complete TLS/NATS consumer inventory and disposable-host CRL lifecycle qualification.
-5. **#182 / Recovery Mode:** independent recovery identity, restricted subjects/actions, persistent Agent state, fleet visibility and recovery authorization are not implemented.
-6. **P0.4 / P9:** broader typed Question evaluators and Console authoring/results; additional Action payloads only with approved parameter/safety contracts; native Windows and other supported Linux host qualification; measured scale/failure baselines.
-7. **#171:** multi-NIC/multi-broker and distributed component placement remain future implementation work; keep unsupported layouts disabled.
-
-## Open owner decisions — do not infer defaults
-
-- CRL maximum age/refresh and treatment of already-established sessions (#107).
-- Shared bootstrap credential scope, rotation/overlap and quotas (DEC-071).
-- Policy language, evaluation/triggers, execution context, conflicts and rollback.
-- Per-operation approval, second-person approval, MFA step-up and waiver policy.
-- Granular RBAC/directory federation, user-context execution, logging/retention and group-sync interval.
-- At-rest database/backup encryption and formal assurance profile.
-- Supported remote database/broker topology, HA and quantified SLO/capacity targets.
-
-The backlog is authoritative for the complete decision list and scope; the items above are only the current blockers most likely to affect implementation order.
-
-## Validation rules
-
-Keep evidence levels separate: (1) unit/API/SQLite tests; (2) CI tests, vet, builds, static and package checks; (3) live pinned-NATS Server/Agent integration; (4) disposable Debian/systemd/SELinux or Proxmox host qualification; (5) native Windows qualification; (6) reproducible load/failure testing. Passing a lower level never implies a higher one. Do not weaken security or supply-chain gates to obtain green CI.
-
-## Repository navigation
-
-- **Server:** `cmd/euryphos-server` (Server/API); `cmd/euryphos-setup` (workstation Setup); `cmd/euryphos-pki` (privileged PKI helper); `internal/nats*` and `internal/natsconfig` (messaging/config); `scripts/install.sh` (target installer).
-- **Agent:** `cmd/euryphos-agent` (service/cycle); `internal/agentstate` (encrypted local state); `internal/nats*` (WSS/device transport).
-- Check the current tree before relying on a path; this is a navigation aid, not an exhaustive package inventory.
-
-## Continuation discipline
-
-Start from current repository/PR state and documented dependency order. Make one coherent, tested change at a time; preserve unfinished branches; update the owning issue and the backlog when work changes. Keep this handoff short: current state, hard boundaries and next action only. Historical implementation details belong in GitHub commits/issues, not here.
+- [AGENTS.md](../AGENTS.md)
+- [Implementation Backlog](IMPLEMENTATION_BACKLOG.md)
+- [P0-A Alpha Test Plan](ALPHA_TEST_PLAN.md)
+- [Installer Operator Runbook](INSTALLER_OPERATOR_RUNBOOK.md)
+- [Cryptographic Transport Profile](CRYPTO_TRANSPORT_PROFILE.md)
+- [Setup Candidate Archive Register](SETUP_TEST_CANDIDATE_ARCHIVE.md)
+- Issues #22, #53, #107, #108, #171, #173, #182 and #183 contain their owning acceptance criteria.

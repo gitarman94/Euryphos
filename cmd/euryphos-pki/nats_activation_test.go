@@ -4,6 +4,8 @@ import (
 	"strings"
 	"time"
 	"testing"
+	"encoding/json"
+	"errors"
 
 )
 
@@ -55,4 +57,32 @@ func TestNATSActivationJournalRequiresDisabledStoppedOrigin(t *testing.T) {
 	if err := validateNATSActivationJournal(journal); err == nil {
 		t.Fatal("journal with malformed certificate fingerprint was accepted")
 	}
+}
+
+func TestActivationPermitBindsJournalAndContextAndExpires(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	journal := []byte("{\"version\":1,\"transaction\":\"nats\"}")
+	context := []byte("EURYPHOS_NATS_ENABLED=true\\n")
+	permit, err := encodeActivationPermit(journal, context, now)
+	if err != nil { t.Fatal(err) }
+	if err := validateActivationPermit(permit, journal, context, now); err != nil { t.Fatalf("valid activation permit rejected: %v",err) }
+	if err := validateActivationPermit(permit, []byte("different journal"), context, now); err == nil { t.Fatal("permit for a different durable journal was accepted") }
+	if err := validateActivationPermit(permit, journal, []byte("EURYPHOS_NATS_ENABLED=false\\n"), now); !errors.Is(err,errActivationPermitContextMismatch) {
+		t.Fatalf("different activation environment did not return the context-mismatch sentinel: %v",err)
+	}
+	if err := validateActivationPermit(permit, journal, context, now.Add(activationPermitLifetime)); err == nil { t.Fatal("expired activation permit was accepted") }
+}
+
+func TestActivationPermitRejectsMalformedAndOverlongLifetime(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	journal := []byte("journal")
+	permit, err := encodeActivationPermit(journal, nil, now)
+	if err != nil { t.Fatal(err) }
+	if err := validateActivationPermit(append(permit, []byte("{}")...), journal, nil, now); err == nil { t.Fatal("trailing permit JSON was accepted") }
+	var decoded activationPermit
+	if err := json.Unmarshal(permit, &decoded); err != nil { t.Fatal(err) }
+	decoded.ExpiresAt = now.Add(10*time.Minute)
+	tooLong, err := json.Marshal(decoded)
+	if err != nil { t.Fatal(err) }
+	if err := validateActivationPermit(tooLong, journal, nil, now); err == nil { t.Fatal("activation permit with an overlong validity window was accepted") }
 }

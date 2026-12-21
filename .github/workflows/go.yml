@@ -18,6 +18,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -67,6 +69,8 @@ jobs:
           bash -n scripts/test-openssh-pqc.sh
           bash -n scripts/test-qualify-pqc-gate0-inputs.sh
           bash -n scripts/test-source-toolchain-selection.sh
+          bash -n scripts/test-installer-debian13-systemd.sh
+          bash -n scripts/test-setup-first-install-over-ssh.sh
           bash -n scripts/test-setup-browser.sh
           grep -Fq -- '-groups SecP384r1MLKEM1024' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq -- '-groups secp384r1' scripts/qualify-pqc-gate0-debian13.sh
@@ -139,6 +143,11 @@ jobs:
           grep -Fq 'init_daemon_domain(euryphos_t, euryphos_exec_t)' deploy/selinux/euryphos.te
           grep -Fq 'init_daemon_domain(euryphos_pki_t, euryphos_pki_exec_t)' deploy/selinux/euryphos.te
           grep -Fq 'init_daemon_domain(euryphos_nats_t, euryphos_nats_exec_t)' deploy/selinux/euryphos.te
+          grep -Fq 'type euryphos_setup_bootstrap_t;' deploy/selinux/euryphos.te
+          grep -Fq '/run/euryphos-setup-bootstrap(/.*)? gen_context(system_u:object_r:euryphos_setup_bootstrap_t,s0)' deploy/selinux/euryphos.fc
+          grep -Fq 'delete_files_pattern(euryphos_t, euryphos_setup_bootstrap_t, euryphos_setup_bootstrap_t)' deploy/selinux/euryphos.te
+          grep -Fq 'manage_files_pattern(euryphos_pki_t, euryphos_setup_bootstrap_t, euryphos_setup_bootstrap_t)' deploy/selinux/euryphos.te
+          grep -Fq 'type_transition euryphos_pki_t var_run_t:dir euryphos_setup_bootstrap_t' deploy/selinux/euryphos.te
           grep -Fq 'euryphos_nats_port_t' deploy/selinux/euryphos.te
           grep -Fq '/etc/systemd/system/[^/]+\.wants/euryphos\.service' deploy/selinux/euryphos.fc
           grep -Fq '/etc/systemd/system/[^/]+\.wants/euryphos-nats\.service' deploy/selinux/euryphos.fc
@@ -297,7 +306,8 @@ jobs:
           grep -Fq 'ProtectSystem=strict' deploy/euryphos-nats.service
           grep -Fq 'ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/services/nats-internal_service_server/tls.key' deploy/euryphos-nats.service
           grep -Fq 'ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/trust/trust-roots.pem' deploy/euryphos-nats.service
-          grep -Fq 'ExecStartPre=/usr/bin/test ! -e /etc/euryphos/nats/activation.pending' deploy/euryphos-nats.service
+          grep -Fq 'ExecStartPre=+/opt/euryphos/current/euryphos-pki authorize-nats-start' deploy/euryphos-nats.service
+          ! grep -Fq 'ExecStartPre=/usr/bin/test ! -e /etc/euryphos/nats/activation.pending' deploy/euryphos-nats.service
           ! grep -Eq 'systemctl (enable|start) .*NATS_SERVICE' scripts/install.sh
 
       - name: Verify protected NATS configuration remains fail-closed
@@ -445,6 +455,11 @@ jobs:
           grep -Fq "euryphos-linux-amd64.tar.gz" .github/workflows/release.yml
           grep -Fq "euryphos-linux-arm64.tar.gz" .github/workflows/release.yml
           grep -Fq "SHA256SUMS" .github/workflows/release.yml
+          grep -Fq "main.setupInstallerSourceCommit" .github/workflows/release.yml
+          grep -Fq "euryphos-setup-linux-amd64" .github/workflows/release.yml
+          grep -Fq "euryphos-setup-windows-amd64.exe" .github/workflows/release.yml
+          grep -Fq "euryphos-setup-macos-arm64" .github/workflows/release.yml
+          grep -Fq "SETUP-SHA256SUMS" .github/workflows/release.yml
 
       - name: Build server
         run: go build -trimpath ./cmd/euryphos-server
@@ -452,8 +467,46 @@ jobs:
       - name: Build Linux PKI helper
         run: go build -trimpath ./cmd/euryphos-pki
 
-      - name: Build workstation Setup
-        run: go build -trimpath ./cmd/euryphos-setup
+      - name: Prepare isolated clean Setup source clone
+        env:
+          EURYPHOS_SETUP_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          setup_source="${RUNNER_TEMP}/euryphos-setup-source"
+          source_ref="refs/heads/euryphos-ci-setup-source"
+          # The PR merge tree must be identical to the exact source SHA embedded
+          # by Setup; never build an unreviewed merge-only source modification.
+          git diff --exit-code "${EURYPHOS_SETUP_SOURCE_SHA}" "${GITHUB_SHA}"
+          # Clone from an explicit temporary ref so the independent clone has
+          # the pinned commit even for pull_request merge builds.
+          git update-ref "${source_ref}" "${EURYPHOS_SETUP_SOURCE_SHA}"
+          trap 'git update-ref -d "${source_ref}" || true' EXIT
+          git clone --quiet --no-hardlinks --no-checkout "$GITHUB_WORKSPACE" "${setup_source}"
+          git update-ref -d "${source_ref}"
+          trap - EXIT
+          git -C "${setup_source}" checkout --quiet --detach "${EURYPHOS_SETUP_SOURCE_SHA}"
+          test "$(git -C "${setup_source}" rev-parse HEAD)" = "${EURYPHOS_SETUP_SOURCE_SHA}"
+          test -z "$(git -C "${setup_source}" status --porcelain --untracked-files=all)"
+          echo "EURYPHOS_SETUP_SOURCE_DIR=${setup_source}" >> "$GITHUB_ENV"
+
+      - name: Build workstation Setup from pristine pinned source
+        env:
+          EURYPHOS_SETUP_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EURYPHOS_SETUP_SOURCE_DIR: ${{ runner.temp }}/euryphos-setup-source
+        shell: bash
+        run: |
+          (
+            cd "${EURYPHOS_SETUP_SOURCE_DIR}"
+            test -z "$(git status --porcelain --untracked-files=all)"
+            go build -trimpath -buildvcs=true \
+              -ldflags "-X main.setupInstallerSourceCommit=${EURYPHOS_SETUP_SOURCE_SHA}" \
+              -o "$RUNNER_TEMP/euryphos-setup-linux" ./cmd/euryphos-setup
+            build_info="$(go version -m "$RUNNER_TEMP/euryphos-setup-linux")"
+            printf '%s\n' "$build_info"
+            grep -Eq "[[:space:]]build[[:space:]]vcs.revision=${EURYPHOS_SETUP_SOURCE_SHA}$" <<<"$build_info"
+            grep -Eq "[[:space:]]build[[:space:]]vcs.modified=false$" <<<"$build_info"
+            test -z "$(git status --porcelain --untracked-files=all)"
+          )
 
       - name: Set up Chrome for Setup browser trust qualification
         id: setup-chrome
@@ -471,14 +524,68 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/euryphos-browser-venv"
           "$RUNNER_TEMP/euryphos-browser-venv/bin/pip" install --disable-pip-version-check --no-input playwright==1.66.0
           EURYPHOS_CHROME_BIN="${{ steps.setup-chrome.outputs.chrome-path }}" \
-          EURYPHOS_SETUP_BIN="$PWD/euryphos-setup" \
+          EURYPHOS_SETUP_BIN="$RUNNER_TEMP/euryphos-setup-linux" \
           EURYPHOS_PLAYWRIGHT_PYTHON="$RUNNER_TEMP/euryphos-browser-venv/bin/python" \
             bash scripts/test-setup-browser.sh
 
-      - name: Cross-compile workstation Setup
+      - name: Cross-compile workstation Setup from pristine pinned source
+        env:
+          EURYPHOS_SETUP_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EURYPHOS_SETUP_SOURCE_DIR: ${{ runner.temp }}/euryphos-setup-source
+        shell: bash
         run: |
-          GOOS=windows GOARCH=amd64 go build -trimpath -o "${RUNNER_TEMP}/euryphos-setup.exe" ./cmd/euryphos-setup
-          GOOS=darwin GOARCH=arm64 go build -trimpath -o "${RUNNER_TEMP}/euryphos-setup-macos" ./cmd/euryphos-setup
+          (
+            cd "${EURYPHOS_SETUP_SOURCE_DIR}"
+            ldflags="-X main.setupInstallerSourceCommit=${EURYPHOS_SETUP_SOURCE_SHA}"
+            GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=true -ldflags "${ldflags}" -o "$RUNNER_TEMP/euryphos-setup.exe" ./cmd/euryphos-setup
+            GOOS=darwin GOARCH=arm64 go build -trimpath -buildvcs=true -ldflags "${ldflags}" -o "$RUNNER_TEMP/euryphos-setup-macos" ./cmd/euryphos-setup
+            for binary in "$RUNNER_TEMP/euryphos-setup.exe" "$RUNNER_TEMP/euryphos-setup-macos"; do
+              build_info="$(go version -m "$binary")"
+              printf '%s\n' "$build_info"
+              grep -Eq "[[:space:]]build[[:space:]]vcs.revision=${EURYPHOS_SETUP_SOURCE_SHA}$" <<<"$build_info"
+              grep -Eq "[[:space:]]build[[:space:]]vcs.modified=false$" <<<"$build_info"
+            done
+            test -z "$(git status --porcelain --untracked-files=all)"
+          )
+
+      - name: Assemble pinned workstation Setup test-candidate bundle
+        env:
+          EURYPHOS_SETUP_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          bundle="${RUNNER_TEMP}/euryphos-setup-test-candidate"
+          mkdir -m 0700 -p "${bundle}"
+          install -m 0755 "$RUNNER_TEMP/euryphos-setup-linux" "${bundle}/euryphos-setup-linux-amd64"
+          install -m 0755 "${RUNNER_TEMP}/euryphos-setup.exe" "${bundle}/euryphos-setup-windows-amd64.exe"
+          install -m 0755 "${RUNNER_TEMP}/euryphos-setup-macos" "${bundle}/euryphos-setup-macos-arm64"
+          cat > "${bundle}/BUILD-INFO.txt" <<EOF
+          Euryphos Setup install-test candidate
+          Repository: ${GITHUB_REPOSITORY}
+          Installer source commit pinned by the binary: ${EURYPHOS_SETUP_SOURCE_SHA}
+          Build source commit (Go VCS revision): ${EURYPHOS_SETUP_SOURCE_SHA}
+          Workflow event commit (tree verified): ${GITHUB_SHA}
+          Build tree clean: true
+          Event: ${GITHUB_EVENT_NAME}
+          Run: ${GITHUB_RUN_ID}
+          Linux binary: Linux amd64 (native CI build)
+          Windows binary: Windows amd64 (cross-compiled; native execution not qualified)
+          macOS binary: macOS arm64 (cross-compiled; native execution not qualified)
+          Status: TEST CANDIDATE ONLY — NOT A SIGNED RELEASE OR PRODUCTION-APPROVED BUILD
+          EOF
+          (
+            cd "${bundle}"
+            sha256sum euryphos-setup-linux-amd64 euryphos-setup-windows-amd64.exe euryphos-setup-macos-arm64 > SHA256SUMS
+            sha256sum --check SHA256SUMS
+            file euryphos-setup-linux-amd64 euryphos-setup-windows-amd64.exe euryphos-setup-macos-arm64
+            ./euryphos-setup-linux-amd64 -h >/dev/null 2>&1
+          )
+
+      - name: Upload pinned workstation Setup test-candidate bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-setup-test-candidate
+          path: ${{ runner.temp }}/euryphos-setup-test-candidate/
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Upload resolved module metadata
         if: always()
@@ -503,6 +610,319 @@ jobs:
 
       - name: Qualify hybrid SSH and composite signatures against OpenSSH 10.6p1
         run: bash scripts/test-openssh-pqc.sh
+
+  installer-lock-prerequisites:
+    name: Installer lock prerequisites (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: Debian 13 slim
+            image: debian:13-slim
+          - target: RHEL 9 UBI minimal
+            image: registry.access.redhat.com/ubi9/ubi-minimal
+          - target: RHEL 10 UBI minimal
+            image: registry.access.redhat.com/ubi10/ubi-minimal
+          - target: Rocky Linux 9 minimal
+            image: rockylinux:9-minimal
+          - target: Rocky Linux 10 minimal
+            image: rockylinux:10-minimal
+          - target: AlmaLinux 9 minimal
+            image: almalinux/9-minimal
+          - target: AlmaLinux 10 minimal
+            image: almalinux/10-minimal
+    steps:
+      - name: Verify lock-tool bootstrap and secure non-blocking mutex
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm "$IMAGE" sh -ec '
+            . /etc/os-release
+            need_flock=0
+            need_stat=0
+            need_dnf=0
+            command -v flock >/dev/null 2>&1 || need_flock=1
+            command -v stat >/dev/null 2>&1 || need_stat=1
+            case "$ID" in
+              rhel|rocky|almalinux)
+                command -v dnf >/dev/null 2>&1 || need_dnf=1
+                ;;
+            esac
+            if test "$need_flock" -ne 0 || test "$need_stat" -ne 0 || test "$need_dnf" -ne 0; then
+              case "$ID" in
+                debian)
+                  packages=""
+                  test "$need_flock" -eq 0 || packages="$packages util-linux"
+                  test "$need_stat" -eq 0 || packages="$packages coreutils"
+                  apt-get update
+                  # shellcheck disable=SC2086
+                  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $packages
+                  ;;
+                rhel|rocky|almalinux)
+                  packages=""
+                  test "$need_flock" -eq 0 || packages="$packages util-linux"
+                  test "$need_stat" -eq 0 || packages="$packages coreutils"
+                  if command -v dnf >/dev/null 2>&1; then
+                    # shellcheck disable=SC2086
+                    dnf install -y --setopt=gpgcheck=1 $packages
+                  elif command -v microdnf >/dev/null 2>&1; then
+                    test "$need_dnf" -eq 0 || packages="$packages dnf"
+                    # shellcheck disable=SC2086
+                    microdnf install -y $packages
+                  else
+                    echo "FAIL: no supported DNF frontend is available to bootstrap lock prerequisites." >&2
+                    exit 10
+                  fi
+                  ;;
+                *)
+                  echo "FAIL: unsupported OS ID for lock prerequisite bootstrap: $ID." >&2
+                  exit 10
+                  ;;
+              esac
+            fi
+            command -v flock >/dev/null || { echo "FAIL: flock unavailable after package bootstrap." >&2; exit 11; }
+            command -v stat >/dev/null || { echo "FAIL: stat unavailable after package bootstrap." >&2; exit 12; }
+            case "$ID" in
+              rhel|rocky|almalinux)
+                command -v dnf >/dev/null || { echo "FAIL: DNF frontend unavailable after minimal-image bootstrap." >&2; exit 13; }
+                ;;
+            esac
+            test -d /run && test ! -L /run || { echo "FAIL: /run is missing or is a symlink." >&2; exit 14; }
+            run_metadata="$(stat -c "%u %a" /run)"
+            if test "$run_metadata" != "0 755"; then
+              echo "FAIL: /run metadata was $run_metadata, expected root-owned mode 0755." >&2
+              exit 14
+            fi
+            lock_file="$(mktemp /run/euryphos-lock-prerequisite.XXXXXX)"
+            exec 9>"$lock_file"
+            chmod 0600 "$lock_file"
+            flock -n 9
+            if flock -n "$lock_file" -c true 9>&-; then
+              echo "FAIL: flock accepted an independent competing lock holder." >&2
+              exit 15
+            else
+              contention_status=$?
+              if test "$contention_status" -ne 1; then
+                echo "FAIL: flock contention returned unexpected status $contention_status." >&2
+                exit 16
+              fi
+            fi
+            lock_metadata="$(stat -c "%u %a" "$lock_file")"
+            if test "$lock_metadata" != "0 600"; then
+              echo "FAIL: lock metadata was $lock_metadata, expected root-owned mode 0600." >&2
+              exit 17
+            fi
+            exec 9>&-
+            rm -f "$lock_file"
+            echo "PASS: package bootstrap supplied lock tools and required DNF; root-owned /run lock and independent contention validated."
+          '
+
+
+
+  installer-debian13-systemd:
+    name: Production installer integration (Debian 13 + systemd container)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      INSTALLER_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Check out the exact source commit exercised by the installer
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up Go to build the pinned Setup application
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build fixture builder for the separate direct-installer integration test
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+            go build -trimpath -o "${RUNNER_TEMP}/euryphos-seed-nats-activation" ./scripts/ci/seed-nats-activation.go
+
+      - name: Build Setup pinned to the same exact source commit
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+            go build -trimpath \
+              -ldflags "-X main.setupInstallerSourceCommit=${INSTALLER_SOURCE_SHA}" \
+              -o "${RUNNER_TEMP}/euryphos-setup" ./cmd/euryphos-setup
+
+      - name: Build disposable Debian 13 systemd target image
+        run: docker build --file scripts/ci-debian13-systemd.Dockerfile --tag euryphos-debian13-systemd:ci .
+
+      - name: Start disposable systemd target
+        run: |
+          docker run --detach \
+            --name euryphos-installer-debian13 \
+            --hostname euryphos-installer-ci \
+            --privileged \
+            --cgroupns=host \
+            --memory=5g \
+            --cpus=2 \
+            --tmpfs /run:rw,nosuid,nodev,size=64m,mode=755 \
+            --tmpfs /run/lock:rw,nosuid,nodev,size=16m,mode=1777 \
+            --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            --volume "${GITHUB_WORKSPACE}:/workspace:ro" \
+            --volume "${RUNNER_TEMP}/euryphos-seed-nats-activation:/usr/local/bin/euryphos-seed-nats-activation:ro" \
+            euryphos-debian13-systemd:ci
+          ready=0
+          for attempt in $(seq 1 90); do
+            state="$(docker exec euryphos-installer-debian13 systemctl is-system-running 2>/dev/null || true)"
+            case "$state" in
+              running|degraded) ready=1; echo "Target systemd state: $state"; break ;;
+            esac
+            sleep 2
+          done
+          if [[ "$ready" -ne 1 ]]; then
+            docker logs euryphos-installer-debian13
+            exit 1
+          fi
+
+      - name: Execute the production first-install transaction and verify the ready gate
+        run: |
+          docker exec \
+            --env EURYPHOS_SOURCE_SHA="$INSTALLER_SOURCE_SHA" \
+            euryphos-installer-debian13 \
+            bash /workspace/scripts/test-installer-debian13-systemd.sh
+
+      - name: Collect disposable target installer log
+        if: always()
+        run: |
+          mkdir -p "${RUNNER_TEMP}/euryphos-installer-systemd"
+          docker cp euryphos-installer-debian13:/var/tmp/euryphos-installer-systemd.log "${RUNNER_TEMP}/euryphos-installer-systemd/" 2>/dev/null || true
+          docker logs euryphos-installer-debian13 > "${RUNNER_TEMP}/euryphos-installer-systemd/container.log" 2>&1 || true
+
+      - name: Retain installer integration logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-debian13-systemd-installer
+          path: ${{ runner.temp }}/euryphos-installer-systemd/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Remove disposable target
+        if: always()
+        run: docker rm --force euryphos-installer-debian13 2>/dev/null || true
+
+      - name: Start a fresh disposable target for actual Setup-over-SSH qualification
+        run: |
+          docker run --detach \
+            --name euryphos-setup-ssh-debian13 \
+            --hostname euryphos-setup-ssh-ci \
+            --privileged \
+            --cgroupns=host \
+            --memory=5g \
+            --cpus=2 \
+            --tmpfs /run:rw,nosuid,nodev,size=64m,mode=755 \
+            --tmpfs /run/lock:rw,nosuid,nodev,size=16m,mode=1777 \
+            --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            --volume "${GITHUB_WORKSPACE}:/workspace:ro" \
+            --volume "${RUNNER_TEMP}/euryphos-setup:/usr/local/bin/euryphos-setup:ro" \
+            euryphos-debian13-systemd:ci
+          ready=0
+          for attempt in $(seq 1 90); do
+            state="$(docker exec euryphos-setup-ssh-debian13 systemctl is-system-running 2>/dev/null || true)"
+            case "$state" in
+              running|degraded) ready=1; echo "Setup SSH target systemd state: $state"; break ;;
+            esac
+            sleep 2
+          done
+          if [[ "$ready" -ne 1 ]]; then
+            docker logs euryphos-setup-ssh-debian13
+            exit 1
+          fi
+
+      - name: Drive the real pinned Setup application over verified hybrid/composite SSH
+        run: |
+          docker exec \
+            --env EURYPHOS_SOURCE_SHA="$INSTALLER_SOURCE_SHA" \
+            --env EURYPHOS_SETUP_SSH_TEST_TARGET=ci-disposable-debian13-systemd \
+            euryphos-setup-ssh-debian13 \
+            bash /workspace/scripts/test-setup-first-install-over-ssh.sh
+
+      - name: Collect Setup-over-SSH qualification logs
+        if: always()
+        run: |
+          mkdir -p "${RUNNER_TEMP}/euryphos-setup-ssh"
+          docker cp euryphos-setup-ssh-debian13:/var/tmp/euryphos-setup-ssh-systemd.log "${RUNNER_TEMP}/euryphos-setup-ssh/" 2>/dev/null || true
+          docker cp euryphos-setup-ssh-debian13:/var/tmp/euryphos-setup.log "${RUNNER_TEMP}/euryphos-setup-ssh/" 2>/dev/null || true
+          docker logs euryphos-setup-ssh-debian13 > "${RUNNER_TEMP}/euryphos-setup-ssh/container.log" 2>&1 || true
+
+      - name: Retain Setup-over-SSH qualification logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-debian13-setup-over-ssh
+          path: ${{ runner.temp }}/euryphos-setup-ssh/
+          if-no-files-found: warn
+          retention-days: 30
+
+
+      - name: Start a fresh disposable target for SSH-loss recovery qualification
+        run: |
+          docker run --detach \
+            --name euryphos-setup-ssh-loss-debian13 \
+            --hostname euryphos-setup-ssh-loss-ci \
+            --privileged \
+            --cgroupns=host \
+            --memory=5g \
+            --cpus=2 \
+            --tmpfs /run:rw,nosuid,nodev,size=64m,mode=755 \
+            --tmpfs /run/lock:rw,nosuid,nodev,size=16m,mode=1777 \
+            --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \
+            --volume "${GITHUB_WORKSPACE}:/workspace:ro" \
+            --volume "${RUNNER_TEMP}/euryphos-setup:/usr/local/bin/euryphos-setup:ro" \
+            euryphos-debian13-systemd:ci
+          ready=0
+          for attempt in $(seq 1 90); do
+            state="$(docker exec euryphos-setup-ssh-loss-debian13 systemctl is-system-running 2>/dev/null || true)"
+            case "$state" in
+              running|degraded) ready=1; echo "Setup SSH-loss target systemd state: $state"; break ;;
+            esac
+            sleep 2
+          done
+          if [[ "$ready" -ne 1 ]]; then
+            docker logs euryphos-setup-ssh-loss-debian13
+            exit 1
+          fi
+
+      - name: Inject live SSH transport loss and verify read-only recovery
+        run: |
+          docker exec \
+            --env EURYPHOS_SOURCE_SHA="$INSTALLER_SOURCE_SHA" \
+            --env EURYPHOS_SETUP_SSH_TEST_TARGET=ci-disposable-debian13-systemd \
+            --env EURYPHOS_SETUP_SSH_FAULT_INJECTION=ssh-loss \
+            euryphos-setup-ssh-loss-debian13 \
+            bash /workspace/scripts/test-setup-first-install-over-ssh.sh
+
+      - name: Collect SSH-loss recovery qualification logs
+        if: always()
+        run: |
+          mkdir -p "${RUNNER_TEMP}/euryphos-setup-ssh-loss"
+          docker cp euryphos-setup-ssh-loss-debian13:/var/tmp/euryphos-setup-ssh-systemd.log "${RUNNER_TEMP}/euryphos-setup-ssh-loss/" 2>/dev/null || true
+          docker cp euryphos-setup-ssh-loss-debian13:/var/tmp/euryphos-setup.log "${RUNNER_TEMP}/euryphos-setup-ssh-loss/" 2>/dev/null || true
+          docker logs euryphos-setup-ssh-loss-debian13 > "${RUNNER_TEMP}/euryphos-setup-ssh-loss/container.log" 2>&1 || true
+
+      - name: Retain SSH-loss recovery qualification logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-debian13-setup-ssh-loss-recovery
+          path: ${{ runner.temp }}/euryphos-setup-ssh-loss/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Remove SSH-loss recovery disposable target
+        if: always()
+        run: docker rm --force euryphos-setup-ssh-loss-debian13 2>/dev/null || true
+      - name: Remove Setup-over-SSH disposable target
+        if: always()
+        run: docker rm --force euryphos-setup-ssh-debian13 2>/dev/null || true
 
   supply-chain:
     runs-on: ubuntu-latest

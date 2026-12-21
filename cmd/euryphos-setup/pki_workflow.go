@@ -145,7 +145,7 @@ func validateSetupPKIPublicMaterial(chainText, trustText string) ([]byte, []byte
 func setupPKIHelperCommand(operation string, useSudo bool) (string, error) {
 	switch operation {
 	case "create-master-csr", "install-master-certificate", "issue-master-certificate", "init-intermediate", "install-intermediate",
-		"create-service-csr", "issue-service-certificate", "install-service-certificate", "configure-nats", "activate-nats", "recover-nats-activation", "activate-master-nats", "inspect-master-nats", "recover-master-nats", "activate-agent-mtls", "recover-agent-mtls-activation", "ensure-crl", "inspect-crl", "revoke-certificates", "inspect-pki-inventory", "revoke-identity",
+		"create-service-csr", "issue-service-certificate", "install-service-certificate", "configure-nats", "activate-nats", "recover-nats-activation", "activate-master-nats", "inspect-master-nats", "recover-master-nats", "activate-agent-mtls", "recover-agent-mtls-activation", "authorize-initial-setup-crl", "ensure-crl", "inspect-crl", "revoke-certificates", "inspect-pki-inventory", "revoke-identity",
 		"create-renewal-csr", "issue-renewal-certificate", "stage-renewal-certificate", "inspect-renewal", "approve-renewal", "activate-renewal":
 	default:
 		return "", fmt.Errorf("unsupported Setup PKI helper operation %q", operation)
@@ -813,6 +813,7 @@ func (a *setupApp) configureNATS(w http.ResponseWriter, r *http.Request) {
 		ConfigPath      string   `json:"config_path"`
 		Listen          string   `json:"listen"`
 		Authentication       string   `json:"authentication"`
+		WebsocketAuthentication string `json:"websocket_authentication"`
 		WebsocketListen      string   `json:"websocket_listen"`
 		WebsocketURL         string   `json:"websocket_url"`
 		WebsocketExposure    string   `json:"websocket_exposure"`
@@ -825,6 +826,7 @@ func (a *setupApp) configureNATS(w http.ResponseWriter, r *http.Request) {
 	}
 	if !result.Ready || result.ConfigPath != "/etc/euryphos/nats/nats.conf" ||
 		result.Listen != "127.0.0.1:4222" || result.Authentication != "mutual_tls_uri_san_mapping" ||
+		result.WebsocketAuthentication != "mutual_tls_uri_san_mapping" ||
 		result.WebsocketListen != expectedWSSListen ||
 		result.WebsocketURL != "wss://" + identity.DNSNames[0] ||
 		result.WebsocketExposure != "direct_nats_tls" ||
