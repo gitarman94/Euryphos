@@ -492,36 +492,45 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 
 ## 10. Current execution instruction
 
-**Do not begin owner or production execution while this runbook is DRAFT.** The next approved test target is a single disposable full Debian 13 systemd VM or bare-metal host. It is not a multi-node test and it does not yet include a separate Agent.
+**Owner alpha execution is allowed only on disposable test systems under the scope below. Production execution is not authorized.** Do not use a production host, a host with an existing/partial Euryphos footprint, or a target without a recoverable snapshot.
 
-Current PR #192 head is `ad493e791f228f1d316ceec158a7663b81fd7342` (documentation-only after functional source/test head `d3d0e4510a9c0d06ae71681de00880dcc922bdae`). Exact-head Go push [#50646884926](https://github.com/gitarman94/Euryphos/actions/runs/50646884926), PR [#50646892250](https://github.com/gitarman94/Euryphos/actions/runs/50646892250) and paired live NATS [#50646892254](https://github.com/gitarman94/Euryphos/actions/runs/50646892254) passed. The latest Setup candidate and all independently verified checksums are recorded above. Hosted CI/containers do not replace full-system evidence.
+Current state:
+- PR #190 is open, Ready for review, unmerged at `443fc8659c7eff3df74da2082980db7d5caf6385`.
+- PR #192 is open/draft, unmerged, branch `p0a-installer-serialization`; current documentation head is `3bdb232ad875788d01026a1571e473debe919fd8`, and the validated installer/source head is `fb829a5a1760c7d841981454899b30e2b79f3f39`.
+- Installer source-head push [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live NATS [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) passed.
+- Documentation-head push validation is running in [#50847523302](https://github.com/gitarman94/Euryphos/actions/runs/50847523302). Do not treat that new docs head as fully green until it completes successfully.
+- Exact-source Setup test candidate: PR workflow [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), artifact [17453811376](https://github.com/gitarman94/Euryphos/actions/runs/50835907829/artifacts/17453811376). It is source-pinned to `fb829a5a1760c7d841981454899b30e2b79f3f39`; archive digest and internal checksum instructions are recorded above.
+- The controlled owner sequence is in [docs/ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md). First target is one full Debian 13 systemd VM or bare-metal host with Master + local SQLite + mandatory co-located NATS, no separate Agent.
 
-**Completion path — execute strictly in this order:**
+**Alpha execution order:**
 
-1. **Independent review:** review Server PR #190, then the full PR #192 diff and this runbook at the current branch heads. No independent review is recorded yet.
-2. **Runbook approval:** the independent reviewer explicitly approves this runbook for a disposable-host test. The runbook cannot approve itself.
-3. **Owner-workstation readiness:** verify the candidate source and binary hashes; exercise browser trust import/removal, DER fingerprint matching, loopback-only Setup listener, PEM cleanup, SSH-agent/host-key checks, Setup restart and same-host/account/fingerprint recovery.
-4. **One-server test — issue #22:** use one full Debian 13 systemd VM or bare-metal host with SELinux Enforcing. Install Master + local SQLite + mandatory co-located NATS. Complete CA/CRL, NATS server identity/configuration, exact-fingerprint NATS activation, Master mTLS activation, readiness and first-admin gating. Exercise failure, rollback, interrupted SSH/Setup, pending journals, reboot and recovery. Record the full evidence matrix in #22.
-5. **One-client prerequisite — issue #171:** implement and qualify the minimum single-node external NATS WSS ingress on TCP4/TCP 443, including DNS/SAN, TLS 1.3 hybrid profile, firewall/routing, one-NIC behavior and optional explicit client-facing NIC/IP placement. Full multi-node/HA work in #171 is not required for this first client test, but the external ingress slice is.
-6. **One-client test — issue #53:** install one Agent on a separate disposable Linux host. Prove outbound WSS/TLS TCP 443, NATS-only bootstrap/enrollment, per-device certificate/ACL, reconnect/restart, rejected credential, revocation and no SSH or HTTPS management fallback.
+1. Read [the P0-A Alpha Test Plan](ALPHA_TEST_PLAN.md) and use only its exact-source GitHub Actions candidate. Verify `SHA256SUMS`, Setup source pin, candidate binary and Linux `-h`.
+2. Verify the owner workstation's temporary browser root fingerprint and trust import/removal lifecycle. Never bypass certificate warnings. Use Linux amd64 for the first alpha; Windows/macOS have not been natively runtime-qualified.
+3. Connect to one disposable full Debian 13 target through the documented OpenSSH 10.6+ hybrid/composite profile. Independently verify the host fingerprint; do not weaken KEX or signatures.
+4. Review and approve the clean single-node plan, run the first installation, then complete PKI, exact-fingerprint NATS activation, Master mTLS activation/readiness and first-admin gating through Setup.
+5. Retain redacted evidence and record results against issue #22. Stop on errors or ambiguity and use only Setup's exact-host read-only inspection/recovery path; do not manually mutate protected state.
 
-The first real target is therefore **Server only**. A separate remote client is not presently possible because the NATS WSS listener is loopback-only; do not claim that the test can be done until step 5 is complete. A same-host Agent smoke test, if later performed as a diagnostic, would not satisfy #53's separate-host acceptance.
+**Later gates, not alpha prerequisites:**
 
-**Current blockers:** no independent review, no runbook approval, no owner-workstation qualification, no full-system Debian 13 host qualification, and no public external WSS ingress. No owner-host test has been performed. No production execution is authorized.
+- Independent review of #190 then #192 and explicit runbook approval remain merge/release/production gates. They do not block the owner-directed disposable alpha.
+- Full-system host evidence under issue #22 is required before production qualification.
+- Public external NATS WSS ingress (TCP4/TCP 443, DNS/SAN, routing/firewall and one-NIC behavior) remains under #171. Current WSS binds loopback; do not manually widen it.
+- Separate-host Agent enrollment #53 remains blocked until #22 and the public WSS ingress slice are complete.
+- Gate 0 remains open; Gate 1 remains blocked. No production readiness, external Agent reachability, multi-node/HA support or PQC Gate 0 closure is implied.
+
+**Current known limits:** No owner-workstation alpha result or owner full-system host result has been recorded yet. Hosted Debian 13/systemd container CI is useful automation evidence but is not the full-system VM/bare-metal test. Production execution is not authorized.
 
 ## Approval and qualification evidence register — 2026-12-21
 
-This runbook cannot approve itself. An independent Server maintainer must review the exact PR #190/#192 code and this runbook, then explicitly approve disposable-host execution.
-
 | Gate | Required evidence | Status | Reviewer / evidence reference |
 |---|---|---|---|
-| Clean-source Setup candidate | Exact source pin, PR/event tree equality, clean build tree, internal checksums, binary formats, Linux help | **PASS — UNSIGNED TEST CANDIDATE ONLY** | PR [#50646892250](https://github.com/gitarman94/Euryphos/actions/runs/50646892250), artifact [17374437923](https://github.com/gitarman94/Euryphos/actions/runs/50646892250/artifacts/17374437923); source `ad493e79`, ZIP SHA-256 `f1cc9a551be48f40bf4821b7a94740bf396f3e9e3b4060f9929e56e3c79faea8`; internal and three binary hashes independently matched. |
-| Latest PR #192 exact-head automation | Go/vet, supply-chain, hybrid/composite OpenSSH, installer lock images, live NATS, Debian 13/systemd install/readiness, Setup-over-SSH and SSH-loss recovery | **PASS — HOSTED CI ONLY** | Push [#50646884926](https://github.com/gitarman94/Euryphos/actions/runs/50646884926), PR [#50646892250](https://github.com/gitarman94/Euryphos/actions/runs/50646892250), NATS [#50646892254](https://github.com/gitarman94/Euryphos/actions/runs/50646892254). |
-| Independent maintainer review | Review #190 then #192 through current heads, including provenance, proof custody, replay/tamper, lock/mutation and recovery | **PENDING** | No submitted review; neither PR has a reviewer requested. |
-| Explicit runbook approval | Independent approval of exact document/source SHA; disposable-host scope only | **PENDING** | Runbook remains DRAFT. |
-| Owner-workstation trust/reconnect | Browser trust import/removal, fingerprint, Setup restart/reconnect and journal recovery | **PENDING** | Not executed. |
+| Source-pinned Setup candidate | Exact source pin, clean build, internal checksums, formats, Linux help | **PASS — UNSIGNED ALPHA CANDIDATE** | PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), artifact [17453811376](https://github.com/gitarman94/Euryphos/actions/runs/50835907829/artifacts/17453811376); source `fb829a5`; archive digest `sha256:b8b8d9e61b302f22e84f5f0b6c2dd093bd7cce6bd540f145c5d42cb2066582cc`. |
+| Installer source-head automation | Go/vet, supply chain, hybrid/composite SSH, minimal-image matrix, Debian 13/systemd, Setup-over-SSH and SSH-loss recovery | **PASS — HOSTED CI** | Push [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), NATS [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796). |
+| Documentation-head validation | Exact current documentation branch-head workflow | **RUNNING** | Push [#50847523302](https://github.com/gitarman94/Euryphos/actions/runs/50847523302). |
+| Owner workstation alpha | Browser trust import/removal, fingerprint, Setup restart/reconnect | **PENDING — ALPHA** | Owner test; record results. |
 | Full Debian 13/systemd Server | Full-system VM/bare metal, SELinux Enforcing, activation/failure/rollback/interruption and reboot/recovery | **PENDING — ISSUE #22** | Hosted container CI is not a substitute. |
-| Public single-node WSS ingress | TCP4/TCP 443, DNS/SAN, hybrid TLS, firewall/routing, one-NIC and optional multi-NIC binding behavior | **BLOCKED — ISSUE #171** | Current WSS listener is loopback-only. |
+| Independent review and production runbook approval | Review #190 then #192; approve exact source/runbook for production use | **DEFERRED UNTIL AFTER ALPHA** | No independent review submitted. |
+| Public single-node WSS ingress | TCP4/TCP 443, DNS/SAN, hybrid TLS, firewall/routing, one-NIC and optional multi-NIC behavior | **BLOCKED — ISSUE #171** | Current WSS listener is loopback-only. |
 | One external Agent | Separate Linux endpoint, NATS-only bootstrap, per-device identity/ACL, reconnect and no HTTP/SSH fallback | **BLOCKED — ISSUE #53** | Depends on #22 and public WSS ingress #171. |
 
 ## 10.1 First-install CRL bootstrap — security boundary
