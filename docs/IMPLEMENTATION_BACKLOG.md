@@ -238,37 +238,37 @@ The remaining alpha work is owner workstation trust/restart → full Debian 13/s
 
 **Following task:** Continue the first dependency-ready independent task; encrypted operational database work still requires schema/key and policy decisions and is not unblocked by scanner results alone.
 
-## 3.1a Separate Agent Windows runtime-security validation
+## 3.1a Agent Windows broker-CA runtime permission hardening — Agent PR #90
 
-**Next action:** Independently review the exact runtime-only diagnostic head in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md), including Unix permission/missing-key behavior and Windows owner/DACL trust boundaries, before authorized integration. Preserve original runtime source snapshots; never merge inherited #86 history wholesale. Keep heartbeat integration in Task 3.1b.
+**Next action:** Obtain independent Windows owner/DACL security review of [Agent PR #90](https://github.com/gitarman94/Euryphos-Agent/pull/90), then reconcile the exact PR head with the overlapping #87 cleanup before integration. Keep this separate from heartbeat and scanner work.
 
-**Missing:** Independent owner/DACL trust-boundary review and reviewed runtime integration. Native diagnostic tests/CI are not independent approval, installed-host acceptance or Windows device-mTLS parity.
+**Missing:** Exact-head PR checks, independent security review, and semantic integration with #87. The expanded PR Windows tests include SYSTEM/Administrators owner positives, missing-reader rejection, and duplicated-handle/opposite-name regression; these additions were not part of the earlier green native diagnostic branch and must pass the new exact-head Windows job. No Windows device-mTLS or host qualification is inferred.
 
-**Dependencies/owner:** Independent security reviewer and separate integration authorization. Keep separate from scanner #86, with no policy/dependency changes; reconcile runtime/heartbeat scopes with current main and #87. Preserve all four permission files explicitly.
+**Dependencies/owner:** Agent security maintainer/reviewer and the owner-approved integration sequence. No policy/dependency changes. Preserve the dedicated broker-CA trust boundary and all permission files.
 
-**Relevant locations:** Agent `cmd/euryphos-agent/broker_ca_permissions_{unix,windows}{,_test}.go`, `nats_transport{,_test}.go`, `state_journal_test.go` and Windows CI hunk; heartbeat is a separate Task 3.1b.
+**Relevant locations:** Agent PR #90; `cmd/euryphos-agent/broker_ca_permissions_{unix,windows}{,_test}.go`, `nats_transport{,_test}.go`, `state_journal_test.go`, and the focused Windows job in `.github/workflows/go.yml`. #87 has adjacent overlap; #86 scanner work is independent.
 
-**Validation:** `GOFLAGS=-mod=readonly go vet ./...`; `GOFLAGS=-mod=readonly go test ./... -count=1 -timeout=5m`; focused `go test ./cmd/euryphos-agent -run 'TestBrokerCA|TestLoadDedicatedBrokerCA|TestAgentNATSTLS|TestNewAgentNATSTLSConfig|TestAgentStateDatabaseWithoutKey' -count=1 -timeout=2m -v` on native Windows/Linux. Retain patch hashes, separate/combined regression results and unsupported-platform skips explicitly; do not copy the heartbeat fix into this source scope.
+**Validation:** Existing exact runtime-only native Linux run [51093165572](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093165572) and combined run [51093203723](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093203723) passed the runtime implementation and Unix permission tests. PR #90 exact-head `validate`, `windows-process-tree`, and `supply-chain` checks must complete successfully, including the new expanded Windows DACL test. Retain unsupported-platform skips explicitly.
 
-**Acceptance evidence:** Independent review of trusted reader/SYSTEM/Administrators ownership and explicit/inherited DACL rejection, native platform logs proving Unix writable-bit rejection and no key replacement/database mutation. Cross-compilation and combined-fixture tests are not native Unix qualification or independent approval.
+**Acceptance evidence:** Passing exact-head PR checks, independent review of opened-handle identity and owner/DACL validation (including explicit/inherited untrusted writes, ACE rejection, and no state-key/database mutation), plus a reviewed #87 overlap resolution. CI is not installed-host acceptance.
 
-**Following task:** Resume dependency-ready Agent work without treating this patch as supply-chain or installed-host acceptance.
+**Following task:** Integrate only after independent review and explicit authorization; retain #22/#53 host qualification and Gate 0 requirements unchanged.
 
-## 3.1b Separate heartbeat test integration
+## 3.1b Agent NATS heartbeat test synchronization — Agent PR #91
 
-**Next action:** Review the test-only patch on `local/heartbeat-completion` in sibling `Euryphos-Agent-Heartbeat`, then reconcile it with #87's `cycle_test.go` changes before authorized integration. Do not alter scanner/runtime source to carry it.
+**Next action:** Review [Agent PR #91](https://github.com/gitarman94/Euryphos-Agent/pull/91) and reconcile its `cycle_test.go` change with #87 before integration. Keep it test-only and separate from PR #90.
 
-**Missing:** Reviewed integration with #87 and runtime-security changes. The runtime-only Windows timing failure must remain visible until the separate completion-synchronized test is integrated; no retries-only resolution or weakening of heartbeat assertions.
+**Missing:** Exact-head checks and test-maintainer review. No production behavior change or runtime fix is included.
 
-**Dependencies/owner:** Agent test maintainer; current main base and paired cleanup conflict resolution. Preserve two delivered heartbeats, pending/claim identity, increasing sequence, no HTTP and worker join.
+**Dependencies/owner:** Agent test maintainer; #87 overlap must be reconciled before integration. Preserve two delivered heartbeats, pending/claim identity, monotonic sequence, NATS-only behavior, no HTTP, bounded timeout, and worker join.
 
-**Relevant locations:** Agent `cmd/euryphos-agent/cycle_test.go:TestJobHeartbeatRenewsDeviceAndRunningClaimOverNATSOnly`, `main.go:startJobHeartbeat`; #87 overlap.
+**Relevant locations:** Agent PR #91; `cmd/euryphos-agent/cycle_test.go:TestJobHeartbeatRenewsDeviceAndRunningClaimOverNATSOnly` and `cmd/euryphos-agent/main.go:startJobHeartbeat`.
 
-**Validation:** `GOFLAGS=-mod=readonly go test ./cmd/euryphos-agent -run '^TestJobHeartbeatRenewsDeviceAndRunningClaimOverNATSOnly$' -count=100 -timeout=5m`; readonly vet and full suite with `-count=1 -timeout=5m`; record unrelated failures explicitly. Repeat on native Linux after integration.
+**Validation:** Existing native Linux heartbeat-only run [51093184086](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093184086) and combined run [51093203723](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093203723) passed focused x100, full suite, and vet. PR #91 exact-head `validate`, `windows-process-tree`, and `supply-chain` checks must pass; retain full-suite failures/skips separately.
 
-**Acceptance evidence:** Exact patch hash, fresh repetitions, bounded timeout/cleanup behavior and integrated platform logs. No production behavior change.
+**Acceptance evidence:** Passing exact-head checks, bounded completion/cleanup behavior, and test-maintainer review of the #87 overlap. No product runtime acceptance is claimed.
 
-**Following task:** Re-run paired cleanup/runtime integrated regression without combining their approval gates.
+**Following task:** Integrate as a separate test-only change after review, then rerun the paired #87 cleanup regression without combining approval gates.
 
 ## 3.2 Agent encrypted operational database
 
