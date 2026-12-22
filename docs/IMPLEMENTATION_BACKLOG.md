@@ -436,19 +436,19 @@ The remaining alpha work is owner workstation trust/restart → full Debian 13/s
 
 ## 4.7 Cross-repository regression/readiness inventory — #108
 
-**Next action:** Prepare a compact requirement → source/test/workflow → evidence-maturity map for the changed scopes on #108 after publication authorization, using the exact patch hashes and host rows. Do not create another large architecture document.
+**Next action:** Update the compact requirement → source/test/workflow → evidence-maturity map with the published Agent PRs #89–#91 and Server PRs #196–#197. Keep the map in issue #108; do not create another architecture document.
 
-**Missing:** Current accepted coverage for workstation/full host/#53, draft-port decisions, native Unix/runtime review and integrated scanner/runtime/heartbeat validation. No CI result is installed-host acceptance.
+**Missing:** Exact-head results for Agent #90/#91 are still running; independent reviews and #87 overlap decisions remain open. Owner workstation/full-host #22 and separate Agent-host #53 acceptance remain outstanding. CI is not installed-host acceptance.
 
-**Dependencies/owner:** Server/Agent maintainers own source/test mapping; owner authorizes publication and provides host records; independent reviewer supplies review evidence. Local test evidence may be prepared without GitHub mutations.
+**Dependencies/owner:** Server/Agent maintainers own the source/test mapping; independent reviewers provide review evidence; owner supplies workstation and host records in W1/W2 → #22 → #53 order.
 
-**Relevant locations:** #108, [LOCAL_SCOPE_RECONCILIATION.md](LOCAL_SCOPE_RECONCILIATION.md), both repositories' workflows and exact tests, alpha W1/W2/S1–S3/A1/A5 rows and owning #22/#53/#107/#173/#183 records.
+**Relevant locations:** #108; Agent PRs #89, #90, #91 and #86; Server PRs #196/#197 and issues #22/#53/#107/#173/#183; [LOCAL_SCOPE_RECONCILIATION.md](LOCAL_SCOPE_RECONCILIATION.md); alpha W1/W2/S1–S3/A1/A5.
 
-**Validation:** Each approved requirement maps to exact source and existing test/workflow; classify unit/mock, live integration, CI, native platform, disposable-target or NOT COVERED. Include negative/auth/replay/restart/boundary coverage and the smallest missing regression. Verify source/patch SHA and evidence hash; never relabel a tool-double, compile-only or skipped run as runtime acceptance.
+**Validation:** Map each approved requirement to exact source SHA, test/workflow, result maturity and explicit skip/failure. Separate unit/mock, native platform, live pinned-NATS, hosted CI, disposable-target and NOT COVERED. Include negative/auth/replay/restart/boundary cases. Verify source/patch hashes and evidence hashes; never relabel compile-only, skipped or diagnostic runs as host acceptance.
 
-**Acceptance evidence:** Owner-accessible #108 inventory and linked exact-source evidence, with every gap assigned an owner/next action and no inflated maturity claims.
+**Acceptance evidence:** Updated #108 inventory with exact PR/source/check links, named review gaps and the owner-host evidence rows. No maturity inflation or automatic issue closure.
 
-**Following task:** Select the first approved, dependency-ready regression/code increment; release readiness remains gated by all required evidence.
+**Following task:** Complete exact-head PR checks and independent review, then continue owner W1/W2 → #22 → #53 without bypassing dependencies.
 
 ## Pending-work classification
 
@@ -465,7 +465,7 @@ This is a decision/dependency map, not acceptance history. Each numbered task ab
 | 2.5 | Recovery behavior approved; mechanism/threat model is an owner/security decision, not permission to invent recovery identity or channels. |
 | 2.6 | Existing alternate activation protocol requires security disposition against main; no duplicate/replacement protocol assumed. |
 | 3.1 | Compliant authoritative license evidence/owner disposition and complete alternative-scanner design missing. Approved native CI is available; no policy relaxation. |
-| 3.1a–3.1b | Separate diagnostic runtime/test scopes; independent review and integration acceptance still required. |
+| 3.1a–3.1b | Separate Agent PRs #90/#91; existing native diagnostic runs pass, exact-head PR checks and independent reviews remain required, and #87 overlap must be reconciled. |
 | 3.2–3.3 | Product direction approved; schema/key, field/freshness/privacy/contract decisions precede the next bounded code slice. |
 | 3.4–3.5 | Owner language/execution/signing/RBAC/idempotency/patch decisions before dependent implementation. |
 | 4.1 | Approved platform qualification work, gated by #22 and actual per-image hosts/support matrix. |
