@@ -12,6 +12,10 @@ export GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0
 export GOOS=linux GOARCH=amd64 PYTHONDONTWRITEBYTECODE=1
 [[ "$(go env GOSUMDB)" != off ]]
 EVIDENCE="$(mktemp -d "${RUNNER_TEMP:?}/native-$phase.XXXXXXXX")"
+# Keep evidence private via mktemp's 0700 directory. Product tests must inherit
+# the existing CI's 022 umask: some permission-negative fixtures use WriteFile
+# creation modes, which 077 would silently mask into safe modes.
+umask 022
 export EVIDENCE
 echo "Evidence: $EVIDENCE"
 printf 'name\tstartedUTC\tendedUTC\texit\touterSeconds\tdeadline\n' > "$EVIDENCE/results.tsv"
