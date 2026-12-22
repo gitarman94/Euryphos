@@ -1,6 +1,6 @@
 # Euryphos — Pending Work Queue
 
-**Status date:** 2026-12-21
+**Status date:** 2026-12-22
 
 **Purpose:** This document contains only unfinished work. It is not a progress report, implementation inventory or CI diary. Completed tasks are removed from this queue; durable evidence belongs on the owning GitHub issue/PR. The current repository snapshot and the one next action belong in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).
 
@@ -12,21 +12,61 @@ Every task must state: **Next action**, **Missing**, **Dependencies/owner**, **R
 
 ---
 
-## Owner-directed sequencing update — 2026-12-21
-
-Server PR #190 is merged to `main` as `b01436660bb398701aef135eeb3dd0265e383f25`; its exact-head Go, supply-chain, OpenSSH hybrid/composite and paired live NATS checks passed. P0-A PR #192 is merged to `main` as `ac9dc419aca4eb577fabba177a8d456b46a95dcc`; its source branch head was `cab0e433726fbc6137106346d9d468f0af6cba42`, with application/source checkpoint `fb829a5a1760c7d841981454899b30e2b79f3f39`. The immediately preceding code/test head `73932674dfb5f70c837529e7b79eaa6008f439a7` passed push Go [#50878086767](https://github.com/gitarman94/Euryphos/actions/runs/50878086767), PR Go [#50878094315](https://github.com/gitarman94/Euryphos/actions/runs/50878094315), paired live NATS [#50878094063](https://github.com/gitarman94/Euryphos/actions/runs/50878094063), supply chain, OpenSSH hybrid/composite and Debian 13/systemd Setup-over-SSH. The final commit `cab0e433` was documentation-only. Its exact tree was merged unchanged as `ac9dc419`; exact-head push/PR workflows #50887950269 and #50887958188 passed all jobs, including OpenSSH and Debian 13/systemd Setup-over-SSH. Post-merge validate, supply-chain, seven image jobs and NATS passed in #50888924750/#50888924722; OpenSSH and Setup jobs were cancelled by the following docs-only push, not reported as failures. The current docs-only main snapshot `6aed9fe9` passed NATS #50889258069; other duplicate jobs were cancelled.
-
-**Next action:** owner-run the disposable P0-A alpha against merged `main`. First complete the actual workstation trust/restart/reconnect profile in Task 1.3, then the full-system Server install/activation/SELinux/reboot qualification in #22. Do not require these post-merge deployment tests as pre-merge conditions. This merged development increment is an alpha candidate, not production approval.
-
-Only after #22 is accepted, exercise external DNS/firewall/routing and one, then five, separate Agents against that same co-located NATS service under #53. Gate 0 remains open and Gate 1 blocked. Independent source review and runbook approval are after alpha and required before release/production.
-
----
-
 # 1. P0-A — Make the installer usable and qualify it
 
-PRs #190 and #192 are merged. The remaining immediate work is the owner-controlled P0-A alpha in dependency order: actual workstation trust/restart, one disposable full Debian 13 systemd/SELinux-Enforcing Server under #22, then external Agent qualification under #53. Do not start #53 before #22 passes. The merged source implements direct NATS WSS ingress; #53 qualifies the real DNS/SAN, firewall/routing and separate-host Agent path. Issue #171 remains the broader cloud/distributed/HA profile workstream.
+PRs #190 and #192 are merged. The remaining alpha work follows this dependency order: (1) owner workstation trust/restart qualification, (2) one disposable full Debian 13 systemd/SELinux-Enforcing Server under #22, then (3) one and five separate Agents against the same co-located NATS under #53. Independent source review and production runbook approval follow the alpha and remain release/production gates. Do not advance #53 before #22 passes. The merged source implements direct NATS WSS ingress; #53 qualifies real DNS/SAN, firewall/routing and separate-host Agent connectivity. Issue #171 remains the broader cloud/distributed/HA profile workstream.
 
-## 1.1 Independent maintainer review of PR #190 and PR #192
+## 1.1 Owner-workstation Setup trust and restart/reconnect
+
+**Next action:** Run Setup trust lifecycle on the actual owner workstation/browser with the source-pinned candidate.
+
+**Missing:** No owner-workstation record exists. Headless Chromium CI does not prove the real browser/OS trust manager, local PEM cleanup, SSH agent or restart behavior.
+
+**Validation:** Import only temporary public Setup root after matching DER SHA-256 fingerprint; verify TLS 1.3 hybrid/ML-DSA; verify loopback-only listener; test PEM cleanup on normal and forced exit; remove trust entry and verify it no longer validates; connect to disposable Debian 13 using approved hybrid/composite SSH and exact host fingerprint; interrupt/restart Setup in initial-CRL journal flow; verify fresh proof rotation, no bearer persistence, same-host/account/fingerprint reconnect, correct reconciliation and no blind install replay.
+
+**Dependencies/owner:** Merged PR #192 and exact-source Setup candidate; actual owner workstation/browser; disposable target for the restart/reconnect portion. Independent review and production runbook approval are not alpha prerequisites.
+
+**Acceptance evidence:** Redacted OS/browser versions, Setup binary/source SHA, fingerprints, trust import/removal, restart/reconnect logs and pass/fail record on owning issue.
+
+**Next:** Full-system Server qualification #22.
+
+## 1.2 Full-system Server qualification — issue #22
+
+**Next action:** Execute the approved server-only runbook on one disposable **full Debian 13 systemd VM or bare-metal host** with SELinux Enforcing. This is the first owner test target: Master + local SQLite + mandatory co-located NATS, without a separate Agent. Containers, Proxmox LXC and isolated systemd fixtures are not substitutes.
+
+**Missing:** No full-system target evidence for installed service accounts/permissions, SELinux labels/AVCs, real listener/network behavior, persistent state across reboot and full transaction recovery.
+
+**Dependencies/owner:** Owner-workstation alpha acceptance in Task 1.1; current owner-authorized runbook; disposable VM/bare metal with snapshot/console recovery and package/GitHub access. Independent review and production runbook approval remain release/production gates, not prerequisites to this alpha. Host executor must inspect SELinux, systemd, firewall, DNS and filesystem state.
+
+**Required tests:**
+1. Record image, kernel, architecture, disk/resources, `getenforce`, package versions, systemd and OpenSSH. Require Enforcing; never use permissive mode.
+2. Validate TCP4 host addressing, Master HTTPS, local native NATS connectivity on loopback:4222, direct NATS WSS binding to the selected local ingress IPv4:443, and Master/NATS IP:port separation. This #22 stage proves the Server's install/activation path; separate-host Agent reachability, DNS/firewall and NATS-only enrollment are qualified next under #53. The direct WSS binding code is implemented in merged Server `main`; do not add another broker server or expose native TCP 4222.
+3. Run Setup over verified hybrid/composite SSH. Install Master + local SQLite + mandatory NATS. Verify source/installer digests, service accounts, protected files/keys, manifest, signed initial CRL #1 and SELinux contexts.
+4. Activate NATS/Master mTLS only after exact fingerprint confirmation. Verify real listener TLS 1.3 hybrid group, authorized mTLS/ACL probe, `/api/ready` and `messaging=nats-mtls`. First-admin creation must stay blocked until readiness.
+5. Inject unavailable broker, wrong fingerprints, failed mTLS/ACL, service restart failure and transaction interruption. Verify exact prior state restoration, protected pending journals, incomplete-rollback startup block and no early first administrator.
+6. Drop actual Setup-to-OpenSSH TCP session during install. Verify durable `needs_inspection`, no blind replay, active-installer inspection refusal, exact-host-key reconnect and read-only inspection before further action.
+7. Reboot with valid pending journal and separately malformed/insecure journal; verify recovery/fail-closed behavior. Perform actual reboot after successful install; verify services, NATS/Master readiness, SQLite integrity, certs/CRL, audit and primary admin.
+8. Preserve redacted commands/logs, journals, SELinux AVCs, listener/TLS probes, before/after service state, rollback and reboot evidence.
+
+**Acceptance evidence:** #22 records exact host/image/source SHA, completed matrix, SELinux Enforcing, all failure/recovery results and actual reboot/recovery. Independent maintainer reviews evidence. Container CI cannot close #22.
+
+**Next:** After #22 host acceptance, qualify the direct NATS WSS listener already implemented in PR #192 from a separate Agent host under #53. Use one Server with co-located Master/SQLite/NATS; validate one Agent, then five Agents against that same broker. Full distributed/HA work in #171 is not a prerequisite.
+
+## 1.3 Agent enrollment and public WSS qualification — issue #53
+
+**Next action:** After #22's Server activation/host gate passes, install one Agent on a separate disposable Linux host and prove direct outbound WSS to the NATS listener configured by the merged Setup implementation. Then expand the same Server/NATS deployment to five separate Agents.
+
+**Implemented:** The merged Setup source provides direct WSS configuration: Setup supplies one NATS DNS SAN and loopback plus selected ingress IP SANs; the helper validates the ingress IP is assigned locally and that Master HTTPS does not claim the same IP:443; NATS binds WSS directly to that ingress IPv4:443 while native NATS TLS remains loopback-only. This is a single broker on the Server host, not a remote NATS node.
+
+**Missing:** Real full-system Server install/activation, external DNS/firewall/routing and separate-host Agent package/enrollment qualification. Existing live Server/Agent CI uses a loopback WSS fixture and does not prove the production interface path.
+
+**Dependencies/owner:** #22 accepted full-system Server evidence; merged direct WSS implementation; DNS A record and firewall/routing; separate Agent test host(s); Agent installer/operator access.
+
+**Validation:** Standard install with restricted one-time credential; Agent creates private key locally; Server assigns UUID/cert; outbound per-device NATS WSS/TLS TCP 443; per-device ACL; wrong/copied credential rejection; retry/duplicate/disconnect/restart/renewal/revocation recovery; no Agent SSH; no HTTPS enrollment route/client/fallback. Proxmox LXC and AWS/Azure Debian VM results are separate target classes.
+
+**Acceptance evidence:** #53 includes package/host identity, exact Server/Agent SHAs, WSS/TLS negotiation, enrollment/audit records, negative/retry/recovery outcomes and connectivity from outside Server host.
+
+## 1.4 Independent maintainer review of PR #190 and PR #192
 
 **Next action:** Deferred until after the first alpha feedback cycle. Independently review the merged #190 security/transport changes and the merged #192 installer/PKI/recovery changes at their exact merge/source SHAs before any release or production use. This review is not a prerequisite for merging the CI-green development candidate or running the owner-authorized disposable alpha.
 
@@ -44,69 +84,19 @@ The exact-source Setup candidate is [artifact 17453811376](https://github.com/gi
 
 **Next:** Resume independent review of the merged #190/#192 source after the first alpha test report; complete before release/production.
 
-## 1.2 Independent approval of the installer operator runbook
+## 1.5 Independent approval of the installer operator runbook
 
 **Next action:** Deferred until after alpha. The runbook is now explicitly scoped for disposable alpha use; independent review and approval remain required before production operation.
 
 **Missing:** Independent runbook review/approval is still outstanding for production use. Alpha testing is limited by the disposable-host scope and stop conditions in docs/ALPHA_TEST_PLAN.md.
 
-**Dependencies/owner:** Independent maintainer and owner approval register, before release/production use. This review does not block integration merge or the documented disposable alpha.
+**Dependencies/owner:** Independent maintainer and owner approval register, after the first alpha feedback cycle and before release/production use. This review does not block integration merge or the documented disposable alpha.
 
 **Validation:** Check every command/path against exact source; ensure no trust bypass, SELinux relaxation, installer-lock bypass or recovery-journal deletion.
 
 **Acceptance evidence:** Before production, explicit approval must be recorded on PR #192 and the runbook approval register updated with reviewer/date/commit/scope. Do not call this alpha candidate production-approved.
 
-**Next:** Owner-run workstation trust/restart alpha, followed by full-system Server qualification #22.
-
-## 1.3 Owner-workstation Setup trust and restart/reconnect
-
-**Next action:** Run Setup trust lifecycle on the actual owner workstation/browser with the source-pinned candidate.
-
-**Missing:** No owner-workstation record exists. Headless Chromium CI does not prove the real browser/OS trust manager, local PEM cleanup, SSH agent or restart behavior.
-
-**Validation:** Import only temporary public Setup root after matching DER SHA-256 fingerprint; verify TLS 1.3 hybrid/ML-DSA; verify loopback-only listener; test PEM cleanup on normal and forced exit; remove trust entry and verify it no longer validates; connect to disposable Debian 13 using approved hybrid/composite SSH and exact host fingerprint; interrupt/restart Setup in initial-CRL journal flow; verify fresh proof rotation, no bearer persistence, same-host/account/fingerprint reconnect, correct reconciliation and no blind install replay.
-
-**Dependencies/owner:** Merged PR #192 and exact-source Setup candidate; actual owner workstation/browser; disposable target for the restart/reconnect portion. Independent review and production runbook approval are not alpha prerequisites.
-
-**Acceptance evidence:** Redacted OS/browser versions, Setup binary/source SHA, fingerprints, trust import/removal, restart/reconnect logs and pass/fail record on owning issue.
-
-**Next:** Full-system Server qualification #22.
-
-## 1.4 Full-system Server qualification — issue #22
-
-**Next action:** Execute the approved server-only runbook on one disposable **full Debian 13 systemd VM or bare-metal host** with SELinux Enforcing. This is the first owner test target: Master + local SQLite + mandatory co-located NATS, without a separate Agent. Containers, Proxmox LXC and isolated systemd fixtures are not substitutes.
-
-**Missing:** No full-system target evidence for installed service accounts/permissions, SELinux labels/AVCs, real listener/network behavior, persistent state across reboot and full transaction recovery.
-
-**Dependencies/owner:** Owner-workstation alpha acceptance in Task 1.3; current owner-authorized runbook; disposable VM/bare metal with snapshot/console recovery and package/GitHub access. Independent review and production runbook approval remain release/production gates, not prerequisites to this alpha. Host executor must inspect SELinux, systemd, firewall, DNS and filesystem state.
-
-**Required tests:**
-1. Record image, kernel, architecture, disk/resources, `getenforce`, package versions, systemd and OpenSSH. Require Enforcing; never use permissive mode.
-2. Validate TCP4 host addressing, Master HTTPS, local native NATS connectivity on loopback:4222, direct NATS WSS binding to the selected local ingress IPv4:443, and Master/NATS IP:port separation. This #22 stage proves the Server's install/activation path; separate-host Agent reachability, DNS/firewall and NATS-only enrollment are qualified next under #53. The direct WSS binding code is already implemented in PR #192; do not add another broker server or expose native TCP 4222.
-3. Run Setup over verified hybrid/composite SSH. Install Master + local SQLite + mandatory NATS. Verify source/installer digests, service accounts, protected files/keys, manifest, signed initial CRL #1 and SELinux contexts.
-4. Activate NATS/Master mTLS only after exact fingerprint confirmation. Verify real listener TLS 1.3 hybrid group, authorized mTLS/ACL probe, `/api/ready` and `messaging=nats-mtls`. First-admin creation must stay blocked until readiness.
-5. Inject unavailable broker, wrong fingerprints, failed mTLS/ACL, service restart failure and transaction interruption. Verify exact prior state restoration, protected pending journals, incomplete-rollback startup block and no early first administrator.
-6. Drop actual Setup-to-OpenSSH TCP session during install. Verify durable `needs_inspection`, no blind replay, active-installer inspection refusal, exact-host-key reconnect and read-only inspection before further action.
-7. Reboot with valid pending journal and separately malformed/insecure journal; verify recovery/fail-closed behavior. Perform actual reboot after successful install; verify services, NATS/Master readiness, SQLite integrity, certs/CRL, audit and primary admin.
-8. Preserve redacted commands/logs, journals, SELinux AVCs, listener/TLS probes, before/after service state, rollback and reboot evidence.
-
-**Acceptance evidence:** #22 records exact host/image/source SHA, completed matrix, SELinux Enforcing, all failure/recovery results and actual reboot/recovery. Independent maintainer reviews evidence. Container CI cannot close #22.
-
-**Next:** After #22 host acceptance, qualify the direct NATS WSS listener already implemented in PR #192 from a separate Agent host under #53. Use one Server with co-located Master/SQLite/NATS; validate one Agent, then five Agents against that same broker. Full distributed/HA work in #171 is not a prerequisite.
-
-## 1.5 Agent enrollment and public WSS qualification — issue #53
-
-**Next action:** After #22's Server activation/host gate passes, install one Agent on a separate disposable Linux host and prove direct outbound WSS to the NATS listener configured by the merged Setup implementation. Then expand the same Server/NATS deployment to five separate Agents.
-
-**Implemented:** The merged Setup source provides direct WSS configuration: Setup supplies one NATS DNS SAN and loopback plus selected ingress IP SANs; the helper validates the ingress IP is assigned locally and that Master HTTPS does not claim the same IP:443; NATS binds WSS directly to that ingress IPv4:443 while native NATS TLS remains loopback-only. This is a single broker on the Server host, not a remote NATS node.
-
-**Missing:** Real full-system Server install/activation, external DNS/firewall/routing and separate-host Agent package/enrollment qualification. Existing live Server/Agent CI uses a loopback WSS fixture and does not prove the production interface path.
-
-**Dependencies/owner:** #22 accepted full-system Server evidence; direct WSS code from PR #192; DNS A record and firewall/routing; separate Agent test host(s); Agent installer/operator access.
-
-**Validation:** Standard install with restricted one-time credential; Agent creates private key locally; Server assigns UUID/cert; outbound per-device NATS WSS/TLS TCP 443; per-device ACL; wrong/copied credential rejection; retry/duplicate/disconnect/restart/renewal/revocation recovery; no Agent SSH; no HTTPS enrollment route/client/fallback. Proxmox LXC and AWS/Azure Debian VM results are separate target classes.
-
-**Acceptance evidence:** #53 includes package/host identity, exact Server/Agent SHAs, WSS/TLS negotiation, enrollment/audit records, negative/retry/recovery outcomes and connectivity from outside Server host.
+**Next:** After the alpha feedback cycle, complete independent approval before release/production operation.
 
 ---
 
