@@ -50,7 +50,7 @@ PRs #190 and #192 are merged. The remaining alpha work follows this dependency o
 
 **Acceptance evidence:** #22 records exact host/image/source SHA, completed matrix, SELinux Enforcing, all failure/recovery results and actual reboot/recovery. Independent maintainer reviews evidence. Container CI cannot close #22.
 
-**Next:** After #22 host acceptance, qualify the direct NATS WSS listener already implemented in PR #192 from a separate Agent host under #53. Use one Server with co-located Master/SQLite/NATS; validate one Agent, then five Agents against that same broker. Full distributed/HA work in #171 is not a prerequisite.
+**Next:** After #22 host acceptance, qualify the direct NATS WSS listener implemented in merged Server `main` from a separate Agent host under #53. Use one Server with co-located Master/SQLite/NATS; validate one Agent, then five Agents against that same broker. Full distributed/HA work in #171 is not a prerequisite.
 
 ## 1.3 Agent enrollment and public WSS qualification — issue #53
 
@@ -68,9 +68,9 @@ PRs #190 and #192 are merged. The remaining alpha work follows this dependency o
 
 ## 1.4 Independent maintainer review of PR #190 and PR #192
 
-**Next action:** Deferred until after the first alpha feedback cycle. Independently review the merged #190 security/transport changes and the merged #192 installer/PKI/recovery changes at their exact merge/source SHAs before any release or production use. This review is not a prerequisite for merging the CI-green development candidate or running the owner-authorized disposable alpha.
+**Next action:** Deferred until after the first alpha feedback cycle. Independently review the merged #190 security/transport changes and the merged #192 installer/PKI/recovery changes at their exact merge/source SHAs before any release or production use. This review is not a prerequisite for the already-completed integration merge or the owner-authorized disposable alpha; it is required before release or production operation.
 
-**Missing:** No independent review is recorded. This does not block integration merge or owner-directed alpha. Complete it before release/production approval; do not self-approve or infer approval from green CI.
+**Missing:** No independent review is recorded. This does not block the owner-directed alpha. Complete it before release/production approval; do not self-approve or infer approval from green CI.
 
 **Review scope:** #190 TLS 1.3/hybrid PQC enforcement, TLS consumer inventory, OpenSSH hybrid KEX/composite host-user signature restrictions and downgrade rejection, plus direct NATS WSS ingress identity/bind validation and numeric Master/NATS IP:port collision checks. #192 installer lock/mutation, package bootstrap, SSH host-key verification, source/installer digest pinning, privileged PKI proof custody/redemption, initial-CRL journal, restart/replay/tamper behavior, bearer framing/tmpfs storage, activation/rollback, active-installer inspection/recovery and clean-source Setup build provenance.
 
@@ -90,7 +90,7 @@ The exact-source Setup candidate is [artifact 17453811376](https://github.com/gi
 
 **Missing:** Independent runbook review/approval is still outstanding for production use. Alpha testing is limited by the disposable-host scope and stop conditions in docs/ALPHA_TEST_PLAN.md.
 
-**Dependencies/owner:** Independent maintainer and owner approval register, after the first alpha feedback cycle and before release/production use. This review does not block integration merge or the documented disposable alpha.
+**Dependencies/owner:** Independent maintainer and owner approval register, after the first alpha feedback cycle and before release/production use. This review does not block the owner-authorized disposable alpha.
 
 **Validation:** Check every command/path against exact source; ensure no trust bypass, SELinux relaxation, installer-lock bypass or recovery-journal deletion.
 
