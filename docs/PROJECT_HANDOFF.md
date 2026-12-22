@@ -8,8 +8,9 @@ no merge, release, deployment, trust/service change or host acceptance. Read
 
 - Server main `3afa20d6990912974ea238c84631ff9496ef8629`; Agent main
   `23658c320f33d19acd055c323b9b533d9aa73e99`, unchanged.
-- Existing docs PR #195 draft/open at `3bdc565d6d8b8fc8e05ad4128f61a7f11abc292c`
-  before this continuation publication; 22 checks successful. Agent #86 remains
+- Existing docs PR #195 draft/open at `0301cfe389b14637d59a21c94f6cf0af5abc69e6`
+  before this continuation publication; push 51103542428 and PR 51103564425 pass.
+  Agent docs `2d16209a29d8a27dbe2608047f3d6acaeb9b9d12` run 51103570414 passes. Agent #86 remains
   draft/open `0b7dd9741caf5547f2fc70eb64e50f69c0c93adc`, four successes/two
   failures. #86 itself has not been updated or accepted by diagnostic branches.
 - Gate 0 OPEN, Gate 1 BLOCKED. Keep W1/W2 -> complete #22 -> accepted Agent
@@ -17,10 +18,10 @@ no merge, release, deployment, trust/service change or host acceptance. Read
 
 ## Single next action
 
-**Obtain independent review of the validated current-main CRL consumer pair:
-Server #196 / Agent #89 before separately authorized integration.** Do not merge the stale
-#181/#78 branches wholesale. Reconcile separate serialization/runtime/heartbeat
-candidates next; scanner work still requires explicit license disposition or
+**Obtain independent review in dependency order: unchanged Server #196 / Agent #89,
+then stacked Server #197, before separately authorized integration.** Do not merge
+stale #170/#181/#78 branches wholesale. Runtime/heartbeat scopes remain separate;
+scanner work still requires explicit license disposition or
 approval of a complete exact-module/version alternative. No allowance, ignore,
 tidy or dependency change is authorized. In parallel the owner must
 provide W1 workstation evidence and a maintainer-approved W2 transaction-boundary
@@ -29,6 +30,30 @@ block those owner-operated Server-only tasks; CI cannot close them.
 
 ## Exact-source validation / candidate
 
+- CRL serialization: draft/open [Server #197](https://github.com/gitarman94/Euryphos/pull/197)
+  `3997625ae059817fc6aa6c8944d90c77be50994a`, stacked on unchanged #196,
+  pins unchanged Agent #89. Only protected-store lock/tests, current lifecycle
+  revoked-Master new-session subtest and existing diagnostic workflow changed.
+  Six protected-store tests x10 and explicit live-subtest/no-skip assertions are
+  pass in [native run 51108012615](https://github.com/gitarman94/Euryphos/actions/runs/51108012615):
+  all 14 command exits zero, four consumer tests x10, both focused/full suites and
+  vet, four dedicated pinned-NATS tests plus new-session subtest without skips.
+  Ordinary fixture/OpenSSH/host skips remain explicit, not qualification.
+  [Artifact 17567647621](https://github.com/gitarman94/Euryphos/actions/runs/51108012615/artifacts/17567647621)
+  downloaded: GitHub ZIP digest, 114 evidence hashes, package/unpacked manifests
+  and 295 Server/88 Agent unchanged-source entries verified. ZIP SHA-256
+  `f23470f693fc7c73481860f2320549e327a0e479d686ca7d38e2460e01d3b38b`;
+  inner Agent tar `da91271cb5efff958c8bfe88fdfca1430db53a18d6ff32ce2de53e83a7afc3df`.
+  Linux amd64/Go 1.27.5; expires 2027-01-21T16:23:42Z.
+  **TEST CANDIDATE ONLY, NOT POLICY ACCEPTED, NOT A RELEASE.**
+  Durable [implementation/validation evidence](https://github.com/gitarman94/Euryphos/pull/197#issuecomment-7958672898).
+  Local Windows PKI/shared-client
+  tests, Linux test-binary cross-compilation and focused Linux-target vet pass.
+  Zero test removals (739 -> 743); receipt/restart coverage and module files
+  unchanged. Fixture CRL snapshots are atomic; CRL #3 retains device revocation.
+  No maximum-age or established-session policy. Local evidence:
+  `C:\Users\mlcopela\AppData\Local\Temp\1\euryphos-crl-consumers-20261222\serialization-local-v2`.
+  Initial local runner lost an exit code; preserved separately, not accepted.
 - CRL consumers: Server #196 `b75e6b7413416cd3cdb7975ab573b32c35330bf3`,
   Agent #89 `36be92b7a42921eb3aa1e2a230e53aaaf18a06af`, both draft/open.
   [Exact-pair native run 51101299219](https://github.com/gitarman94/Euryphos/actions/runs/51101299219)

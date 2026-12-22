@@ -166,15 +166,15 @@ The remaining alpha work is owner workstation trust/restart → full Debian 13/s
 
 ## 2.4 CRL freshness and established-session policy — issue #107
 
-**Next action:** Obtain independent review of the validated current-main consumer pair Server #196 / Agent #89 before separately authorized integration; the selective #181/#78 port uses surviving NATS-named test files. Then reconcile/review the isolated #170 two-file serialization candidate at the exact diagnostic head in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md), preserving receipt/E2E behavior and #194/#87 boundaries. Obtain explicit owner freshness/session decisions. Do not merge old branches wholesale or infer integration approval from native tests.
+**Next action:** Obtain independent review in dependency order: Server #196 / Agent #89, then stacked Server #197, before separately authorized integration. Review the protected read/compare/publish lock and current-lifecycle revoked-Master new-session regression, preserving receipt/restart coverage and #194/#87 surviving NATS-file boundaries. Obtain explicit owner freshness/session decisions. Do not merge old branches wholesale or infer integration approval from native tests.
 
 **Missing:** Independent review/authorized integration of the consumer regressions and concurrent read/compare/publish lock; owner-host acceptance and exact freshness/session policy. Source publication is not acceptance. Do not invent a 24-hour cutoff or equate retrieval failure with revocation.
 
 **Dependencies/owner:** Server/Agent maintainers may port existing approved fail-closed tests/serialization independently. Independent review and separately authorized integration required; owner/security decision and #183 inventory precede policy implementation. Reuse approved native CI for changed source.
 
-**Relevant locations:** Server `internal/pki/protected_crl_linux{,_test}.go`, `nats_auth.go`, `nats_crl_test.go`, `nats_pki_test.go`, `nats_e2e_test.go`, `internal/natsclient/{client,crl}_test.go`; Agent `nats_crl_test.go`; #196/Agent #89, #170/#181/#78 and downstream #194/#87.
+**Relevant locations:** Server `internal/pki/protected_crl_linux{,_test}.go`, `nats_auth.go`, `nats_crl_test.go`, `nats_pki_test.go`, `nats_e2e_test.go`, `internal/natsclient/{client,crl}_test.go`; Agent `nats_crl_test.go`; #196/Agent #89, stacked #197, source-reference #170/#181/#78 and downstream #194/#87.
 
-**Validation:** #196 native workflow pins exact Agent #89; require CRL consumer x10, both `go test ./... -count=1 -timeout=5m` and `go vet ./...` with `GOFLAGS=-mod=readonly`, retained failures/skips, and NATS 2.15.3 paired integration. After serialization changes repeat `go test ./internal/pki -run 'TestProtectedStore.*CRL' -count=10 -timeout=5m`; preserve receipt/restart tests.
+**Validation:** #197 native workflow pins exact Agent #89; require six protected-store tests x10 via `go test ./internal/pki -run 'TestProtectedStore.*CRL' -count=10 -timeout=5m`, CRL consumer x10, both `go test ./... -count=1 -timeout=5m` and `go vet ./...` with `GOFLAGS=-mod=readonly`, retained failures/skips, and NATS 2.15.3 paired integration including `RevokedMasterNewSession` authorization denial. Preserve receipt/restart tests; revalidate any changed exact pair.
 
 **Validation after decision:** Injected-clock boundary tests; fresh/stale/expired/unavailable/malformed/new CRL cases; active-session termination/reconnect; restart/reboot/recovery.
 
