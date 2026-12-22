@@ -240,33 +240,33 @@ The remaining alpha work is owner workstation trust/restart → full Debian 13/s
 
 ## 3.1a Agent Windows broker-CA runtime permission hardening — Agent PR #90
 
-**Next action:** Obtain independent Windows owner/DACL security review of [Agent PR #90](https://github.com/gitarman94/Euryphos-Agent/pull/90), then reconcile the exact PR head with the overlapping #87 cleanup before integration. Keep this separate from heartbeat and scanner work.
+**Next action:** Obtain independent Windows owner/DACL security review of [Agent PR #90](https://github.com/gitarman94/Euryphos-Agent/pull/90), then review semantic overlap with #87 before separately authorized integration. Keep the runtime patch separate from heartbeat and scanner work.
 
-**Missing:** Exact-head PR checks, independent security review, and semantic integration with #87. The expanded PR Windows tests include SYSTEM/Administrators owner positives, missing-reader rejection, and duplicated-handle/opposite-name regression; these additions were not part of the earlier green native diagnostic branch and must pass the new exact-head Windows job. No Windows device-mTLS or host qualification is inferred.
+**Missing:** No independent security review or accepted #87 overlap resolution is recorded. Exact-head CI is complete and green; this is not installed-host acceptance or Windows device-mTLS qualification.
 
-**Dependencies/owner:** Agent security maintainer/reviewer and the owner-approved integration sequence. No policy/dependency changes. Preserve the dedicated broker-CA trust boundary and all permission files.
+**Dependencies/owner:** Independent Agent security reviewer and explicit integration authorization. No policy/dependency changes. Preserve the broker-CA trust boundary and all platform permission files.
 
-**Relevant locations:** Agent PR #90; `cmd/euryphos-agent/broker_ca_permissions_{unix,windows}{,_test}.go`, `nats_transport{,_test}.go`, `state_journal_test.go`, and the focused Windows job in `.github/workflows/go.yml`. #87 has adjacent overlap; #86 scanner work is independent.
+**Relevant locations:** Agent PR #90; `cmd/euryphos-agent/broker_ca_permissions_{unix,windows}{,_test}.go`, `nats_transport{,_test}.go`, `state_journal_test.go`, and the focused Windows job in `.github/workflows/go.yml`. #87 has adjacent test/workflow overlap; #86 scanner work is independent.
 
-**Validation:** Existing exact runtime-only native Linux run [51093165572](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093165572) and combined run [51093203723](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093203723) passed the runtime implementation and Unix permission tests. PR #90 exact-head `validate`, `windows-process-tree`, and `supply-chain` checks must complete successfully, including the new expanded Windows DACL test. Retain unsupported-platform skips explicitly.
+**Validation:** Exact-head #90 passed all 6/6 checks on `6f2869397dc75ca891d4387dd446461d51b835c0`: Go validation/tests, real pinned-NATS bootstrap, vet, Linux build, Windows cross-build, focused Windows owner/DACL + missing-state-key regression, Windows process-tree, and supply-chain checks. Runs [51132792589](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132792589) and [51132812547](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132812547). Native Linux runtime/Unix-permission diagnostics also passed in [51093165572](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093165572) and [51093203723](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093203723). Retain unsupported-platform skips; do not infer host qualification.
 
-**Acceptance evidence:** Passing exact-head PR checks, independent review of opened-handle identity and owner/DACL validation (including explicit/inherited untrusted writes, ACE rejection, and no state-key/database mutation), plus a reviewed #87 overlap resolution. CI is not installed-host acceptance.
+**Acceptance evidence:** Independent review of opened-handle identity, trusted reader/SYSTEM/Administrators ownership, explicit/inherited ACE rejection, null/missing DACL behavior, and no state-key/database mutation; reviewed #87 overlap resolution; preserve exact-head green checks. CI is not installed-host acceptance.
 
 **Following task:** Integrate only after independent review and explicit authorization; retain #22/#53 host qualification and Gate 0 requirements unchanged.
 
 ## 3.1b Agent NATS heartbeat test synchronization — Agent PR #91
 
-**Next action:** Review [Agent PR #91](https://github.com/gitarman94/Euryphos-Agent/pull/91) and reconcile its `cycle_test.go` change with #87 before integration. Keep it test-only and separate from PR #90.
+**Next action:** Obtain Agent test-maintainer review of [Agent PR #91](https://github.com/gitarman94/Euryphos-Agent/pull/91) and reconcile its `cycle_test.go` change with #87 before separately authorized integration. Keep this test-only and separate from PR #90.
 
-**Missing:** Exact-head checks and test-maintainer review. No production behavior change or runtime fix is included.
+**Missing:** No independent test-maintainer review or accepted #87 overlap resolution is recorded. Exact-head CI is complete and green; no production runtime behavior is changed.
 
-**Dependencies/owner:** Agent test maintainer; #87 overlap must be reconciled before integration. Preserve two delivered heartbeats, pending/claim identity, monotonic sequence, NATS-only behavior, no HTTP, bounded timeout, and worker join.
+**Dependencies/owner:** Agent test maintainer and explicit integration authorization. Preserve two delivered heartbeats, pending/claim identity, increasing sequence, NATS-only behavior, no HTTP, bounded timeout and worker join.
 
-**Relevant locations:** Agent PR #91; `cmd/euryphos-agent/cycle_test.go:TestJobHeartbeatRenewsDeviceAndRunningClaimOverNATSOnly` and `cmd/euryphos-agent/main.go:startJobHeartbeat`.
+**Relevant locations:** Agent PR #91; `cmd/euryphos-agent/cycle_test.go:TestJobHeartbeatRenewsDeviceAndRunningClaimOverNATSOnly` and `cmd/euryphos-agent/main.go:startJobHeartbeat`; #87 has overlapping test changes.
 
-**Validation:** Existing native Linux heartbeat-only run [51093184086](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093184086) and combined run [51093203723](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093203723) passed focused x100, full suite, and vet. PR #91 exact-head `validate`, `windows-process-tree`, and `supply-chain` checks must pass; retain full-suite failures/skips separately.
+**Validation:** Exact-head #91 passed all 6/6 checks on `2ca9699a8e3e366b83e9edf4344bf9473f26029b`: Go validation/tests, real pinned-NATS bootstrap, vet, Linux build, Windows/macOS cross-build, release-package checks, Windows process-tree and supply-chain. Runs [51132825992](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132825992) and [51132798072](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132798072). Native Linux heartbeat x100/full-suite/vet also passed on heartbeat-only and combined diagnostic heads [51093184086](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093184086) and [51093203723](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093203723).
 
-**Acceptance evidence:** Passing exact-head checks, bounded completion/cleanup behavior, and test-maintainer review of the #87 overlap. No product runtime acceptance is claimed.
+**Acceptance evidence:** Independent test-maintainer review, documented #87 overlap resolution, exact-head green checks, and preserved assertions for two delivered heartbeats, claim/pending identity, sequence advancement and no HTTP fallback. No production behavior or host qualification is claimed.
 
 **Following task:** Integrate as a separate test-only change after review, then rerun the paired #87 cleanup regression without combining approval gates.
 
@@ -465,7 +465,7 @@ This is a decision/dependency map, not acceptance history. Each numbered task ab
 | 2.5 | Recovery behavior approved; mechanism/threat model is an owner/security decision, not permission to invent recovery identity or channels. |
 | 2.6 | Existing alternate activation protocol requires security disposition against main; no duplicate/replacement protocol assumed. |
 | 3.1 | Compliant authoritative license evidence/owner disposition and complete alternative-scanner design missing. Approved native CI is available; no policy relaxation. |
-| 3.1a–3.1b | Separate Agent PRs #90/#91; existing native diagnostic runs pass, exact-head PR checks and independent reviews remain required, and #87 overlap must be reconciled. |
+| 3.1a–3.1b | Agent PRs #90/#91 exact-head checks 6/6 each pass; independent reviews and #87 semantic overlap resolution remain required before authorized integration. |
 | 3.2–3.3 | Product direction approved; schema/key, field/freshness/privacy/contract decisions precede the next bounded code slice. |
 | 3.4–3.5 | Owner language/execution/signing/RBAC/idempotency/patch decisions before dependent implementation. |
 | 4.1 | Approved platform qualification work, gated by #22 and actual per-image hosts/support matrix. |
