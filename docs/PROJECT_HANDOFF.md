@@ -1,4 +1,4 @@
-# Euryphos â€” Continuation Handoff
+# Euryphos - Continuation Handoff
 
 **Snapshot:** 2026-12-22. Scoped diagnostic publication/hosted execution authorized;
 no merge, release, deployment, trust/service change or host acceptance. Read
