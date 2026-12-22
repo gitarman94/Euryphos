@@ -238,19 +238,19 @@ The remaining alpha work is owner workstation trust/restart → full Debian 13/s
 
 **Following task:** Continue the first dependency-ready independent task; encrypted operational database work still requires schema/key and policy decisions and is not unblocked by scanner results alone.
 
-## 3.1a Agent Windows broker-CA runtime permission hardening — Agent PR #90
+## 3.1a Agent broker-CA runtime permission hardening — Agent PR #90
 
-**Next action:** Obtain independent Windows owner/DACL security review of [Agent PR #90](https://github.com/gitarman94/Euryphos-Agent/pull/90), then review semantic overlap with #87 before separately authorized integration. Keep the runtime patch separate from heartbeat and scanner work.
+**Next action:** Obtain independent security review of [Agent PR #90](https://github.com/gitarman94/Euryphos-Agent/pull/90), covering Unix ownership and Windows owner/DACL trust boundaries, then reconcile its semantic overlap with #87 before separately authorized integration.
 
-**Missing:** No independent security review or accepted #87 overlap resolution is recorded. Exact-head CI is complete and green; this is not installed-host acceptance or Windows device-mTLS qualification.
+**Missing:** No independent review or accepted #87 overlap resolution is recorded. Exact-head automation is green; this is not installed-host acceptance or Windows device-mTLS qualification.
 
 **Dependencies/owner:** Independent Agent security reviewer and explicit integration authorization. No policy/dependency changes. Preserve the broker-CA trust boundary and all platform permission files.
 
-**Relevant locations:** Agent PR #90; `cmd/euryphos-agent/broker_ca_permissions_{unix,windows}{,_test}.go`, `nats_transport{,_test}.go`, `state_journal_test.go`, and the focused Windows job in `.github/workflows/go.yml`. #87 has adjacent test/workflow overlap; #86 scanner work is independent.
+**Relevant locations:** Agent PR #90; `cmd/euryphos-agent/broker_ca_permissions_{unix,windows}{,_test}.go`, `nats_transport{,_test}.go`, `state_journal_test.go`, and focused Windows job in `.github/workflows/go.yml`. #87 has adjacent test/workflow overlap; #86 scanner work is independent.
 
-**Validation:** Exact-head #90 passed all 6/6 checks on `6f2869397dc75ca891d4387dd446461d51b835c0`: Go validation/tests, real pinned-NATS bootstrap, vet, Linux build, Windows cross-build, focused Windows owner/DACL + missing-state-key regression, Windows process-tree, and supply-chain checks. Runs [51132792589](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132792589) and [51132812547](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132812547). Native Linux runtime/Unix-permission diagnostics also passed in [51093165572](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093165572) and [51093203723](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093203723). Retain unsupported-platform skips; do not infer host qualification.
+**Validation:** Exact-head #90 passed all 6/6 checks on `eebe63c4cf4b148136888aaf69b114a12226a507`: full Go tests, real pinned-NATS bootstrap, vet, Linux build, Windows/macOS cross-builds, release package, Windows broker trust DACL/missing-key regression, Windows process-tree and supply-chain checks. Runs [51134242063](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51134242063) and [51134234356](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51134234356). Unix validation requires owner to be root or the effective Agent UID, rejects unverifiable owner metadata and retains group/world-writable rejection.
 
-**Acceptance evidence:** Independent review of opened-handle identity, trusted reader/SYSTEM/Administrators ownership, explicit/inherited ACE rejection, null/missing DACL behavior, and no state-key/database mutation; reviewed #87 overlap resolution; preserve exact-head green checks. CI is not installed-host acceptance.
+**Acceptance evidence:** Independent review of Unix owner trust (root/effective service UID), Windows opened-handle identity, trusted reader/SYSTEM/Administrators owners, explicit/inherited ACE rejection, null/missing DACL behavior, and no state-key/database mutation; reviewed #87 overlap resolution; preserve exact-head green checks. CI is not installed-host acceptance.
 
 **Following task:** Integrate only after independent review and explicit authorization; retain #22/#53 host qualification and Gate 0 requirements unchanged.
 
