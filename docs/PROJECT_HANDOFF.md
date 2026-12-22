@@ -23,8 +23,10 @@ GitHub branches, PRs, issues and exact-head checks are authoritative.
 ## Single next action — validate ZIP-preserved changes before integration
 
 Follow Task 0 at the top of [IMPLEMENTATION_BACKLOG.md](IMPLEMENTATION_BACKLOG.md).
-Do not merge or overlay archived patches before exact-base comparison, native
-Linux validation, exact-pair packaged NATS validation and independent review.
+Do not merge or overlay archived patches before exact-base/source-manifest
+verification, validation-evidence verification, overlap review and independent
+security/source review. Rerun only where the exact source, package or evidence
+hash does not match the recorded candidate.
 
 ### Agent #93 — scanner diagnostic code
 
@@ -65,14 +67,28 @@ and [#51159959769](https://github.com/gitarman94/Euryphos-Agent/actions/runs/511
 passed. This verifies documentation/evidence only; it does not validate the
 archived runtime/heartbeat patches.
 
-Original runtime and heartbeat patches, four structured audit JSON records,
-outcome summaries, source hashes and per-run evidence hashes are preserved in
-`docs/reconciliation/2026-12-22/` in Agent #94. The audit distinguishes the
-known runtime-only and heartbeat-only failures from combined #89 and #87
-overlap Windows passes. All reported full Windows suites retain fixture/
-platform skips. Linux vet and test-binary cross-compilation are not native
-Linux execution. No fresh native Linux or packaged live-NATS validation has
-been completed for those exact archived patch copies.
+Original runtime and heartbeat patches, four structured Windows audit
+JSON records, outcome summaries, source hashes and per-run evidence hashes are
+preserved in `docs/reconciliation/2026-12-22/` in Agent #94. The audit
+distinguishes known runtime-only/heartbeat-only Windows failures from combined
+#89 and #87-overlap Windows passes; full Windows suites retain fixture/platform
+skips.
+
+The original Agent-specific handoff is also preserved in
+`AGENT-PROJECT-HANDOFF-TRANSFER.md`. It records four separate native Linux
+amd64 Go 1.27.5 fixture runs: baseline [#51093120057](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093120057),
+runtime-only [#51093165572](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093165572),
+heartbeat-only [#51093184086](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093184086),
+and combined [#51093203723](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093203723).
+The handoff reports focused/full/vet and heartbeat x100 passing for these
+fixtures. It also records a pinned-NATS packaged candidate run
+[#51093424009](https://github.com/gitarman94/Euryphos/actions/runs/51093424009),
+artifact [17562116450](https://github.com/gitarman94/Euryphos/actions/runs/51093424009/artifacts/17562116450),
+where the combined Agent package passed Server lifecycle/rotation and both
+Agent pinned-NATS tests with no live-run skips against NATS 2.15.3. This is
+historical unsigned diagnostic evidence, not a policy-approved release, owner
+host acceptance or independent review; verify the archive and inner tar hashes
+before reusing it. No Windows device-mTLS parity claim is made.
 
 ### Current implementation PRs to reconcile, not duplicate
 
