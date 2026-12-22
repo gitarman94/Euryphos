@@ -9,80 +9,85 @@ GitHub branches, PRs, issues and exact-head checks are authoritative.
 - Server `main`: `3afa20d6990912974ea238c84631ff9496ef8629`.
 - Agent `main`: `23658c320f33d19acd055c323b9b533d9aa73e99`.
 - Server docs PR [#195](https://github.com/gitarman94/Euryphos/pull/195) is
-  draft/open. It now carries the ZIP validation task at the top of the backlog,
-  the sanitized transfer continuation, W2 review draft and transfer reconciliation.
+  draft/open. It carries the ZIP validation task at the top of the backlog, a
+  sanitized transfer continuation, W2 review draft and cross-repository
+  reconciliation.
 - Agent [#93](https://github.com/gitarman94/Euryphos-Agent/pull/93) preserves
-  scanner diagnostic code, stacked on Agent #86.
+  scanner diagnostic tooling, stacked on Agent #86.
 - Agent [#94](https://github.com/gitarman94/Euryphos-Agent/pull/94) preserves
-  the original separate runtime/heartbeat patches and transfer validation audit.
-- Gate 0 remains **OPEN**; Gate 1 remains **BLOCKED**. CI and diagnostic branches
-  do not establish host qualification, release approval or production readiness.
+  the original separate runtime/heartbeat patches and their structured
+  validation audit, hashes and reconciliation notes.
+- Gate 0 remains **OPEN**; Gate 1 remains **BLOCKED**. No PR merge, host
+  qualification, release approval or production readiness is implied.
 
-## Single next action — validate preserved ZIP changes before integration
+## Single next action — validate ZIP-preserved changes before integration
 
 Follow Task 0 at the top of [IMPLEMENTATION_BACKLOG.md](IMPLEMENTATION_BACKLOG.md).
-Do not merge or overlay the archived patches before exact-base comparison,
-native Linux validation, exact-pair packaged NATS validation and independent review.
+Do not merge or overlay archived patches before exact-base comparison, native
+Linux validation, exact-pair packaged NATS validation and independent review.
 
-- **Agent #93 scanner diagnostics:** Current head
-  `449d6732a123e473d2bfecdd5f600592b3a81a6c`. Earlier exact-head run
-  [#51158820478](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51158820478)
-  failed only the supply-chain job: dependency-module upstream tests were
-  inadvertently included under readonly module mode and requested go.mod
-  updates. The diagnostic artifact [17590441947](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51158820478)
-  retained per-target logs. The current candidate separates Agent project tests
-  from upstream dependency-module scans; exact-head PR/push runs
-  [#51160705471](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51160705471)
-  and [#51160690077](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51160690077)
-  were in progress at this snapshot. Strict DEC-086 still reports 11 denied
-  scanner dependencies (10 MPL-2.0 and one BSD-2-Clause-Views); no exception,
-  ignore or allowlist relaxation was introduced.
-- **Agent #94 evidence:** Head
-  `23f1a08332fe678118ffafb63b959f4b982faa67`. Exact-head docs-only PR and push
-  checks [#51159959769](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51159959769)
-  and [#51159925473](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51159925473)
-  passed. This validates the evidence documentation only, not the archived
-  runtime/heartbeat patches.
-- **Archived runtime/heartbeat patches:** Preserve both hashes and the full
-  separate/combined/#87-overlap Windows validation audit in Agent #94.
-  Runtime-only and heartbeat-only candidates had known failures; combined #89
-  and #87-overlap candidates passed Windows full tests, with fixture/platform
-  skips still recorded. Linux vet and test-binary cross-compilation are not
-  native Linux execution. Native Linux and exact packaged pinned-NATS validation
-  remain required.
-- **Current implementation review surfaces:** Agent #90 CA ownership/DACL
-  hardening passed all 6/6 exact-head checks
-  ([run 51134242063](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51134242063));
-  Agent #91 heartbeat test passed all 6/6
+### Agent #93 — scanner diagnostic code
+
+Current head: `28e249b4af61f32ca65c0a51b6ff002a15c8677b`.
+
+- Earlier exact-head runs [#51158820478](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51158820478)
+  and [#51160705471](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51160705471)
+  failed supply-chain evaluation because dependency-module scans requested
+  go.mod updates under readonly mode. Per-target evidence was retained in
+  artifacts [#17590441947](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51158820478)
+  and [#17591150510](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51160705471).
+- Head `a4f607e1` corrected the test harness's ERR trap, but still failed:
+  the scanner-tool candidate was asked to include its own tests even though the
+  intended scope excludes scanner upstream tests. Its reporting assertion then
+  failed at line 150 because the fake scanner rejected that scope. The run's
+  supply-chain artifact [#17592600570](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51162448327)
+  retains complete Agent/scanner target logs. It confirms the dependency
+  package-pattern scan still needs go.mod updates with `-mod=readonly`.
+- Current head `28e249b4` uses Agent `--include_tests` for the Agent product
+  inventory, and scans the scanner tool's production packages without its own
+  tests. Exact-head push [#51163148304](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51163148304)
+  and PR [#51163164076](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51163164076)
+  were in progress at the last live check.
+- The original strict Syft/Grant gate is unchanged and still reports 11 denied
+  scanner dependencies (10 MPL-2.0 and one BSD-2-Clause-Views). No ignore,
+  allowlist or policy exception was added. #93 is diagnostic tooling, not a
+  policy-approved replacement or a green supply-chain result.
+
+### Agent #94 — preserved original patches and evidence
+
+Current head: `23f1a08332fe678118ffafb63b959f4b982faa67`.
+
+Exact-head docs-only push/PR checks [#51159925473](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51159925473)
+and [#51159959769](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51159959769)
+passed. This verifies documentation/evidence only; it does not validate the
+archived runtime/heartbeat patches.
+
+Original runtime and heartbeat patches, four structured audit JSON records,
+outcome summaries, source hashes and per-run evidence hashes are preserved in
+`docs/reconciliation/2026-12-22/` in Agent #94. The audit distinguishes the
+known runtime-only and heartbeat-only failures from combined #89 and #87
+overlap Windows passes. All reported full Windows suites retain fixture/
+platform skips. Linux vet and test-binary cross-compilation are not native
+Linux execution. No fresh native Linux or packaged live-NATS validation has
+been completed for those exact archived patch copies.
+
+### Current implementation PRs to reconcile, not duplicate
+
+- Agent #90 broker CA owner/DACL hardening:
+  `eebe63c4cf4b148136888aaf69b114a12226a507`; exact-head 6/6 checks passed
+  ([run 51134242063](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51134242063)).
+- Agent #91 deterministic heartbeat regression:
+  `2ca9699a8e3e366b83e9edf4344bf9473f26029b`; exact-head 6/6 checks passed
   ([run 51132825992](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132825992)).
-  They remain draft and must be reconciled with #87/#89 and archived #94
-  patches, then independently reviewed.
-- **CRL work:** Server #196 paired with Agent #89, then stacked Server #197.
-  Exact native validation was recorded in their owning PRs; independent review
-  remains outstanding.
+- Agent #87 HTTP compatibility retirement remains the overlap review surface.
+- Server #196 / Agent #89 is the current CRL consumer regression pair.
+  Server #197 is stacked on #196 and adds protected CRL write serialization
+  plus revoked-Master new-session rejection. Their native validation is recorded
+  in the owning PRs; independent review remains outstanding.
 
-## Current source candidates
-
-- **CRL consumers:** Server #196
-  `b75e6b7413416cd3cdb7975ab573b32c35330bf3` / Agent #89
-  `36be92b7a42921eb3aa1e2a230e53aaaf18a06af`. Exact native pair and normal
-  PR/push checks passed. Current NATS negative tests are preserved without
-  restoring retired HTTP fixture dependencies.
-- **CRL serialization:** Server #197
-  `3997625ae059817fc6aa6c8944d90c77be50994a`, stacked on #196 and paired with
-  unchanged Agent #89. All 24 exact-head checks passed, including protected
-  sidecar-lock concurrency/symlink tests and pinned-NATS revoked-Master new-session
-  coverage. Independent review remains outstanding.
-- **Agent broker-CA permission hardening:** Agent #90
-  `eebe63c4cf4b148136888aaf69b114a12226a507`. Unix requires the CA bundle
-  owner to be root or effective Agent UID and fails closed if owner metadata is
-  unavailable. Windows validates opened-handle owner/DACL, inherited/explicit
-  ACE negatives, trusted-owner positives, missing-reader rejection and
-  missing-state-key no-mutation. Exact-head validation passed 6/6 (run 51134242063).
-- **Heartbeat test synchronization:** Agent #91
-  `2ca9699a8e3e366b83e9edf4344bf9473f26029b`. Test-only change waits for two
-  delivered NATS heartbeats with a bounded timeout and joins the worker before
-  checking state. Exact-head validation passed 6/6 (run 51132825992).
+Do not create duplicate source PRs for changes already represented by #90/#91.
+Replay the original #94 patches only in clean worktrees at the exact recorded
+baselines and compare against #87/#89/current PR heads.
 
 ## Scanner and policy boundary
 
@@ -93,7 +98,8 @@ ignores/allowances, alter dependencies, or weaken license policy without an
 explicit owner-approved disposition.
 
 No CRL maximum-age or established-session termination policy was introduced.
-Those remain owner/security decisions under [#107](https://github.com/gitarman94/Euryphos/issues/107).
+Those remain owner/security decisions under
+[#107](https://github.com/gitarman94/Euryphos/issues/107).
 
 ## External dependencies and architecture guardrails
 
@@ -112,5 +118,5 @@ Preserve TLS 1.3 hybrid-PQC enforcement without classical fallback. The installe
 operator runbook remains DRAFT; no approval or owner-host acceptance is implied.
 
 See [TRANSFER_RECONCILIATION_20261222.md](TRANSFER_RECONCILIATION_20261222.md)
-and [CONTINUATION_20261222.md](CONTINUATION_20261222.md) for preserved transfer
-details and the still-unimplemented Sections 3–10.
+and [CONTINUATION_20261222.md](CONTINUATION_20261222.md) for transfer details
+and the still-unimplemented Sections 3–10.
