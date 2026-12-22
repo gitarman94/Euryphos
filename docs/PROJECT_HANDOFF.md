@@ -36,19 +36,24 @@ authorization.
   unchanged Agent #89. All 24 exact-head checks passed, including protected
   sidecar-lock concurrency/symlink tests and pinned-NATS revoked-Master new-session
   coverage. Independent review remains outstanding.
-- **Agent CA/DACL hardening:** Agent #90
-  `6f2869397dc75ca891d4387dd446461d51b835c0`. Adds Unix mode checks and Windows
-  opened-handle owner/DACL verification, including explicit/inherited ACE
-  negatives, SYSTEM/Administrators owner positives, missing-reader rejection,
-  state-key no-mutation and opposite-trust duplicated-handle tests. Earlier
-  native Linux diagnostic runs passed the runtime implementation and Unix
-  permission cases. The expanded Windows tests were added after those runs;
-  #90 exact-head CI and independent security review are required.
+- **Agent broker-CA permission hardening:** Agent #90
+  `eebe63c4cf4b148136888aaf69b114a12226a507`. Unix now requires the CA bundle
+  owner to be root or the effective Agent UID, fails closed when owner metadata
+  is unavailable, and retains group/world-writable rejection. Windows validates
+  the opened handle's owner/DACL, including explicit/inherited ACE negatives,
+  SYSTEM/Administrators owner positives, missing-reader rejection, state-key
+  no-mutation and opposite-trust duplicated-handle tests. Exact-head validation
+  passed 6/6, including Go tests, pinned-NATS, vet, Linux/Windows/macOS builds,
+  package assembly, Windows DACL tests, process-tree and supply-chain:
+  [PR run 51134242063](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51134242063).
+  Independent security review and #87 semantic overlap review remain required.
 - **Heartbeat test synchronization:** Agent #91
   `2ca9699a8e3e366b83e9edf4344bf9473f26029b`. Test-only change waits for two
   delivered NATS heartbeats with a bounded timeout and joins the worker before
-  checking state. Native Linux x100/full-suite/vet evidence exists; #91 exact-head
-  CI and #87 overlap review remain required.
+  checking state. Native Linux x100/full-suite/vet evidence and all 6/6 exact-head
+  checks passed, including pinned-NATS, vet, builds/package, process-tree and
+  supply-chain: [run 51132825992](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132825992).
+  Test-maintainer review and #87 semantic overlap review remain required.
 
 ## Scanner and policy boundary
 
