@@ -152,6 +152,37 @@ The exact-source Setup candidate is [artifact 17453811376](https://github.com/gi
 
 ## 2.4 CRL freshness and established-session policy — issue #107
 
+### Dependency-ready consumer regressions — #181 / Agent #78
+
+**Next action:** Validate and independently review the isolated current-main
+`fix/crl-consumer-regressions-20261222` pair before transporting its tests into
+#194 / Agent #87; do not wholesale-merge the stale CRL PRs.
+
+**Missing:** Exact-head native Linux repeated consumer tests, both full suites/vet,
+paired pinned-NATS results and independent review of the small Master extraction.
+
+**Dependencies/owner:** Hosted native Linux executor; independent Server/Agent
+maintainer. Owner freshness/session decisions and actual qualification hosts are
+separate gates, not prerequisites for these existing-policy negatives.
+
+**Relevant locations:** `internal/natsclient/crl_test.go`, Server
+`cmd/euryphos-server/nats_crl_test.go`, `nats_pki_test.go`, `nats_auth.go`; Agent
+`cmd/euryphos-agent/nats_crl_test.go`; paired regression PRs and #107.
+
+**Validation:** `GOFLAGS=-mod=readonly go test ./internal/natsclient -count=10`;
+both command packages `go test ... -run 'Test.*(NATS|CRL)' -count=1 -timeout=5m`;
+new CRL regressions x10; both `go test ./... -count=1 -timeout=5m` and `go vet ./...`;
+native Linux NATS 2.15.3 paired lifecycle tests with exact Agent source/binary.
+
+**Acceptance evidence:** Exact Server/Agent SHAs, retained logs/exits/skips and
+pinned-broker results on owning PRs/#107, plus independent review. A compile-only
+Windows check is not execution of Linux identity tests or host qualification.
+
+**Following task:** Reconcile separate serialization/runtime/heartbeat candidates;
+preserve coverage during downstream #194/#87 cleanup. Policy/host gates below stay open.
+
+### Owner policy and installed-host qualification
+
 **Next action:** Obtain explicit owner decisions for maximum CRL age/refresh and how established sessions respond to revocation/CRL changes.
 
 **Missing:** Exact policy not approved. Do not invent a 24-hour cutoff or equate retrieval failure with revocation.

@@ -1,5 +1,30 @@
 # Euryphos — Continuation Handoff
 
+## Active CRL regression continuation — 2026-12-22
+
+Main baselines: Server `3afa20d6990912974ea238c84631ff9496ef8629`;
+Agent `23658c320f33d19acd055c323b9b533d9aa73e99`. The isolated
+`fix/crl-consumer-regressions-20261222` pair ports the missing #181 / Agent #78
+consumer regressions, not their stale workflow/dependency changes. Shared fixtures
+and device authorization tests move out of `device_mtls_test.go` into NATS-named
+files so #194 cannot silently delete them. The presented-Master validation is
+extracted without changing runtime decisions; Master/auth-responder TLS tests
+cover construction and later handshakes. No new age/session rule is inferred.
+
+**Single next action:** run/review the exact-source native Linux pair: CRL tests
+x10, both readonly full suites/vet, and checksum-pinned NATS integration. Record
+exact heads, failures and skips on the paired PRs and #107. Shared natsclient tests
+pass locally; the Server command is Linux-only and cannot compile on Windows.
+Existing CRL serialization / Agent runtime / heartbeat diagnostic candidates are
+separate, unintegrated and still need independent review.
+
+Preserve W1/W2 -> #22 acceptance -> accepted Agent package + A1 -> A5 -> independent
+source review -> production approval. Owner-workstation/full-system hosts and W2
+procedure approval remain unavailable; CI cannot replace them. #86 scanner-license
+disposition, independent review and #107 freshness/session decisions remain open.
+Gate 0 OPEN; Gate 1 BLOCKED. No merge, deployment, trust change or release approval.
+The earlier snapshots below are historical; refresh live GitHub before continuing.
+
 **Snapshot:** 2026-12-21  
 **Server:** [gitarman94/Euryphos](https://github.com/gitarman94/Euryphos)  
 **Agent:** [gitarman94/Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent)  

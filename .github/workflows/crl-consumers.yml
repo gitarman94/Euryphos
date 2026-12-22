@@ -1,0 +1,50 @@
+name: Exact-source paired CRL consumer diagnostics
+
+on:
+  push:
+    branches:
+      - fix/crl-consumer-regressions-20261222
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out exact Server source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up pinned Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Check out exact Agent regression source
+        uses: actions/checkout@v4
+        with:
+          repository: gitarman94/Euryphos-Agent
+          ref: 36be92b7a42921eb3aa1e2a230e53aaaf18a06af
+          path: agent-source
+          persist-credentials: false
+      - name: Repeat CRL consumers, suites, vet and pinned-NATS pair
+        shell: bash
+        env:
+          EURYPHOS_CANDIDATE_SOURCE: ${{ github.workspace }}/agent-source
+          EURYPHOS_CANDIDATE_SHA: 36be92b7a42921eb3aa1e2a230e53aaaf18a06af
+        run: bash scripts/diagnostics/crl-consumers.sh
+      - name: Retain source hashes, command exits, skips and test candidate
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crl-consumers-${{ github.sha }}
+          path: ${{ runner.temp }}/crl-consumers.*/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 30
