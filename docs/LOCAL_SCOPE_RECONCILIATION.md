@@ -29,24 +29,30 @@ host-acceptance or independent-review record.
 
 ## Agent runtime and heartbeat scope
 
-Agent #90 changes the broker CA trust loader and tests. Unix keeps the existing
-group/world-writable rejection. Windows validates the opened handle's owner and
-DACL, accepts the current process identity/SYSTEM/Administrators as trusted
-writers, and rejects untrusted explicit/inherited write or control ACEs, null or
-missing DACLs, unsupported ACE types, and malformed entries. The focused
-Windows CI step is added. Native Linux diagnostics passed the runtime logic and
-Unix mode tests; the expanded Windows owner/handle regressions in #90 still
-require exact-head Windows CI and independent security review.
+Agent #90 at `eebe63c4cf4b148136888aaf69b114a12226a507` hardens the dedicated
+broker CA file checks. Unix requires ownership by root or the effective Agent
+UID, rejects unverifiable owner metadata, and rejects group/world-writable
+modes. Windows validates the opened file handle's owner and DACL, accepts the
+current process identity/SYSTEM/Administrators as trusted owners/writers, and
+rejects untrusted explicit/inherited write or control ACEs, null/missing DACLs,
+unsupported ACE types and malformed entries. Exact-head validation passed
+6/6, including native Go tests/vet/builds, pinned-NATS bootstrap, Windows
+broker DACL/missing-key regression, macOS cross-build, package, process-tree
+and supply-chain [run 51134242063](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51134242063).
+Independent security review and semantic #87 overlap review remain required.
 
-Agent #91 changes only the heartbeat test: it waits for two delivered device
-and running-claim heartbeats, bounds the wait, verifies sequence/pending/claim
-identity and no HTTP fallback, then joins the worker before inspecting state.
-Native Linux heartbeat x100, full suite and vet have passed on the diagnostic
-source. Fresh #91 exact-head checks and #87 semantic reconciliation remain.
+Agent #91 at `2ca9699a8e3e366b83e9edf4344bf9473f26029b` changes only the
+heartbeat test: it waits for two delivered device and running-claim heartbeats,
+bounds the wait, verifies sequence/pending/claim identity and no HTTP fallback,
+then joins the worker before inspecting state. Native Linux heartbeat x100,
+full suite and vet passed; all 6/6 exact-head checks passed, including
+pinned-NATS, vet, builds/package, process-tree and supply-chain [run
+51132825992](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132825992).
+Test-maintainer review and semantic #87 overlap review remain required.
 
 Both patches apply cleanly to the #87 head, but application success is not
 semantic integration approval. Keep the PRs separate and do not import scanner
-#86 history or change product runtime in the heartbeat patch.
+#86 history or change production runtime in the heartbeat patch.
 
 ## CRL and license-policy boundaries
 
