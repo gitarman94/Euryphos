@@ -12,6 +12,28 @@ Every task must state: **Next action**, **Missing**, **Dependencies/owner**, **R
 
 ---
 
+## 0. ZIP-preserved changes — validate before integration
+
+**Next action:** Validate the newly preserved Agent scanner diagnostics and runtime/heartbeat patch reconciliation against current GitHub heads before authorizing any merge. These changes have been published as Agent PR [#93](https://github.com/gitarman94/Euryphos-Agent/pull/93) (scanner diagnostic tooling, stacked on #86) and Agent PR [#94](https://github.com/gitarman94/Euryphos-Agent/pull/94) (original runtime/heartbeat patches and transfer validation evidence). The current runtime and heartbeat implementation review surfaces are Agent [#90](https://github.com/gitarman94/Euryphos-Agent/pull/90) and [#91](https://github.com/gitarman94/Euryphos-Agent/pull/91); transport retirement overlap is Agent [#87](https://github.com/gitarman94/Euryphos-Agent/pull/87). Do not apply archived patches to newer branches without a clean, exact-base comparison.
+
+**Missing:** Exact-head CI for #93 and #94 is not yet recorded in this queue. The full pinned go-licenses evaluation was not run locally because Go 1.27.5 could not be downloaded in the offline execution environment. Existing Windows transfer evidence has known failures in the runtime-only and heartbeat-only copies; only the combined #89 and #87-overlap copies passed their Windows full-suite checks. All full Windows suites retained platform/fixture skips. Linux vet and test-binary cross-compilation are not native Linux execution. No fresh native Linux focused/full/vet or live packaged Server/Agent NATS validation has been completed for the archived exact patches. Independent Windows owner/DACL review and independent source review are absent.
+
+**Dependencies/owner:** Agent #93 depends on #86 and DEC-086; keep the strict license policy, allowlist and ignores unchanged. Agent #90/#91/#94 require exact overlap reconciliation with #87/#89 and independent source review. Native Linux and pinned-NATS validation requires an authorized executor with Go 1.27.5, pinned NATS 2.15.3 and the exact unpacked Agent package. Do not merge stacked PRs out of dependency order.
+
+**Relevant locations:** Agent #93 scripts and Go workflow; Agent #90 broker CA ownership/DACL code; Agent #91 heartbeat test; Agent #94 archived patches and validation records under `docs/reconciliation/2026-12-22/`; Server PR #195 and this backlog.
+
+**Validation:**
+1. For #93, run `bash -n scripts/evaluate-go-licenses.sh scripts/test-evaluate-go-licenses-isolation.sh scripts/test-evaluate-go-licenses-reporting.sh`, both shell test harnesses, `python3 scripts/test-check-go-licenses-coverage.py`, and `python3 scripts/test-go-licenses-module-patterns.py`. Then run the actual pinned go-licenses evaluation for Agent and scanner tool graphs on Linux/amd64, Windows/amd64 and Darwin/arm64 using readonly modules. Preserve every target report and exit code. Verify that no project dependency or scanner result is omitted and DEC-086 remains enforced.
+2. For #90/#91/#94, replay the separate runtime-only, heartbeat-only, combined and #87-overlap patches in clean worktrees against the exact recorded baselines. Run focused tests, `go test ./... -count=1 -timeout=5m`, `go vet ./...`, and heartbeat `-count=100` with readonly modules. Record all skips and failures; do not treat cross-compilation as execution.
+3. Run the native Linux equivalents for every separate/combined/overlap candidate. Then run the exact Server/Agent pair against checksum-pinned NATS and the unpacked Agent package. Required live enrollment, heartbeat, CRL, renewal/rotation and restart/recovery scenarios must execute without skips.
+4. Obtain independent review of Windows owner/DACL semantics, opened-handle race protection, Unix ownership checks, missing-key no-mutation behavior and heartbeat lifecycle assertions.
+
+**Acceptance evidence:** Exact-head GitHub CI passes on all applicable PR heads; actual scanner evaluation completes with full module/version parity and preserved scanner-license results; all separate/combined/overlap source variants pass native Linux tests/vet; exact-pair live NATS/package tests execute without prohibited skips; independent security/source review is recorded; no DEC-086 policy relaxation or unrelated source change is introduced.
+
+**Next:** Complete independent review of Server #196 / Agent #89 and stacked Server #197; then continue the documented TLS/diagnostics, reconnect/restart, CRL/certificate lifecycle and HTTP-retirement work in dependency order. Owner W1/W2 → Server #22 → Agent #53 remains a separate host-qualification sequence.
+
+---
+
 # 1. P0-A — Make the installer usable and qualify it
 
 The remaining alpha work is owner workstation trust/restart → full Debian 13/systemd/SELinux-Enforcing Server #22 → one, then five separate Linux Agents #53 → independent source review → production runbook approval. Do not start #53 before complete #22 acceptance. Direct WSS implementation is integrated; this queue requests host qualification, not another broker. Follow the executable checklist in [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md). Publication, merges and policy/dependency changes need separate authorization.
