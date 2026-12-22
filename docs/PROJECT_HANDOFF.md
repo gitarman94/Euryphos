@@ -28,7 +28,7 @@ Linux validation, exact-pair packaged NATS validation and independent review.
 
 ### Agent #93 — scanner diagnostic code
 
-Current head: `28e249b4af61f32ca65c0a51b6ff002a15c8677b`.
+Current head: `06971adfc9137ada1291a6a93d5f763b3ba910a0`.
 
 - Earlier exact-head runs [#51158820478](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51158820478)
   and [#51160705471](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51160705471)
@@ -43,11 +43,14 @@ Current head: `28e249b4af61f32ca65c0a51b6ff002a15c8677b`.
   supply-chain artifact [#17592600570](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51162448327)
   retains complete Agent/scanner target logs. It confirms the dependency
   package-pattern scan still needs go.mod updates with `-mod=readonly`.
-- Current head `28e249b4` uses Agent `--include_tests` for the Agent product
-  inventory, and scans the scanner tool's production packages without its own
-  tests. Exact-head push [#51163148304](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51163148304)
-  and PR [#51163164076](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51163164076)
-  were in progress at the last live check.
+- Head `28e249b4` aligned test scope by including Agent product tests and
+  excluding scanner-tool upstream tests. Its validation found one additional
+  harness assertion that read the combined stderr file before it exists on an
+  early failure; the output is correctly preserved in
+  `project-go-licenses.stderr`. The assertion was corrected at current head
+  `06971adf`; exact-head push [#51163437643](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51163437643)
+  was pending at the last live check. Earlier exact-head push/PR checks remain
+  red at the prior heads; do not treat the current candidate as green yet.
 - The original strict Syft/Grant gate is unchanged and still reports 11 denied
   scanner dependencies (10 MPL-2.0 and one BSD-2-Clause-Views). No ignore,
   allowlist or policy exception was added. #93 is diagnostic tooling, not a
