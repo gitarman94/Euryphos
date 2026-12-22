@@ -36,7 +36,8 @@ record_command inputs "$ROOT" 30 sha256sum --check scripts/diagnostics/INPUTS.sh
 base="$(jq -er .baseSHA scripts/diagnostics/SOURCE-INFO.json)"
 scope="$(jq -er .scope scripts/diagnostics/SOURCE-INFO.json)"
 git diff --exit-code "$base" -- go.mod go.sum
-[[ -z "$(git status --porcelain --untracked-files=all)" ]]
+# The pinned Agent checkout is a separate input, checked independently below.
+[[ -z "$(git status --porcelain --untracked-files=all -- . ':!agent-source')" ]]
 cp scripts/diagnostics/SOURCE-INFO.json "$EVIDENCE/"
 {
   date -u +%Y-%m-%dT%H:%M:%SZ
