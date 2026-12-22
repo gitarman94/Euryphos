@@ -53,3 +53,6 @@ These sections were proposals, not completed implementation:
 The first task in the Server implementation backlog is now validation of PR #93 and the archived #94 runtime/heartbeat patches, before integration. Required proof includes exact-head CI, native Linux focused/full/vet runs, heartbeat repetition, exact #87/#89 overlap review, pinned-NATS packaged tests with no required skips, and independent Windows owner/DACL/source review. DEC-086 policy cannot be weakened.
 
 Owner workstation W1/W2 → full disposable Debian 13/systemd/SELinux-Enforcing Server #22 → separate-host Agent #53 remains a distinct host-qualification chain. The W2 procedure remains a review draft only. Gate 0 is OPEN; Gate 1 is BLOCKED.
+
+
+See [PRESERVATION-GAP-REGISTER.md](reconciliation/2026-12-22/PRESERVATION-GAP-REGISTER.md) for an exact manifest-level accounting of what is committed and what remains absent from GitHub.
