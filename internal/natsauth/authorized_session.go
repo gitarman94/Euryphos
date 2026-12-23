@@ -105,7 +105,7 @@ func (s CertificateSession) Validate() error {
 	return nil
 }
 
-func newCertificateSession(
+func NewCertificateSession(
 	request *jwt.AuthorizationRequestClaims,
 	chain []*x509.Certificate,
 	identityType, identityID string,
