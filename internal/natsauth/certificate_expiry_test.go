@@ -60,7 +60,7 @@ func TestCertificateBackedUserJWTExpiresNoLaterThanVerifiedChain(t *testing.T) {
 			}
 			wantExpiry := now.Add(time.Hour).Unix()
 			for _, certificate := range verifiedChain {
-				if expiry := certificate.NotAfter.UTC().Unix(); expiry < wantExpiry {
+				if expiry := certificate.NotAfter.UTC().Add(-time.Second).Unix(); expiry < wantExpiry {
 					wantExpiry = expiry
 				}
 			}
@@ -83,6 +83,24 @@ func TestCertificateBackedUserJWTExpiresNoLaterThanVerifiedChain(t *testing.T) {
 				t.Fatalf("user JWT expiry %d exceeds configured maximum lifetime", claims.Expires)
 			}
 		})
+	}
+}
+
+func TestCertificateBackedAuthorizationDeniesInsideBrokerExpiryResolutionWindow(t *testing.T) {
+	// NATS v2.15.3 can close almost one second after integer exp. Deny a
+	// certificate expiring at the next Unix-second boundary.
+	now := time.Now().UTC()
+	leafNotAfter := time.Unix(now.Unix()+1, 0)
+	tlsInfo := testVerifiedChainWithLeafExpiry(t, leafNotAfter)
+
+	issuer, server, user, issuerPublic := testKeys(t)
+	authorizer := newCertificateExpiryTestAuthorizer(t, now, issuer, server)
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.TLS = tlsInfo
+	})
+	response, claims := decodeTestResponse(t, responseToken)
+	if response.Error == "" || claims != nil {
+		t.Fatal("authorization was accepted inside the broker JWT-expiry resolution window")
 	}
 }
 
