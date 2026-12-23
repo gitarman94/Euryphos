@@ -2678,7 +2678,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	var remainingKickTestSessions int
 	if err := db.QueryRowContext(dbCtx,
 		"SELECT COUNT(*) FROM nats_authenticated_sessions WHERE client_name=?",
-		"Euryphos CRL KICK device runtime",
+		kickTestInbox,
 	).Scan(&remainingKickTestSessions); err != nil {
 		t.Fatalf("count revoked Agent session registry records after KICK: %v", err)
 	}
@@ -2694,7 +2694,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	t.Run("RevokedMasterNewSession", func(t *testing.T) {
 		// Keep the client verifier on its prior CRL. Only the broker's
 		// independent auth callout sees the newly revoked Master identity.
-		// Established-session termination remains an owner policy decision.
+		// The broker revocation reconciler must terminate any established Master session.
 		masterClientTLS, err := natsclient.NewTLSConfig(natsclient.Config{
 			DeploymentID: deploymentID,
 			NodeID: nodeID,
