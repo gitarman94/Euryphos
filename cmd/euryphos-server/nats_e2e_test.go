@@ -355,6 +355,10 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("parse test Master certificate: %v", err)
 	}
 	intermediateTestCertificate := mustParseTestCertificate(t, intermediateCertificate)
+	// The live-broker expiry regression installs this identity before its
+	// connection is opened; the main Master identity remains independently
+	// active for the rest of the end-to-end lifecycle test.
+	var expiryMasterLeafCertificate *x509.Certificate
 	server := &Server{
 		db: db,
 		natsAuthConn: authConnection,
@@ -365,8 +369,10 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 			if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil {
 				return errors.New("Master client certificate chain is incomplete")
 			}
-			if !bytes.Equal(chain[0].Raw, masterLeafCertificate.Raw) || !bytes.Equal(chain[1].Raw, intermediateTestCertificate.Raw) {
-				return errors.New("presented certificate is not the active test Master identity")
+			knownMasterLeaf := bytes.Equal(chain[0].Raw, masterLeafCertificate.Raw)
+			knownExpiryMasterLeaf := expiryMasterLeafCertificate != nil && bytes.Equal(chain[0].Raw, expiryMasterLeafCertificate.Raw)
+			if (!knownMasterLeaf && !knownExpiryMasterLeaf) || !bytes.Equal(chain[1].Raw, intermediateTestCertificate.Raw) {
+				return errors.New("presented certificate is not an active test Master identity")
 			}
 			leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain[0].Raw})
 			if _, err := pki.ValidateCertificateRevocation(leafPEM, intermediateCertificate, currentCRL.Load().([]byte), time.Now().UTC()); err != nil {
@@ -382,6 +388,28 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		authConnection.Close()
 		_ = db.Close()
 		t.Fatalf("start isolated encrypted NATS auth responder: %v", err)
+	}
+
+	expiryMasterRequest, err := pki.GenerateServiceCSR(masterIdentity)
+	if err != nil {
+		t.Fatalf("generate short-lived Master certificate request: %v", err)
+	}
+	defer zeroTestBytes(expiryMasterRequest.PrivateKeyPEM)
+	expiryMasterLeafPEM, err := pki.IssueServiceCertificateWithLifetime(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
+		expiryMasterRequest.CSRPEM, masterIdentity, time.Now().UTC(), 25*time.Second,
+	)
+	if err != nil {
+		t.Fatalf("issue short-lived Master certificate: %v", err)
+	}
+	expiryMasterChain := append(append([]byte(nil), expiryMasterLeafPEM...), intermediateCertificate...)
+	expiryMasterBlock, _ := pem.Decode(expiryMasterLeafPEM)
+	if expiryMasterBlock == nil || expiryMasterBlock.Type != "CERTIFICATE" {
+		t.Fatal("short-lived Master certificate is malformed")
+	}
+	expiryMasterLeafCertificate, err = x509.ParseCertificate(expiryMasterBlock.Bytes)
+	if err != nil {
+		t.Fatalf("parse short-lived Master certificate: %v", err)
 	}
 
 	masterTLS, err := natsclient.NewTLSConfig(natsclient.Config{
@@ -413,6 +441,63 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		_ = db.Close()
 		t.Fatalf("connect Master through the isolated auth callback: %v\n%s", err, brokerOutput.String())
 	}
+
+	// Verify the pinned broker actually closes a certificate-authenticated
+	// socket by NotAfter, rather than only verifying the JWT exp claim. NATS
+	// Server v2.15.3 schedules JWT expiry from whole Unix seconds, so the
+	// auth callout deliberately leaves a one-second certificate margin.
+	expiryMasterTLS, err := natsclient.NewTLSConfig(natsclient.Config{
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+		ServerURL: serverURL,
+		ServerName: "127.0.0.1",
+		BrokerIdentities: []string{"spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats"},
+		ClientCertificatePEM: expiryMasterChain,
+		ClientPrivateKeyPEM: expiryMasterRequest.PrivateKeyPEM,
+		TrustedRootsPEM: root.CertificatePEM,
+		ReadRevocationMaterial: func() ([]byte, []byte, error) {
+			return intermediateCertificate, currentCRL.Load().([]byte), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("construct short-lived Master TLS identity: %v", err)
+	}
+	expiryClosed := make(chan time.Time, 1)
+	expiryConnection, err := nats.Connect(
+		serverURL,
+		nats.Secure(expiryMasterTLS),
+		nats.Timeout(3*time.Second),
+		nats.MaxReconnects(0),
+		nats.Name("Euryphos Master certificate-expiry regression"),
+		nats.ClosedHandler(func(*nats.Conn) {
+			select {
+			case expiryClosed <- time.Now().UTC():
+			default:
+			}
+		}),
+	)
+	if err != nil {
+		t.Fatalf("connect short-lived Master certificate to pinned NATS: %v\n%s", err, brokerOutput.String())
+	}
+	defer expiryConnection.Close()
+	if !expiryConnection.IsConnected() {
+		t.Fatal("short-lived Master session was not connected before certificate expiry")
+	}
+	expiryDeadline := expiryMasterLeafCertificate.NotAfter.UTC()
+	if remaining := time.Until(expiryDeadline); remaining <= 2*time.Second {
+		t.Fatalf("short-lived Master certificate has insufficient test lifetime remaining: %s", remaining)
+	}
+	select {
+	case closedAt := <-expiryClosed:
+		if closedAt.After(expiryDeadline) {
+			t.Fatalf("pinned NATS closed certificate-authenticated session at %s, after certificate NotAfter %s",
+				closedAt.Format(time.RFC3339Nano), expiryDeadline.Format(time.RFC3339Nano))
+		}
+	case <-time.After(time.Until(expiryDeadline) + 250*time.Millisecond):
+		t.Fatalf("pinned NATS did not close certificate-authenticated session by certificate NotAfter %s",
+			expiryDeadline.Format(time.RFC3339Nano))
+	}
+
 	server.natsConn = masterConnection
 	if err := server.startNATSBootstrap(); err != nil {
 		server.stopNATSAuthCallout()

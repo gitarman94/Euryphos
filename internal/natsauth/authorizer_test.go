@@ -578,6 +578,11 @@ func decodeTestResponse(t *testing.T, token string) (*jwt.AuthorizationResponseC
 
 func testVerifiedChain(t *testing.T) *jwt.ClientTLS {
 	t.Helper()
+	return testVerifiedChainWithLeafExpiry(t, time.Now().UTC().Add(30*time.Minute))
+}
+
+func testVerifiedChainWithLeafExpiry(t *testing.T, leafNotAfter time.Time) *jwt.ClientTLS {
+	t.Helper()
 	now := time.Now().UTC()
 	rootPublic, rootKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -612,7 +617,7 @@ func testVerifiedChain(t *testing.T) *jwt.ClientTLS {
 		SerialNumber: big.NewInt(2),
 		Subject: pkix.Name{CommonName: "Euryphos agent endpoint_device"},
 		NotBefore: now.Add(-time.Minute),
-		NotAfter: now.Add(30 * time.Minute),
+		NotAfter: leafNotAfter,
 		BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
