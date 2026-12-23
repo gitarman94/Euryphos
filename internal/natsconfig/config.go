@@ -259,6 +259,8 @@ func renderWithWSSListenAddress(deploymentID, nodeID, websocketListenAddress, au
 	var b strings.Builder
 	fmt.Fprintf(&b, "listen: %s\n", strconv.Quote(ListenAddress))
 	b.WriteString("max_payload: 2MB\n")
+	// The isolated auth responder account is also the narrowly scoped NATS system account.
+	fmt.Fprintf(&b, "system_account: %s\\n", strconv.Quote(authCalloutAccount))
 	b.WriteString("jetstream {\n")
 	b.WriteString("  store_dir: \"/var/lib/nats/jetstream\"\n")
 	b.WriteString("}\n")
@@ -294,8 +296,8 @@ func renderWithWSSListenAddress(deploymentID, nodeID, websocketListenAddress, au
 	b.WriteString("      {\n")
 	fmt.Fprintf(&b, "        user: %s\n", strconv.Quote(authUser))
 	b.WriteString("        permissions: {\n")
-	b.WriteString("          publish: { allow: [\"$SYS._INBOX.>\"] }\n")
-	b.WriteString("          subscribe: { allow: [\"$SYS.REQ.USER.AUTH\"] }\n")
+	b.WriteString("          publish: { allow: [\"$SYS._INBOX.>\", \"$SYS.REQ.SERVER.*.CONNZ\", \"$SYS.REQ.SERVER.*.KICK\"] }\n")
+	b.WriteString("          subscribe: { allow: [\"$SYS.REQ.USER.AUTH\", \"_INBOX.>\"] }\n")
 	b.WriteString("        }\n")
 	b.WriteString("      }\n")
 	b.WriteString("    ]\n")
