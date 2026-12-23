@@ -260,7 +260,7 @@ func renderWithWSSListenAddress(deploymentID, nodeID, websocketListenAddress, au
 	fmt.Fprintf(&b, "listen: %s\n", strconv.Quote(ListenAddress))
 	b.WriteString("max_payload: 2MB\n")
 	// The isolated auth responder account is also the narrowly scoped NATS system account.
-	fmt.Fprintf(&b, "system_account: %s\\n", strconv.Quote(authCalloutAccount))
+	fmt.Fprintf(&b, "system_account: %s\n", strconv.Quote(authCalloutAccount))
 	b.WriteString("jetstream {\n")
 	b.WriteString("  store_dir: \"/var/lib/nats/jetstream\"\n")
 	b.WriteString("}\n")
