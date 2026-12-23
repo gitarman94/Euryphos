@@ -1,11 +1,11 @@
 package natsauth
 
 import (
+	"crypto/x509"
 	"testing"
 	"time"
 
 	"github.com/nats-io/jwt/v2"
-	"github.com/nats-io/nkeys"
 )
 
 func newCertificateSessionFixture(t *testing.T, authenticatedAt time.Time) CertificateSession {
@@ -42,7 +42,9 @@ func newCertificateSessionFixture(t *testing.T, authenticatedAt time.Time) Certi
 func TestCertificateSessionTagIsBoundToAuthenticationInstance(t *testing.T) {
 	now := time.Now().UTC()
 	first := newCertificateSessionFixture(t, now)
-	second := newCertificateSessionFixture(t, now.Add(time.Nanosecond))
+	second := first
+	second.AuthenticatedAt = first.AuthenticatedAt.Add(time.Nanosecond)
+	second.SessionTag = certificateSessionTag(second)
 
 	if first.SessionTag == second.SessionTag {
 		t.Fatal("distinct authenticated connection instances received the same session tag")
@@ -76,6 +78,7 @@ func TestCertificateSessionRejectsConnectionOrCertificateBindingChanges(t *testi
 	mutated = session
 	mutated.VerifiedChain = append([]*x509.Certificate(nil), session.VerifiedChain...)
 	mutated.VerifiedChain[0] = nil
+	mutated.SessionTag = certificateSessionTag(mutated)
 	if err := mutated.Validate(); err == nil {
 		t.Fatal("session accepted with a nil verified leaf certificate")
 	}
@@ -121,4 +124,3 @@ func TestCertificateSessionRequiresNATSBrokerConnectionIdentity(t *testing.T) {
 	}
 }
 
-var _ = nkeys.PrefixByteServer
