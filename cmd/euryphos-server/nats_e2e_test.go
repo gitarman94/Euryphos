@@ -355,9 +355,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("parse test Master certificate: %v", err)
 	}
 	intermediateTestCertificate := mustParseTestCertificate(t, intermediateCertificate)
-	// The live-broker expiry regression installs this identity before its
-	// connection is opened; the main Master identity remains independently
-	// active for the rest of the end-to-end lifecycle test.
+	// Accept the short-lived Master fixture for the broker-expiry subtest.
 	var expiryMasterLeafCertificate *x509.Certificate
 	server := &Server{
 		db: db,
@@ -442,10 +440,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("connect Master through the isolated auth callback: %v\n%s", err, brokerOutput.String())
 	}
 
-	// Verify the pinned broker actually closes a certificate-authenticated
-	// socket by NotAfter, rather than only verifying the JWT exp claim. NATS
-	// Server v2.15.3 schedules JWT expiry from whole Unix seconds, so the
-	// auth callout deliberately leaves a one-second certificate margin.
+	// Verify that the broker closes an established certificate-authenticated
+	// connection by NotAfter. The JWT expires one second early to account for
+	// NATS v2.15.3's whole-second timer calculation.
 	expiryMasterTLS, err := natsclient.NewTLSConfig(natsclient.Config{
 		DeploymentID: deploymentID,
 		NodeID: nodeID,

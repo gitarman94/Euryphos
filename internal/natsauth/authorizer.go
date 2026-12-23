@@ -328,10 +328,8 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 	userClaims.Audience = "$G"
 	userJWTExpiry := now.Add(a.jwtLifetime).Unix()
 	if len(verifiedChain) > 0 {
-		// NATS Server v2.15.3 derives the expiry timer from whole Unix
-		// seconds, then starts that duration relative to the current instant.
-		// This can defer closure by almost one second. Expire one second
-		// early so the broker closes the session no later than NotAfter.
+		// NATS v2.15.3 schedules JWT expiry from whole Unix seconds relative
+		// to authentication time. Leave a one-second margin before NotAfter.
 		for _, certificate := range verifiedChain {
 			if certificate == nil {
 				return "", errors.New("verified client certificate chain contains a nil certificate")

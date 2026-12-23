@@ -87,10 +87,8 @@ func TestCertificateBackedUserJWTExpiresNoLaterThanVerifiedChain(t *testing.T) {
 }
 
 func TestCertificateBackedAuthorizationDeniesInsideBrokerExpiryResolutionWindow(t *testing.T) {
-	// NATS Server v2.15.3 may run the JWT-expiry timer almost one second
-	// after the integer exp timestamp. A certificate expiring at the next
-	// Unix-second boundary must therefore be denied rather than creating a
-	// session whose broker timer can outlive the certificate.
+	// NATS v2.15.3 can close almost one second after integer exp. Deny a
+	// certificate expiring at the next Unix-second boundary.
 	now := time.Now().UTC()
 	leafNotAfter := time.Unix(now.Unix()+1, 0)
 	tlsInfo := testVerifiedChainWithLeafExpiry(t, leafNotAfter)
