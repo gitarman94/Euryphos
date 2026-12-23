@@ -2,9 +2,9 @@
 
 **Status:** Alpha candidate available for controlled testing. This is not a production release or production-readiness approval.
 
-**Integration order:** The owner directed that the CI-green P0-A implementation be merged before owner-host deployment testing. PR #190 is merged as `b01436660bb398701aef135eeb3dd0265e383f25`; PR #192 is merged as `ac9dc419aca4eb577fabba177a8d456b46a95dcc`. The merged #192 source branch head was `cab0e433726fbc6137106346d9d468f0af6cba42`; the application/source checkpoint is `fb829a5a1760c7d841981454899b30e2b79f3f39`. The preceding code/test head passed exact-head push Go [#50878086767](https://github.com/gitarman94/Euryphos/actions/runs/50878086767), PR Go [#50878094315](https://github.com/gitarman94/Euryphos/actions/runs/50878094315) and paired live NATS [#50878094063](https://github.com/gitarman94/Euryphos/actions/runs/50878094063); the final commit `cab0e433` changed documentation only. The exact merged source tree passed full push/PR validation at `cab0e433` (runs [#50887950269](https://github.com/gitarman94/Euryphos/actions/runs/50887950269) and [#50887958188](https://github.com/gitarman94/Euryphos/actions/runs/50887958188)); post-merge validate, supply-chain, seven image jobs and NATS passed, while duplicate OpenSSH/Setup container jobs were cancelled after the docs-only main follow-up. Paired NATS on docs-only main snapshot `6aed9fe9` passed [#50889258069](https://github.com/gitarman94/Euryphos/actions/runs/50889258069). This merge is an integration step for disposable alpha only, not production authorization.
+**Integration order:** Owner direction requires the CI-green P0-A implementation to be integrated before owner-host deployment testing. Server PR #190 and P0-A PR #192 are merged. The current product-code baseline is Server `3afa20d6990912974ea238c84631ff9496ef8629`; the fresh Setup test candidate is built from exact current `main` source `486fbd2bd96d8acdd409700833408a78cf036236`. This includes the later NATS listener port-normalization correction in `cmd/euryphos-pki/nats_topology.go`; the earlier `fb829a5a` candidate is superseded. Current-main CI [#51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327) and paired live NATS [#51321058588](https://github.com/gitarman94/Euryphos/actions/runs/51321058588) passed. This integrated build is for disposable alpha testing only, not production authorization.
 
-**Current source:** Server `main` with P0-A integrated at merge commit `ac9dc419aca4eb577fabba177a8d456b46a95dcc`. The immutable installer/source checkpoint used to build the existing candidate is `fb829a5a1760c7d841981454899b30e2b79f3f39`.
+**Current source:** Server `main` at exact candidate source `486fbd2bd96d8acdd409700833408a78cf036236`. The candidate pins this exact clean source tree. Product-code baseline is `3afa20d6990912974ea238c84631ff9496ef8629`; later changes between that baseline and the candidate are documentation-only.
 
 ## Intended topology
 
@@ -38,18 +38,18 @@ The remaining work is real network/host qualification and Agent installer/packag
 
 ## Exact candidate and CI evidence
 
-Use only the exact-source candidate associated with PR validation [run #50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829):
-- GitHub Actions artifact: `euryphos-setup-test-candidate`, artifact ID `17453811376`.
-- GitHub artifact digest: `sha256:b8b8d9e61b302f22e84f5f0b6c2dd093bd7cce6bd540f145c5d42cb2066582cc`.
-- Artifact size: 25,587,125 bytes; retained until 2027-03-21.
-- Embedded build metadata pins Setup's installer source to `fb829a5a1760c7d841981454899b30e2b79f3f39`; Linux amd64 is the native build and its `-h` invocation passed. Windows amd64 and macOS arm64 were cross-compiled, not natively runtime-tested.
+Use only the fresh exact-main candidate from push validation [run #51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327):
+- GitHub Actions artifact: `euryphos-setup-test-candidate`, [artifact ID 17658446350](https://github.com/gitarman94/Euryphos/actions/runs/51321058327/artifacts/17658446350).
+- Exact Setup source pin: `486fbd2bd96d8acdd409700833408a78cf036236` (current Server `main` at build time).
+- GitHub artifact ZIP SHA-256: `0d455650bf98f935945bdbdcf84b68db9b37cccd8737054e613055a5ac06ad4d`.
+- Artifact size: 25,587,100 bytes; expires 2027-03-23.
+- Linux amd64 is the native build; Windows amd64 and macOS arm64 are cross-compiled and not native-runtime qualified.
 
-Exact-source automation:
-- Push Go validation [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804) — passed.
-- PR Go validation [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829) — passed all 11 jobs, including tests/vet, supply-chain, hybrid/composite OpenSSH, installer-lock prerequisites across seven minimal images, Debian 13/systemd install, Setup-over-SSH and SSH-loss recovery.
-- Paired live Agent/NATS certificate lifecycle [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) — passed.
+Exact-current-source automation:
+- Go validation [#51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327) — passed all jobs: Go tests/vet, supply-chain, Setup build/browser trust lifecycle, Debian 13/systemd installer integration, hybrid/composite OpenSSH interoperability and seven installer prerequisite images.
+- Paired live Agent/NATS lifecycle [#51321058588](https://github.com/gitarman94/Euryphos/actions/runs/51321058588) — passed.
 
-The artifact digest is GitHub's archive digest, not an individual executable checksum. Obtain the artifact through the linked run and verify its internal `SHA256SUMS` before executing the Linux binary. Do not use an artifact from an earlier run or a binary built from a moving branch.
+The workflow built Setup from a clean clone pinned to `486fbd2bd96d8acdd409700833408a78cf036236`, verified the build's VCS revision and clean-tree flag, checked all three executable hashes against the internal `SHA256SUMS`, confirmed binary formats and ran Linux Setup `-h`. The archive digest is GitHub's ZIP digest, not an executable checksum. Before use, verify the downloaded archive digest and the internal `SHA256SUMS`. This supersedes the older `fb829a5a` / artifact `17453811376` candidate; do not use that older candidate for current qualification.
 
 ## Alpha prerequisites
 
@@ -71,13 +71,13 @@ This checklist is for the owner on disposable hosts, not authorization for this 
 
 **Order:** actual owner workstation trust/restart acceptance → full Server #22 acceptance (including failures and reboot) → one separate Linux Agent → five separate Linux Agents under #53. Activation/readiness alone is not #22 acceptance. Independent source review and production runbook approval remain post-alpha gates. The runbook approval register is unchanged.
 
-1. Download artifact **17453811376** from run **50835907829** using its linked GitHub artifact page. If unavailable/expired, stop for an owner-approved exact-source replacement; do not substitute a historical or moving-branch candidate. If downloading the original ZIP, compare its SHA-256 to `b8b8d9e61b302f22e84f5f0b6c2dd093bd7cce6bd540f145c5d42cb2066582cc` before extraction. A client that repackages files may produce a different ZIP: do not call that archive-digest verified.
+1. Download artifact **17658446350** from run **51321058327** using its linked GitHub artifact page. This is the exact-current-main candidate; do not use the superseded `17453811376` artifact. Verify the original ZIP SHA-256 is `0d455650bf98f935945bdbdcf84b68db9b37cccd8737054e613055a5ac06ad4d` before extraction. A client that repackages files may produce a different ZIP: do not call that archive-digest verified.
 2. In the extracted candidate directory on the Linux amd64 workstation:
 
    ```bash
    set -euo pipefail
    cat BUILD-INFO.txt
-   grep -Fq 'fb829a5a1760c7d841981454899b30e2b79f3f39' BUILD-INFO.txt
+   grep -Fq '486fbd2bd96d8acdd409700833408a78cf036236' BUILD-INFO.txt
    sha256sum --check SHA256SUMS
    file euryphos-setup-linux-amd64
    chmod u+x euryphos-setup-linux-amd64
@@ -110,7 +110,7 @@ The separate [W2 interruption procedure review draft](W2-REVIEW-DRAFT.md) is **n
 ### Stage 1 — Install and qualify the single Server
 
 1. Snapshot the clean target. Confirm there is no prior release, protected configuration/data, Euryphos service or partial install. Stop if clean-target detection is ambiguous.
-2. On the workstation, obtain the candidate from run #50835907829, verify `SHA256SUMS`, and run `./euryphos-setup-linux-amd64 -h`. Start Setup and keep its terminal open.
+2. On the workstation, obtain the candidate from run #51321058327, verify the ZIP digest and internal `SHA256SUMS`, and run `./euryphos-setup-linux-amd64 -h`. Start Setup and keep its terminal open.
 3. Compare the temporary Setup root CA SHA-256 fingerprint with the certificate before importing that public root into the local browser trust store. Never bypass a browser certificate warning. Remove the temporary trust entry when Setup exits.
 4. Connect to the Server through Setup. Independently verify the SSH host fingerprint and confirm hybrid KEX/composite host signature; reject classical fallback.
 5. Generate and review the single-node plan: one Master, local SQLite and mandatory co-located NATS. Confirm the management IP:port, NATS ingress IP:443, target, account and host-key fingerprint before approving.
