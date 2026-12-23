@@ -42,6 +42,7 @@ type Server struct {
 	natsAuthIssuerKey       nkeys.KeyPair
 	natsAuthEncryptionKey   nkeys.KeyPair
 	masterNATSAuthenticator func(context.Context, []*x509.Certificate) error
+	natsAuthStoreLoader func() (*pki.ProtectedStore, error) // Test-only protected-store seam; production uses the system store.
 	natsAuthSubscription       *nats.Subscription
 	natsBootstrapSubscription  *nats.Subscription
 	natsAuthCalloutWG          sync.WaitGroup
