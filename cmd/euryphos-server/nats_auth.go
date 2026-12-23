@@ -929,6 +929,94 @@ func loadMasterNATSConnection(manifestPath string) (*nats.Conn, error) {
 	return connection, nil
 }
 
+
+func loadNATSControlConnection(manifestPath string) (*nats.Conn, error) {
+	info, err := os.Lstat(manifestPath)
+	if err != nil {
+		return nil, fmt.Errorf("inspect deployment manifest for NATS broker-control client: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() <= 0 || info.Size() > 1<<20 {
+		return nil, errors.New("deployment manifest is not a protected regular file")
+	}
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return nil, fmt.Errorf("read deployment manifest for NATS broker-control client: %w", err)
+	}
+	var manifest deploymentManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, fmt.Errorf("decode deployment manifest for NATS broker-control client: %w", err)
+	}
+	if err := manifest.validate(); err != nil {
+		return nil, fmt.Errorf("validate deployment manifest for NATS broker-control client: %w", err)
+	}
+	store, err := loadNATSAuthStore()
+	if err != nil {
+		return nil, err
+	}
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-control",
+		DeploymentID: manifest.DeploymentID,
+		NodeID: manifest.MasterNodeID,
+	}
+	privateKey, err := store.ReadIdentityKey(identity)
+	if err != nil {
+		return nil, fmt.Errorf("read protected NATS broker-control private key: %w", err)
+	}
+	defer zeroNATSSecret(privateKey)
+	certificate, err := store.ReadIdentityCertificate(identity)
+	if err != nil {
+		return nil, fmt.Errorf("read protected NATS broker-control certificate: %w", err)
+	}
+	trustRoots, err := store.ReadTrustedRoots()
+	if err != nil {
+		return nil, fmt.Errorf("read trusted roots for NATS broker-control TLS: %w", err)
+	}
+	readRevocationMaterial := func() ([]byte, []byte, error) {
+		return store.ReadCurrentRevocationMaterial()
+	}
+	serverURL := natsclient.DefaultServerURL
+	serverName := ""
+	brokerIdentities := []string{"spiffe://euryphos/" + manifest.DeploymentID + "/" + manifest.MasterNodeID + "/nats"}
+	if manifest.NATS != nil {
+		serverURL = manifest.NATS.Endpoint
+		serverName = manifest.NATS.ServerName
+		brokerIdentities = append([]string(nil), manifest.NATS.BrokerIdentities...)
+	}
+	tlsConfig, err := natsclient.NewTLSConfig(natsclient.Config{
+		DeploymentID: manifest.DeploymentID,
+		NodeID: manifest.MasterNodeID,
+		ClientService: "nats-control",
+		ServerURL: serverURL,
+		ServerName: serverName,
+		BrokerIdentities: brokerIdentities,
+		ClientCertificatePEM: certificate,
+		ClientPrivateKeyPEM: privateKey,
+		TrustedRootsPEM: trustRoots,
+		ReadRevocationMaterial: readRevocationMaterial,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("validate NATS broker-control TLS identity: %w", err)
+	}
+	connection, err := nats.Connect(
+		serverURL,
+		nats.Secure(tlsConfig),
+		nats.Timeout(3*time.Second),
+		nats.MaxReconnects(-1),
+		nats.ReconnectWait(time.Second),
+		nats.ReconnectJitter(250*time.Millisecond, 250*time.Millisecond),
+		nats.Name("Euryphos NATS broker-control client"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("connect dedicated NATS broker-control client using mandatory mTLS: %w", err)
+	}
+	if !nkeys.IsValidPublicServerKey(connection.ConnectedServerId()) {
+		connection.Close()
+		return nil, errors.New("NATS broker-control client did not observe a valid broker process identity")
+	}
+	return connection, nil
+}
+
 // zeroNATSSecret clears a NATS secret from memory.
 func zeroNATSSecret(value []byte) {
 	for i := range value {
