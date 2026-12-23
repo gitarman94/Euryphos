@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/crl-consumer-regressions-20261222
+      - fix/crl-write-serialization-20261222
 
 permissions:
   contents: read

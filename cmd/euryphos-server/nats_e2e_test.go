@@ -280,7 +280,8 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	currentCRL := initialDeviceCRL
+	var currentCRL atomic.Value
+	currentCRL.Store(initialDeviceCRL)
 
 	authTLS, err := natsclient.NewTLSConfig(natsclient.Config{
 		DeploymentID: deploymentID,
@@ -293,7 +294,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		ClientPrivateKeyPEM: authRequest.PrivateKeyPEM,
 		TrustedRootsPEM: root.CertificatePEM,
 		ReadRevocationMaterial: func() ([]byte, []byte, error) {
-			return intermediateCertificate, currentCRL, nil
+			return intermediateCertificate, currentCRL.Load().([]byte), nil
 		},
 	})
 	if err != nil {
@@ -368,13 +369,13 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 				return errors.New("presented certificate is not the active test Master identity")
 			}
 			leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain[0].Raw})
-			if _, err := pki.ValidateCertificateRevocation(leafPEM, intermediateCertificate, currentCRL, time.Now().UTC()); err != nil {
+			if _, err := pki.ValidateCertificateRevocation(leafPEM, intermediateCertificate, currentCRL.Load().([]byte), time.Now().UTC()); err != nil {
 				return fmt.Errorf("Master test certificate failed CRL validation: %w", err)
 			}
 			return ctx.Err()
 		},
 		deviceMTLSRevocationMaterial: func() ([]byte, []byte, error) {
-			return intermediateCertificate, currentCRL, nil
+			return intermediateCertificate, currentCRL.Load().([]byte), nil
 		},
 	}
 	if err := server.startNATSAuthCalloutWithIssuer(authIssuer, authEncryptionKey); err != nil {
@@ -393,7 +394,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		ClientPrivateKeyPEM: masterRequest.PrivateKeyPEM,
 		TrustedRootsPEM: root.CertificatePEM,
 		ReadRevocationMaterial: func() ([]byte, []byte, error) {
-			return intermediateCertificate, currentCRL, nil
+			return intermediateCertificate, currentCRL.Load().([]byte), nil
 		},
 	})
 	if err != nil {
@@ -1500,13 +1501,13 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 				return errors.New("presented certificate is not the active test Master identity")
 			}
 			leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain[0].Raw})
-			if _, err := pki.ValidateCertificateRevocation(leafPEM, intermediateCertificate, currentCRL, time.Now().UTC()); err != nil {
+			if _, err := pki.ValidateCertificateRevocation(leafPEM, intermediateCertificate, currentCRL.Load().([]byte), time.Now().UTC()); err != nil {
 				return fmt.Errorf("Master test certificate failed CRL validation: %w", err)
 			}
 			return ctx.Err()
 		},
 		deviceMTLSRevocationMaterial: func() ([]byte, []byte, error) {
-			return intermediateCertificate, currentCRL, nil
+			return intermediateCertificate, currentCRL.Load().([]byte), nil
 		},
 	}
 	if err := server.startNATSAuthCalloutWithIssuer(restartedAuthIssuer, restartedEncryptionKey); err != nil {
@@ -2469,14 +2470,69 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server.deviceMTLSRevocationMaterial = func() ([]byte, []byte, error) {
-		return intermediateCertificate, revokedCRL, nil
-	}
+	currentCRL.Store(revokedCRL)
 	crlRevokedCommand := exec.Command(agentBinary, "--config", agentConfigPath, "--nats-auth-check")
 	crlRevokedCommand.Env = environmentWithOverrides(natsEnvironment)
 	if output, err := crlRevokedCommand.CombinedOutput(); err == nil {
 		t.Fatalf("CRL-revoked device certificate was accepted by NATS: %s", output)
 	}
+
+	t.Run("RevokedMasterNewSession", func(t *testing.T) {
+		// Keep the client verifier on its prior CRL. Only the broker's
+		// independent auth callout sees the newly revoked Master identity.
+		// Established-session termination remains an owner policy decision.
+		masterClientTLS, err := natsclient.NewTLSConfig(natsclient.Config{
+			DeploymentID: deploymentID,
+			NodeID: nodeID,
+			ServerURL: serverURL,
+			ServerName: "127.0.0.1",
+			BrokerIdentities: []string{"spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats"},
+			ClientCertificatePEM: masterChain,
+			ClientPrivateKeyPEM: masterRequest.PrivateKeyPEM,
+			TrustedRootsPEM: root.CertificatePEM,
+			ReadRevocationMaterial: func() ([]byte, []byte, error) {
+				return intermediateCertificate, initialDeviceCRL, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("construct Master client with prior CRL view: %v", err)
+		}
+		connectMaster := func() (*nats.Conn, error) {
+			return nats.Connect(serverURL,
+				nats.Secure(masterClientTLS),
+				nats.Timeout(3*time.Second),
+				nats.MaxReconnects(0),
+				nats.Name("Euryphos Master revocation regression"),
+			)
+		}
+		beforeRevocation, err := connectMaster()
+		if err != nil {
+			t.Fatalf("connect non-revoked Master with prior CRL view: %v\n%s", err, brokerOutput.String())
+		}
+		beforeRevocation.Close()
+
+		masterRevocationNow := time.Now().UTC()
+		masterRevokedCRL, err := pki.CreateCertificateRevocationList(
+			intermediateCertificate, intermediateRequest.PrivateKeyPEM,
+			[]pki.RevokedCertificate{
+				{SerialNumber: certificateSerial, RevocationTime: masterRevocationNow.Add(-time.Minute), ReasonCode: 1},
+				{SerialNumber: masterLeafCertificate.SerialNumber, RevocationTime: masterRevocationNow.Add(-time.Minute), ReasonCode: 1},
+			},
+			big.NewInt(3), masterRevocationNow.Add(-time.Minute), masterRevocationNow.Add(24*time.Hour),
+		)
+		if err != nil {
+			t.Fatalf("create Master-revoking CRL: %v", err)
+		}
+		currentCRL.Store(masterRevokedCRL)
+		revokedMaster, err := connectMaster()
+		if err == nil {
+			revokedMaster.Close()
+			t.Fatal("NATS auth-callout accepted a revoked Master certificate on a new session")
+		}
+		if !errors.Is(err, nats.ErrAuthorization) {
+			t.Fatalf("revoked Master connection failed for a reason other than authorization denial: %v\n%s", err, brokerOutput.String())
+		}
+	})
 }
 
 
