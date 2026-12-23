@@ -2639,7 +2639,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		websocketURL,
 		nats.Secure(deviceNATSTLS),
 		nats.Timeout(3*time.Second),
-		nats.Name("Euryphos CRL KICK device runtime"),
+		nats.Name(kickTestInbox),
 		nats.CustomInboxPrefix(kickTestInbox),
 		nats.MaxReconnects(0),
 	)
@@ -2653,7 +2653,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	var kickTestSessionCount int
 	if err := db.QueryRowContext(dbCtx,
 		"SELECT COUNT(*) FROM nats_authenticated_sessions WHERE client_name=?",
-		"Euryphos CRL KICK device runtime",
+		kickTestInbox,
 	).Scan(&kickTestSessionCount); err != nil {
 		t.Fatalf("count fresh Agent certificate-session record: %v", err)
 	}
