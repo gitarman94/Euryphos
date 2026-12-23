@@ -268,6 +268,13 @@ func run() error {
 	if natsControlConnection != nil {
 		defer natsControlConnection.Close()
 	}
+	if natsEnabled {
+		crlWatchContext, cancelCRLWatch := context.WithCancel(context.Background())
+		defer cancelCRLWatch()
+		if err := s.startNATSCRLSessionWatcher(crlWatchContext); err != nil {
+			return fmt.Errorf("start protected CRL session enforcement watcher: %w", err)
+		}
+	}
 
 	if natsEnabled {
 		// Start and flush the isolated auth responder before the operational
