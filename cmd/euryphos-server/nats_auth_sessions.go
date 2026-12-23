@@ -28,52 +28,53 @@ func (s *Server) registerNATSAuthenticatedSession(ctx context.Context, session n
 	if err := session.Validate(); err != nil {
 		return fmt.Errorf("validate NATS certificate-session binding: %w", err)
 	}
+	if err := s.validateNATSAuthenticatedSession(ctx, session); err != nil {
+		return fmt.Errorf("current identity/CRL revalidation before NATS session registration: %w", err)
+	}
+	if err := persistNATSAuthenticatedSession(ctx, s.db, session, s.serverNowUTC()); err != nil {
+		return err
+	}
+	// Re-read the protected CRL and canonical identity after committing the
+	// record. If revocation won a race with registration, delete the record and
+	// deny this authorization response before NATS is allowed to connect.
+	if err := s.validateNATSAuthenticatedSession(ctx, session); err != nil {
+		deleteErr := deleteNATSAuthenticatedSession(ctx, s.db, session.BrokerServerID, session.ConnectionID)
+		if deleteErr != nil {
+			return fmt.Errorf("session was no longer authorized after durable registration (%v); remove raced registry row: %w", err, deleteErr)
+		}
+		return fmt.Errorf("session was revoked or identity changed during registration: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) validateNATSAuthenticatedSession(ctx context.Context, session natsauth.CertificateSession) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
 	chain := session.VerifiedChain
 	switch session.IdentityType {
 	case natsauth.CertificateIdentityMaster:
-		if len(chain[0].URIs) != 1 || chain[0].URIs[0] == nil ||
+		if len(chain) == 0 || len(chain[0].URIs) != 1 || chain[0].URIs[0] == nil ||
 			chain[0].URIs[0].String() != session.IdentityID {
 			return errors.New("registered Master session identity does not match the verified certificate")
 		}
-		if err := s.authenticateNATSMaster(ctx, chain); err != nil {
-			return fmt.Errorf("revalidate current Master identity and CRL before registering session: %w", err)
-		}
+		return s.authenticateNATSMaster(ctx, chain)
 	case natsauth.CertificateIdentityDevice:
 		deviceID, err := endpointDeviceIDFromCertificate(chain[0])
 		if err != nil || deviceID != session.IdentityID {
 			return errors.New("registered device session identity does not match the verified certificate")
 		}
-		store, err := s.masterNATSAuthStore()
+		authenticatedID, err := s.authenticateNATSDevice(ctx, chain)
 		if err != nil {
-			return fmt.Errorf("open protected PKI store for session registration: %w", err)
+			return err
 		}
-		issuerPEM, crlPEM, err := store.ReadCurrentRevocationMaterial()
-		if err != nil {
-			return fmt.Errorf("read fresh protected revocation material before session registration: %w", err)
+		if authenticatedID != session.IdentityID {
+			return errors.New("device identity changed during NATS session registration")
 		}
-		issuer, err := parseSingleCertificate(issuerPEM)
-		if err != nil || !bytes.Equal(issuer.Raw, chain[1].Raw) {
-			return errors.New("device session does not use the current protected issuing intermediate")
-		}
-		leafPEM := pemCertificateForSession(chain[0].Raw)
-		if _, err := pki.ValidateCertificateRevocation(leafPEM, issuerPEM, crlPEM, s.serverNowUTC()); err != nil {
-			return fmt.Errorf("device session certificate is revoked or current CRL is invalid: %w", err)
-		}
-		if err := s.validateDeviceMTLSRecordContext(ctx, deviceID, chain[0]); err != nil {
-			return fmt.Errorf("device session is no longer an active canonical identity: %w", err)
-		}
+		return nil
 	default:
 		return errors.New("unsupported certificate identity in NATS session registry")
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	return persistNATSAuthenticatedSession(ctx, s.db, session, s.serverNowUTC())
 }
 
 // pemCertificateForSession converts a verified leaf certificate to the exact PEM
@@ -171,6 +172,24 @@ func persistNATSAuthenticatedSession(
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit NATS certificate-session record: %w", err)
+	}
+	return nil
+}
+
+
+func deleteNATSAuthenticatedSession(ctx context.Context, db *sql.DB, brokerServerID string, connectionID uint64) error {
+	if ctx == nil || db == nil || brokerServerID == "" || connectionID == 0 {
+		return errors.New("NATS certificate-session deletion requires database, context and exact connection identity")
+	}
+	result, err := db.ExecContext(ctx,
+		"DELETE FROM nats_authenticated_sessions WHERE broker_server_id=? AND connection_id=?",
+		brokerServerID, strconv.FormatUint(connectionID, 10),
+	)
+	if err != nil {
+		return fmt.Errorf("delete NATS certificate-session row: %w", err)
+	}
+	if _, err := result.RowsAffected(); err != nil {
+		return fmt.Errorf("verify NATS certificate-session deletion: %w", err)
 	}
 	return nil
 }
