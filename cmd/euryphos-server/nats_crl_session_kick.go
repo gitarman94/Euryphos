@@ -3,8 +3,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -12,11 +14,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 	"golang.org/x/sys/unix"
 )
@@ -229,13 +234,20 @@ func (s *Server) reconcileNATSRevokedSessions(ctx context.Context) error {
 	); err != nil {
 		return fmt.Errorf("prune expired NATS session records: %w", err)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT broker_server_id, connection_id,
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(serials)), ",")
+	query := `SELECT broker_server_id, connection_id,
 		issuer_fingerprint_sha256, certificate_serial_hex
 		FROM nats_authenticated_sessions
 		WHERE issuer_fingerprint_sha256=? AND user_jwt_expires_unix > ?
-		ORDER BY authenticated_at_unix LIMIT ?`,
-		issuerFingerprint, s.serverNowUTC().Unix(), natsCRLSessionKickBatch,
-	)
+		AND certificate_serial_hex IN (` + placeholders + `)
+		ORDER BY authenticated_at_unix LIMIT ?`
+	queryArgs := make([]any, 0, len(serials)+3)
+	queryArgs = append(queryArgs, issuerFingerprint, s.serverNowUTC().Unix())
+	for _, serial := range serials {
+		queryArgs = append(queryArgs, serial)
+	}
+	queryArgs = append(queryArgs, natsCRLSessionKickBatch)
+	rows, err := s.db.QueryContext(ctx, query, queryArgs...)
 	if err != nil {
 		return fmt.Errorf("query sessions for confirmed CRL revocation: %w", err)
 	}
