@@ -29,7 +29,7 @@ merge it or infer independent review from CI.
 
 Agent [#97](https://github.com/gitarman94/Euryphos-Agent/pull/97) fixes the
 false-green dependency-license scan. Current head:
-`14c231fb731cf38613ecbee2f303ccc66c2ed7ca`. Its previous exact-head
+`d133882c635eb4d3cc60307713d99116b85bc828`. Its previous exact-head
 `bd92fb38a8c4298b0b5e1136a038944344109af2` passed Linux/Go validation and
 Windows process-tree checks. The true scan found 356/356 Go module packages,
 356 exact PURLs and exact package-name/version parity with the pinned module
@@ -44,11 +44,7 @@ ignore, dependency or exception was changed. The downloaded push artifact
 has SHA-256
 `b34151e1c34758b3513de5993957ab751725ae9500dfa97cf8440652394629d5`;
 356/356 module names/versions match and the artifact bytes match the digest.
-A final exact-ID regression guard comparing zero-root-evidence modules to
-Syft `NOASSERTION` packages is now in #97 head `14c231fb...`; push
-[#51307951538](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51307951538)
-and PR checks are still running. Do not call this last commit validated until
-both complete.
+A final exact-ID regression guard compares zero-root-evidence module IDs to Syft `NOASSERTION` Go-module package IDs. The first selector attempt failed on the synthetic directory package, which has no Go `sourceInfo`; the selector was narrowed to Go PURLs and the expected module source path, and a local check against the retained SPDX artifact matched the four expected IDs. The corrected code is commit `abccf563a52c377709ec496aac90b335728c7828`; current PR #97 head also contains this handoff synchronization at `d133882c635eb4d3cc60307713d99116b85bc828`. Exact-head push run [#51308350356](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51308350356) is in progress. Do not call the latest head validated until both exact-head push and PR checks complete.
 
 ### Agent #93 — separate go-licenses diagnostic
 
