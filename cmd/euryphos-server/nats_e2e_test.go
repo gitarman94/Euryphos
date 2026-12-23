@@ -285,8 +285,12 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 
 	// The live integration test uses the real protected-store reader and CRL
 	// validator, backed by a disposable fixture instead of system service users.
+	protectedStoreParent := filepath.Join(dir, "protected-store-parent")
+	if err := os.Mkdir(protectedStoreParent, 0700); err != nil {
+		t.Fatal(err)
+	}
 	protectedStore, err := pki.NewProtectedStore(
-		filepath.Join(dir, "protected-pki"),
+		filepath.Join(protectedStoreParent, "protected-pki"),
 		uint32(os.Geteuid()),
 		uint32(os.Getegid()),
 		uint32(os.Getegid()),
