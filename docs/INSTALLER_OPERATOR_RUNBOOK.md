@@ -1,11 +1,12 @@
 ## Current source-pinned Setup alpha candidate
 
-Use only the exact-head candidate from PR validation [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829):
-- Source commit: `fb829a5a1760c7d841981454899b30e2b79f3f39`, originally validated on PR #192 branch `p0a-installer-serialization` and now included in Server `main`.
-- GitHub Actions artifact: `euryphos-setup-test-candidate`, ID `17453811376`.
-- GitHub artifact digest: `sha256:b8b8d9e61b302f22e84f5f0b6c2dd093bd7cce6bd540f145c5d42cb2066582cc`; 25,587,125 bytes; expires 2027-03-21.
-- The build embeds the exact source pin. Linux amd64 was built natively and its `-h` invocation passed. Windows amd64 and macOS arm64 were cross-compiled only.
-- Push validation [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR validation [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live NATS integration [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) all passed on this exact source head.
+Use only the fresh exact-main candidate from push validation [#51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327):
+- Exact Setup source commit: `486fbd2bd96d8acdd409700833408a78cf036236`.
+- GitHub Actions artifact: `euryphos-setup-test-candidate`, [ID `17658446350`](https://github.com/gitarman94/Euryphos/actions/runs/51321058327/artifacts/17658446350).
+- GitHub artifact ZIP SHA-256: `0d455650bf98f935945bdbdcf84b68db9b37cccd8737054e613055a5ac06ad4d`; 25,587,100 bytes; expires 2027-03-23.
+- The build metadata pins the installer source and Go VCS revision to that exact clean commit. Linux amd64 was built natively; Windows amd64 and macOS arm64 were cross-compiled only.
+- Current-source Go/installer validation [#51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327) passed all jobs, including Go tests/vet, supply-chain, Setup browser trust lifecycle, Debian 13/systemd container installer integration, hybrid/composite SSH and seven minimal-image prerequisite jobs. Paired live NATS integration [#51321058588](https://github.com/gitarman94/Euryphos/actions/runs/51321058588) passed.
+- The workflow verified the Setup VCS revision/clean-tree state, internal executable `SHA256SUMS`, binary formats and Linux `-h`. This is a disposable test candidate, not a signed release or production-approved installer. It supersedes artifact `17453811376` / source `fb829a5a`.
 
 The digest is GitHub's artifact archive digest, not an individual executable checksum. Verify the included `SHA256SUMS` before running the binary. Obtain the candidate only through the linked GitHub Actions run; no local or chat-supplied binary is canonical.
 
@@ -159,12 +160,12 @@ file euryphos-setup-linux-amd64
 ./euryphos-setup-linux-amd64 -h
 ```
 
-Confirm the source SHA in BUILD-INFO.txt equals the immutable source SHA recorded for the selected candidate in the Alpha Test Plan (`fb829a5a1760c7d841981454899b30e2b79f3f39` for artifact 17453811376). Do not compare it to a later documentation-only PR head; do not substitute a moving-branch build. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This artifact is unsigned and is not a tagged release or production-approved installer.
+Confirm the source SHA in BUILD-INFO.txt equals the immutable source SHA recorded for the selected candidate in the Alpha Test Plan (`486fbd2bd96d8acdd409700833408a78cf036236` for artifact `17658446350`). Do not substitute the superseded `fb829a5a` candidate, a moving-branch build or an unverified binary. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This artifact is unsigned and is not a tagged release or production-approved installer.
 
 For a local build, pin the exact reviewed PR commit. Do not use a moving branch or omit the linker pin:
 
 ```bash
-SOURCE_SHA="fb829a5a1760c7d841981454899b30e2b79f3f39" # exact alpha candidate source pin
+SOURCE_SHA="486fbd2bd96d8acdd409700833408a78cf036236" # exact alpha candidate source pin
 git clone https://github.com/gitarman94/Euryphos.git
 cd Euryphos
 git checkout --detach "$SOURCE_SHA"
@@ -498,7 +499,7 @@ Current state:
 - PR #190 is merged to `main` as `b01436660bb398701aef135eeb3dd0265e383f25`; its numeric NATS/Master listener-port collision regression passed exact-head CI.
 - PR #192 is merged into `main` as `ac9dc419aca4eb577fabba177a8d456b46a95dcc`; its installer/source checkpoint is `fb829a5a1760c7d841981454899b30e2b79f3f39`.
 - Installer source-head push [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live NATS [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) passed.
-- Exact-source Setup test candidate: PR workflow [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), artifact [17453811376](https://github.com/gitarman94/Euryphos/actions/runs/50835907829/artifacts/17453811376). It is source-pinned to `fb829a5a1760c7d841981454899b30e2b79f3f39`; archive digest and internal checksum instructions are recorded above.
+- Exact-source Setup test candidate: current-main workflow [#51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327), artifact [17658446350](https://github.com/gitarman94/Euryphos/actions/runs/51321058327/artifacts/17658446350). It is source-pinned to `486fbd2bd96d8acdd409700833408a78cf036236`; archive digest and internal checksum instructions are recorded above.
 - The controlled owner sequence is in [docs/ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md). First target is one full Debian 13 systemd VM or bare-metal host with Master + local SQLite + mandatory co-located NATS, no separate Agent.
 
 **Alpha execution order:**
@@ -523,8 +524,8 @@ Current state:
 
 | Gate | Required evidence | Status | Reviewer / evidence reference |
 |---|---|---|---|
-| Source-pinned Setup candidate | Exact source pin, clean build, internal checksums, formats, Linux help | **PASS — UNSIGNED ALPHA CANDIDATE** | PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), artifact [17453811376](https://github.com/gitarman94/Euryphos/actions/runs/50835907829/artifacts/17453811376); source `fb829a5`; archive digest `sha256:b8b8d9e61b302f22e84f5f0b6c2dd093bd7cce6bd540f145c5d42cb2066582cc`. |
-| Installer source-head automation | Go/vet, supply chain, hybrid/composite SSH, minimal-image matrix, Debian 13/systemd, Setup-over-SSH and SSH-loss recovery | **PASS — HOSTED CI** | Push [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), NATS [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796). |
+| Source-pinned Setup candidate | Exact current-main source pin, clean build, internal checksums, formats, Linux help | **PASS — UNSIGNED ALPHA CANDIDATE** | Push [#51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327), artifact [17658446350](https://github.com/gitarman94/Euryphos/actions/runs/51321058327/artifacts/17658446350); source `486fbd2`; ZIP digest `sha256:0d455650bf98f935945bdbdcf84b68db9b37cccd8737054e613055a5ac06ad4d`. |
+| Installer source-head automation | Go/vet, supply-chain, Setup browser trust lifecycle, hybrid/composite SSH, seven minimal-image prerequisites, Debian 13/systemd installer integration | **PASS — HOSTED CI ONLY** | Current-main push [#51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327), paired NATS [#51321058588](https://github.com/gitarman94/Euryphos/actions/runs/51321058588). This does not replace owner workstation or full-VM qualification. |
 | Owner workstation alpha | Browser trust import/removal, fingerprint, Setup restart/reconnect | **PENDING — ALPHA** | Owner test; record results. |
 | Full Debian 13/systemd Server | Full-system VM/bare metal, SELinux Enforcing, activation/failure/rollback/interruption and reboot/recovery | **PENDING — ISSUE #22** | Hosted container CI is not a substitute. |
 | Independent review and production runbook approval | Review #190 then #192; approve exact source/runbook for production use | **DEFERRED UNTIL AFTER ALPHA** | No independent review submitted. |
