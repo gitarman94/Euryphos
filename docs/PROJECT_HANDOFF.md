@@ -1,6 +1,6 @@
 # Euryphos — Continuation Handoff
 
-**Snapshot:** 2026-12-23 (after Server documentation PR #199 merge; Server PR #201 active-session expiry work in progress). Read [AGENTS.md](../AGENTS.md) and the
+**Snapshot:** 2026-12-23 (after Server documentation PR #199 merge; Server PR #201 certificate-expiry increment passes exact-head CI and awaits independent review). Read [AGENTS.md](../AGENTS.md) and the
 [Implementation Backlog](IMPLEMENTATION_BACKLOG.md) before continuing. Live
 GitHub branches, PRs, issues and exact-head checks are authoritative.
 
@@ -135,9 +135,13 @@ The merges do **not** complete Server issue [#107](https://github.com/gitarman94
 
 Server [PR #201](https://github.com/gitarman94/Euryphos/pull/201) is a draft source increment: certificate-authenticated NATS user JWTs expire no later than the earliest `NotAfter` in the verified client certificate chain, bounded by the existing configured JWT lifetime. Bootstrap-token sessions are unchanged. Regression tests cover both Agent/device and Master certificate identities and the certificate-less bootstrap boundary. The PR does not claim immediate disconnect on a still-valid certificate newly added to the CRL, and it does not implement the unapproved numeric freshness deadline.
 
-NATS Server 2.15.3 has a server-directed KICK request at `$SYS.REQ.SERVER.<server-id>.KICK` with a connection ID payload. Its authenticated connection-inventory response can include session tags but also includes live client JWTs. The current Euryphos config has no NATS system account and the dedicated `EURYPHOS_AUTH` responder is not granted broker-control permissions. No config privilege expansion or KICK implementation has been committed. A secure follow-up must prove a narrow system-account/control identity, account for the JWT data exposed by inventory queries, and establish complete active-session coverage across all NATS nodes before the source can claim immediate revocation enforcement.
+Exact PR head `22b8da3097f2ce17b139ade2b3b76cbe2bdd4309` passed both [push workflow #51360783556](https://github.com/gitarman94/Euryphos/actions/runs/51360783556) and [pull-request workflow #51360790231](https://github.com/gitarman94/Euryphos/actions/runs/51360790231). Both completed successfully: Go tests/vet, supply-chain/SBOM/license/vulnerability checks, Server and PKI-helper builds, Linux release packaging, Setup source build/cross-compilation, ML-DSA TLS/Chromium trust lifecycle, OpenSSH 10.6p1 hybrid/composite SSH interoperability, supported platform prerequisite checks, and Debian 13/systemd disposable integration covering first install/ready gate, actual Setup-over-SSH and injected SSH-loss/read-only recovery. This is not the owner workstation trust import/removal/restart check or full owner-host #22 acceptance.
 
-The exact-head PR #201 Go, supply-chain, hybrid-SSH and Debian 13/systemd CI checks are being revalidated after scope cleanup and documentation updates. Earlier success on a superseded head is not final acceptance. PR #201 remains draft pending current-head validation and review.
+NATS Server 2.15.3 exposes server-directed KICK at `$SYS.REQ.SERVER.<server-id>.KICK` with a connection ID payload. Euryphos pins `github.com/nats-io/jwt/v2 v2.8.3`; the signed auth-callout request contains `server_id.id` and `client_info.id` (`uint64`). An authorizer can therefore observe the exact broker node and connection ID when a certificate-backed session is authorized. A future certificate-to-session registry could store these IDs and avoid a broad `CONNZ` inventory request for connections it tracks. The design still needs protected/durable and bounded registry storage, stale-entry cleanup, reconciliation of sessions already connected before registry activation and across Server restart, coverage across all NATS nodes, and narrowly scoped system-account permission to issue KICK requests.
+
+Authenticated `CONNZ` details can expose live client JWTs along with connection data. Treat it as a sensitive fallback, not a default inventory path. The current Euryphos config still has no NATS system account and the dedicated `EURYPHOS_AUTH` responder has no broker-control permission. No configuration privilege expansion or KICK runtime implementation has been committed.
+
+PR #201 remains draft pending independent source review. #107 remains open for immediate confirmed-CRL-revocation session termination, any subsequently approved freshness deadline, complete consumer/reconnect tests, and owner-host qualification.
 
 ### Current implementation PRs and review order
 
