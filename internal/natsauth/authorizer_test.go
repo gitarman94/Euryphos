@@ -502,11 +502,18 @@ func testKeys(t *testing.T) (nkeys.KeyPair, nkeys.KeyPair, nkeys.KeyPair, string
 	return issuer, server, user, issuerPublic
 }
 
-func testAuthorizer(t *testing.T, issuer, server nkeys.KeyPair, bootstrap BootstrapAuthenticator, device DeviceAuthenticator) *Authorizer {
+func testAuthorizer(t *testing.T, issuer, server nkeys.KeyPair, bootstrap BootstrapAuthenticator, device DeviceAuthenticator, handlers ...CertificateSessionHandler) *Authorizer {
 	t.Helper()
 	serverPublic, err := server.PublicKey()
 	if err != nil {
 		t.Fatal(err)
+	}
+	handler := CertificateSessionHandler(func(context.Context, CertificateSession) error { return nil })
+	if len(handlers) > 1 {
+		t.Fatal("test authorizer accepts at most one certificate-session handler")
+	}
+	if len(handlers) == 1 {
+		handler = handlers[0]
 	}
 	authorizer, err := New(Config{
 		Issuer: issuer,
@@ -516,6 +523,7 @@ func testAuthorizer(t *testing.T, issuer, server nkeys.KeyPair, bootstrap Bootst
 		MasterAuthenticator: func(context.Context, []*x509.Certificate) error {
 			return context.DeadlineExceeded
 		},
+		OnCertificateAuthorized: handler,
 		JWTLifetime: 10 * time.Minute,
 	})
 	if err != nil {
@@ -546,6 +554,7 @@ func authorizeTestRequestRaw(t *testing.T, authorizer *Authorizer, server, user 
 	request := jwt.NewAuthorizationRequestClaims(issuerPublic)
 	request.Audience = AuthorizationRequestAudience
 	request.UserNkey = userPublic
+	request.ClientInformation.ID = 12345
 	request.Server = jwt.ServerID{ID: serverPublic}
 	request.Expires = time.Now().Add(30 * time.Second).Unix()
 	request.ClientInformation.Name = testInboxPrefix
@@ -705,4 +714,104 @@ func equalStrings(left, right []string) bool {
 
 func contains(value, part string) bool {
 	return strings.Contains(value, part)
+}
+
+
+func TestDeviceAuthorizationRegistersExactCertificateSessionBeforeGrant(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	var registered CertificateSession
+	calls := 0
+	authorizer := testAuthorizer(t, issuer, server,
+		func(context.Context, string) error {
+			t.Fatal("device flow must not use bootstrap authentication")
+			return nil
+		},
+		func(context.Context, []*x509.Certificate) (string, error) { return testDeviceID, nil },
+		func(ctx context.Context, session CertificateSession) error {
+			calls++
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			registered = session
+			return session.Validate()
+		},
+	)
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.TLS = testVerifiedChain(t)
+	})
+	response, claims := decodeTestResponse(t, responseToken)
+	if response.Error != "" || claims == nil {
+		t.Fatalf("certificate-authenticated device request was denied: %s", response.Error)
+	}
+	if calls != 1 {
+		t.Fatalf("certificate-session registration calls = %d, want 1", calls)
+	}
+	if registered.BrokerServerID == "" || registered.ConnectionID != 12345 ||
+		registered.ClientName != testInboxPrefix || registered.IdentityType != CertificateIdentityDevice ||
+		registered.IdentityID != testDeviceID {
+		t.Fatalf("registered session lost broker/client/device binding: %#v", registered)
+	}
+	if registered.UserJWTExpiresAt.After(registered.CertificateNotAfter.Add(-time.Second)) {
+		t.Fatal("registered JWT expiry exceeds the NATS timer-adjusted certificate boundary")
+	}
+	if !claims.Tags.Contains(registered.SessionTag) {
+		t.Fatalf("signed user JWT does not carry the registered session tag %q", registered.SessionTag)
+	}
+}
+
+func TestCertificateSessionRegistrationFailureDeniesBrokerAuthorization(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	wantErr := errors.New("durable registry unavailable")
+	calls := 0
+	authorizer := testAuthorizer(t, issuer, server,
+		func(context.Context, string) error {
+			t.Fatal("device flow must not use bootstrap authentication")
+			return nil
+		},
+		func(context.Context, []*x509.Certificate) (string, error) { return testDeviceID, nil },
+		func(context.Context, CertificateSession) error {
+			calls++
+			return wantErr
+		},
+	)
+	_, err := authorizeTestRequestRaw(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.TLS = testVerifiedChain(t)
+	})
+	if err == nil || !strings.Contains(err.Error(), wantErr.Error()) {
+		t.Fatalf("authorization error = %v, want durable registry failure", err)
+	}
+	if calls != 1 {
+		t.Fatalf("certificate-session registration calls = %d, want 1", calls)
+	}
+}
+
+func TestBootstrapAuthorizationDoesNotCreateCertificateSession(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	calls := 0
+	authorizer := testAuthorizer(t, issuer, server,
+		func(context.Context, string) error { return nil },
+		func(context.Context, []*x509.Certificate) (string, error) {
+			t.Fatal("bootstrap flow must not call device authentication")
+			return "", nil
+		},
+		func(context.Context, CertificateSession) error {
+			calls++
+			return nil
+		},
+	)
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ClientInformation.Name = testInboxPrefix
+		request.ConnectOptions.Name = testInboxPrefix
+		request.ClientInformation.User = BootstrapUsername
+		request.ConnectOptions.Username = BootstrapUsername
+		request.ConnectOptions.Password = "Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1"
+		request.TLS = &jwt.ClientTLS{Version: "TLSv1.3"}
+	})
+	response, _ := decodeTestResponse(t, responseToken)
+	if response.Error != "" {
+		t.Fatalf("valid bootstrap request was denied: %s", response.Error)
+	}
+	if calls != 0 {
+		t.Fatalf("bootstrap invoked certificate-session registration %d times", calls)
+	}
 }
