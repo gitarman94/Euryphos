@@ -191,3 +191,21 @@ func deleteNATSAuthenticatedSession(ctx context.Context, db *sql.DB, brokerServe
 	}
 	return nil
 }
+
+
+func deleteNATSAuthenticatedSessionsFromOtherBrokerGenerations(ctx context.Context, db *sql.DB, currentBrokerServerID string) error {
+	if ctx == nil || db == nil || currentBrokerServerID == "" {
+		return errors.New("NATS broker-generation cleanup requires context, database, and current broker ID")
+	}
+	result, err := db.ExecContext(ctx,
+		"DELETE FROM nats_authenticated_sessions WHERE broker_server_id<>?",
+		currentBrokerServerID,
+	)
+	if err != nil {
+		return fmt.Errorf("delete NATS sessions from previous broker process generations: %w", err)
+	}
+	if _, err := result.RowsAffected(); err != nil {
+		return fmt.Errorf("verify previous broker-generation session cleanup: %w", err)
+	}
+	return nil
+}
