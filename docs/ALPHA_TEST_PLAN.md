@@ -65,6 +65,48 @@ See the [installer operator runbook](INSTALLER_OPERATOR_RUNBOOK.md) for workstat
 
 ## Alpha execution sequence
 
+### Execution record and exact-source preflight
+
+This checklist is for the owner on disposable hosts, not authorization for this coding workstation to install, reboot or alter trust. Record each row as **PASS / FAIL / BLOCKED / NOT RUN**, with timestamp, executor, exact command/UI action and redacted evidence filename. No row starts as passed. Stop on a failure or unavailable prerequisite; do not convert a skipped test into acceptance.
+
+**Order:** actual owner workstation trust/restart acceptance → full Server #22 acceptance (including failures and reboot) → one separate Linux Agent → five separate Linux Agents under #53. Activation/readiness alone is not #22 acceptance. Independent source review and production runbook approval remain post-alpha gates. The runbook approval register is unchanged.
+
+1. Download artifact **17453811376** from run **50835907829** using its linked GitHub artifact page. If unavailable/expired, stop for an owner-approved exact-source replacement; do not substitute a historical or moving-branch candidate. If downloading the original ZIP, compare its SHA-256 to `b8b8d9e61b302f22e84f5f0b6c2dd093bd7cce6bd540f145c5d42cb2066582cc` before extraction. A client that repackages files may produce a different ZIP: do not call that archive-digest verified.
+2. In the extracted candidate directory on the Linux amd64 workstation:
+
+   ```bash
+   set -euo pipefail
+   cat BUILD-INFO.txt
+   grep -Fq 'fb829a5a1760c7d841981454899b30e2b79f3f39' BUILD-INFO.txt
+   sha256sum --check SHA256SUMS
+   file euryphos-setup-linux-amd64
+   chmod u+x euryphos-setup-linux-amd64
+   ./euryphos-setup-linux-amd64 -h
+   sha256sum euryphos-setup-linux-amd64 BUILD-INFO.txt SHA256SUMS
+   ```
+
+   Require ELF x86-64, exact installer source pin above and all manifest entries passing. GitHub artifact uploads do not preserve executable permission; restore it only after checksum verification, before invoking the binary. Retain metadata/hashes; no Windows/macOS native qualification is implied. The source-built target may have a different binary hash; record it separately with the source pin/installer digest from the reviewed Setup plan and protected manifest.
+3. Fill the host record before execution: workstation OS/browser/OpenSSH versions; target image/kernel/architecture and console/snapshot ID; Server management IPv4/port; NATS local ingress IPv4, exclusive A record and exact DNS/IP/SPIFFE SANs; firewall rules; operator account and independently verified composite SSH host fingerprint. Linux baseline is 2 vCPU/2 GiB RAM/10 GB disk/5 GB free. Run target `cat /etc/os-release`, `uname -a`, `systemctl --version`, `getenforce`, `ip -4 address`, `df -h`, `free -h`, `ss -ltnp`, `ssh -V`, `sudo -n true` and `sudo sshd -T`. Require full Debian 13/systemd, SELinux **Enforcing**, OpenSSH 10.6+ effective hybrid/composite policy and snapshot/console recovery. Do not install packages or change sshd until the owner follows runbook §3 with a rollback plan.
+4. Verify package/GitHub/Go proxy/checksum access, with checksum verification enabled. Inspect existing Euryphos state only through Setup clean-target scan. Any prior/partial footprint or ambiguous scan blocks installation; never purge it to make preflight pass.
+
+| ID / owner | Execute using the unchanged runbook | Required evidence / successor |
+|---|---|---|
+| W1 — workstation owner | §4 and **Owner-workstation profile acceptance**: start candidate, verify loopback listener and new public-root DER fingerprint; actual profile rejects before import, accepts after exact import, rejects after removal; normal/forced exit PEM cleanup; a restarted Setup uses a newly verified root. Never bypass certificate warnings. | OS/browser/binary/source/fingerprint and trust lifecycle record. |
+| W2 — workstation owner | §5.2/owner restart case: interrupt at the documented initial-CRL transaction boundary on the disposable target; restart as same user; reconnect only to same host/port/account/fingerprint; read-only inspection, fresh proof rotation, no bearer persistence or consumed-plan replay. | Redacted operation ID, before/after receipt, restart/reconnect result; keep raw private journal local. W1/W2 acceptance permits S1, not Agents. |
+
+The separate [W2 interruption procedure review draft](W2-REVIEW-DRAFT.md) is **not approved and has not been executed**. It does not change the runbook approval register. The owner and an independent maintainer must approve the exact observer, process identity, synchronization boundary and stop/restart method before W2 begins.
+| S1 — host owner, #22 | §§5–6.6: clean target, approve exact pinned-source/digest plan, install once; verify staged NATS, protected manifest/service identities, initial signed CRL #1 and SELinux labels. First-admin remains blocked before readiness. Confirm NATS fingerprint, then Master/server fingerprints and authorized ACL probe, then readiness and first login. | Plan/manifest public metadata, account/mode/label observations, activation/readiness/first-admin receipts; no keys/env secrets. |
+| S2 — host owner, #22 | §6.7 **every failure row**: unavailable NATS, wrong fingerprints, rejected mTLS/ACL probe, restart failure, actual Setup/SSH interruption and active-installer inspection refusal. Compare exact prior state with restored state or protected blocked pending state. Run malformed-journal case only in the isolated fixture; do not corrupt real journals. | One dated result per injection with service/readiness before/after and rollback evidence. Unsafe/unavailable injection stays NOT RUN and blocks acceptance. |
+| S3 — host owner, #22 | §6.7 valid pending-journal reboot, then separate successful-install actual reboot. Recheck services/SQLite integrity/CRL/certificates/admin/audit and SELinux Enforcing. `sudo systemctl status euryphos.service euryphos-nats.service --no-pager`; `sudo ss -ltnp`; `sudo ausearch -m AVC,USER_AVC -ts boot`. Inspect public certificate metadata and readiness through Setup; do not dump protected env, journal or DB contents into logs. | New boot ID, before/after state, integrity result and AVC review. #22 acceptance record must cover S1–S3, not just a successful install. |
+| A1 — endpoint owner, #53 | Only after #22 acceptance: resolve ingress A record from a separate disposable Linux host, prove TCP4/443 routing, exact SAN/trust/hybrid profile, NATS-only bootstrap, Server UUID/local key/per-device ACL, wrong credential/cross-device authorization negatives, presence/inventory/authorized Job/result, disconnect/restart/renewal/revocation/recovery. Never enable HTTPS or SSH on Agent as fallback. | Exact Agent provenance and network/lifecycle record. A1 acceptance permits A5. |
+| A5 — endpoint owner, #53 | Repeat for four more separate Linux hosts against the **same** broker. Confirm five unique identities, isolated work/results and reconnect/service-restart outcomes. | Per-device records and five-Agent smoke result; not capacity, Windows parity or HA acceptance. |
+
+**Agent provenance before A1:** no exact-source Agent installer artifact is selected by this plan. This is an explicit pre-execution dependency, not permission to install the scanner/runtime dirty trees. The owner must select a policy-accepted exact Agent SHA/package and retain checksum/build/workflow/license evidence. Agent main observed 2026-12-22 is `23658c320f33d19acd055c323b9b533d9aa73e99`; #86 remains supply-chain blocked. If building an owner-approved source candidate, use a clean detached checkout of its full SHA, run readonly tests/vet/build and `scripts/test-installer.sh`, record `go version -m`/SHA-256 of the actual binary and installer. Run the installer from that complete checkout so it cannot bootstrap moving `main`; do not use the runbook's development `curl | bash` example for exact-source qualification. Use `install --help` from that same source for supported options and hidden credential entry. Main still needs the legacy `--server-url` configuration, which is not an approved HTTP transport; #87 removes it. Do not mix installer options across sources or claim #173 closed.
+
+**Credential semantics:** the shared bootstrap credential is reusable under the current architecture, not an approved one-time token design. Record wrong-credential and cross-device certificate/proof rejection; do not assume that a second valid enrollment using the shared credential must fail. Scope/reuse/rotation/quotas remain owner decisions. No secrets in command arguments/history/evidence.
+
+**Evidence record:** store locally in a new private directory per run; redact before any separately authorized GitHub publication. Include artifact/run/source SHA, archive-versus-binary hashes, `BUILD-INFO`, host/snapshot/version/network metadata, each row's result, command/action/time, redacted log paths, public fingerprints, failure/recovery/reboot records and explicit missing/skip reason. Owner signs workstation acceptance, then records #22 acceptance, then #53 results; no automatic issue closure. Keep raw journals on their hosts, not in the evidence upload. Hash the redacted evidence set. A FAIL/BLOCKED/NOT RUN required row prevents its stage acceptance.
+
 ### Stage 1 — Install and qualify the single Server
 
 1. Snapshot the clean target. Confirm there is no prior release, protected configuration/data, Euryphos service or partial install. Stop if clean-target detection is ambiguous.
@@ -78,7 +120,7 @@ See the [installer operator runbook](INSTALLER_OPERATOR_RUNBOOK.md) for workstat
 
 ### Stage 2 — Connect remote Agents to that same NATS service
 
-Run this only after Stage 1's Server activation and readiness succeed.
+Run this only after the complete #22 Server host acceptance (S1–S3 above), not merely activation/readiness, is recorded.
 
 1. From a separate disposable endpoint, resolve the NATS Agent-facing DNS name and verify it reaches the selected Server ingress. Confirm TCP4/443 connectivity through the actual LAN/VPN/cloud routing and firewall path.
 2. Install one Agent using the approved NATS-only bootstrap path. Supply the NATS WSS URL, dedicated broker CA, deployment identity, broker SPIFFE identity and the deployment bootstrap credential using the documented protected/interactive path. Do not supply SSH credentials to Agents.
