@@ -510,6 +510,7 @@ func (s *Server) startNATSAuthCalloutWithIssuer(issuer, encryptionKey nkeys.KeyP
 		},
 		DeviceAuthenticator: s.authenticateNATSDevice,
 		MasterAuthenticator: s.authenticateNATSMaster,
+		OnCertificateAuthorized: s.registerNATSAuthenticatedSession,
 	})
 	if err != nil {
 		issuer.Wipe()
