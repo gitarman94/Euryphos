@@ -3,8 +3,16 @@ name: Exact-source paired CRL consumer diagnostics
 on:
   push:
     branches:
-      - fix/crl-consumer-regressions-20261222
-      - fix/crl-write-serialization-20261222
+      - main
+    paths:
+      - '.github/workflows/crl-consumers.yml'
+      - 'cmd/euryphos-server/nats_*.go'
+      - 'cmd/euryphos-server/device_mtls*.go'
+      - 'internal/natsclient/**'
+      - 'internal/pki/**'
+      - 'scripts/diagnostics/**'
+      - 'go.mod'
+      - 'go.sum'
 
 permissions:
   contents: read
@@ -31,14 +39,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: gitarman94/Euryphos-Agent
-          ref: 36be92b7a42921eb3aa1e2a230e53aaaf18a06af
+          ref: e40ecf90b2b3db5c8f85777b77c147ce6eea3b5d
           path: agent-source
           persist-credentials: false
       - name: Repeat CRL consumers, suites, vet and pinned-NATS pair
         shell: bash
         env:
           EURYPHOS_CANDIDATE_SOURCE: ${{ github.workspace }}/agent-source
-          EURYPHOS_CANDIDATE_SHA: 36be92b7a42921eb3aa1e2a230e53aaaf18a06af
+          EURYPHOS_CANDIDATE_SHA: e40ecf90b2b3db5c8f85777b77c147ce6eea3b5d
         run: bash scripts/diagnostics/crl-consumers.sh
       - name: Retain source hashes, command exits, skips and test candidate
         if: always()
