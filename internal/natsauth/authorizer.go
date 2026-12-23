@@ -67,9 +67,6 @@ type Config struct {
 	Now         func() time.Time
 }
 
-// CertificateSerialTagPrefix identifies the leaf certificate that authenticated a NATS user session.
-const CertificateSerialTagPrefix = "euryphos:certificate-serial:"
-
 type Authorizer struct {
 	issuer              nkeys.KeyPair
 	expectedServerIDMu  sync.RWMutex
@@ -331,11 +328,6 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 	userClaims.Audience = "$G"
 	userJWTExpiry := now.Add(a.jwtLifetime).Unix()
 	if len(verifiedChain) > 0 {
-		leaf := verifiedChain[0]
-		if leaf == nil || leaf.SerialNumber == nil || leaf.SerialNumber.Sign() <= 0 {
-			return "", errors.New("verified client certificate chain contains an invalid leaf serial number")
-		}
-		userClaims.Tags.Add(CertificateSerialTagPrefix + leaf.SerialNumber.Text(16))
 		// NATS enforces a user JWT's expiry on an established connection and
 		// closes the socket when it expires. Do not let a certificate-backed
 		// session outlive any certificate in the TLS-verified identity chain.
