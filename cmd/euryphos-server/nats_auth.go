@@ -677,7 +677,7 @@ func (s *Server) stopNATSAuthCallout() {
 	}
 }
 
-func (s *Server) masterNATSMAuthStore() (*pki.ProtectedStore, error) {
+func (s *Server) masterNATSAuthStore() (*pki.ProtectedStore, error) {
 	if s != nil && s.natsAuthStoreLoader != nil {
 		return s.natsAuthStoreLoader()
 	}
