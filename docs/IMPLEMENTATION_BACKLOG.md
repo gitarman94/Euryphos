@@ -12,36 +12,31 @@ Every task must state: **Next action**, **Missing**, **Dependencies/owner**, **R
 
 ---
 
-## 0. ZIP-preserved changes — validate before integration
+## 0. First installer and Server product test — P0-A alpha
 
-**Next action:** Obtain an explicit owner license disposition for Agent PR [#97](https://github.com/gitarman94/Euryphos-Agent/pull/97)'s complete Go-module scan and independent reviews of the #90/#91 security/test changes before separately authorized integration. The current PR head is documentation-only commit `0a894cc157995ae300a247bc1c457bf6fe3d502f`, over code head `d133882c635eb4d3cc60307713d99116b85bc828`. No license policy or acceptance gate is changed.
+**Next action:** Run the current source-pinned Workstation Setup candidate through the owner workstation check (W1), then install Euryphos on one disposable full Debian 13/systemd Server and complete issue #22. The exact-source candidate is available from [current-main push run #51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327), artifact [#17658446350](https://github.com/gitarman94/Euryphos/actions/runs/51321058327/artifacts/17658446350). It pins Setup to source `486fbd2bd96d8acdd409700833408a78cf036236`; GitHub's artifact ZIP SHA-256 is `0d455650bf98f935945bdbdcf84b68db9b37cccd8737054e613055a5ac06ad4d`. The candidate is unsigned and for disposable alpha only.
 
-**Missing:** Agent #97 exact-head push [#51308350356](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51308350356) and PR [#51308362993](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51308362993) completed on code head `d133882c635eb4d3cc60307713d99116b85bc828`: both `validate` and `windows-process-tree` passed; `supply-chain` failed only at the strict Grant policy check after all scanner assertions passed. Syft discovered all 356 pinned Go modules and 356 unique Go PURLs; exact package name/version parity is 356/356. Root-only evidence was staged without recursive local/remote module-cache searches: 308 modules have one root evidence file, 43 have two, one has three and four have none. Syft reports 22 unique license expressions. Grant evaluated all 356 packages: 329 allowed, 27 denied, four unlicensed. Denials include ten MPL-2.0 packages, `howett.net/plist@v1.0.1` (BSD-2-Clause-Views), and additional unknown/LicenseRef or other denied expressions. The four unlicensed modules are `github.com/jinzhu/copier@v0.4.0`, `github.com/sorairolake/lzip-go@v0.3.8`, `github.com/vbauerster/cupwriter@v0.0.5` and `github.com/vbauerster/mpb/v8@v8.16.2`; their module IDs exactly match Syft's four `NOASSERTION` Go-module records. Govulncheck exited 0. Exact artifact [#17652775959](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51308350356/artifacts/17652775959) SHA-256: `ab631b5de79c109248fd064203d981a7f8d4083bffea06bb1419122945b6dde7`; downloaded bytes match GitHub's digest and the artifact's 356-row source map, SPDX, expected/discovered version lists and expected/discovered unlicensed-ID lists match. Owner disposition remains missing for all denials/unlicensed modules; do not infer unknown LicenseRefs or relax DEC-086. The original preservation register still lists 132 evidence files, nine tools/overlay records, 18 source snapshots, complete Windows handoff/manifest and sanitized archive as uncommitted gaps.
+**Missing:** Current-main Go/supply-chain, Setup browser-trust, hybrid/composite SSH, seven prerequisite-image and Debian 13/systemd container installer jobs passed in [run #51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327); paired NATS passed in [#51321058588](https://github.com/gitarman94/Euryphos/actions/runs/51321058588). These are CI/container results. No owner workstation trust lifecycle or full-system Debian 13 VM/bare-metal install, activation, failure recovery and actual reboot evidence has been recorded. The earlier artifact `17453811376` / source `fb829a5a` is superseded because main later corrected numeric NATS/Master listener-port validation.
 
-**Dependencies/owner:** The owner must provide an explicit license disposition for every denied or unlicensed module before the scanner gate can be accepted. Keep DEC-086 strict; do not filter module patterns, ignore packages, alter dependencies, infer unknown licenses or add exceptions. Agent #96 is a validation-only draft and not a replacement for #87/#90/#91 or external review. Retain #87/#90/#91/#93/#94 as source/evidence history and #97 as the scanner correction. Independent security review of #90 and test-maintainer review of #91 remain required. Server #196 / Agent #89 and stacked Server #197 implementation and exact-head validation are complete as candidate work; independent review of their CRL/authentication and protected-write behavior, plus the owner decisions under Server #107 on CRL freshness and established-session behavior, are still required before integration. Do not merge any candidate or bypass owner/reviewer gates.
+**Dependencies/owner:** Owner Linux amd64 workstation and disposable full Debian 13/systemd VM or bare-metal host with SELinux Enforcing, snapshot and console recovery. Use only the exact artifact above and its internal `SHA256SUMS`. Do not test on production. The Agent DEC-086 license disposition and independent source reviews are not prerequisites to the Server-only installer test; they apply at the later accepted-Agent-package and release/integration stages.
 
-**Relevant locations:** Agent [#87](https://github.com/gitarman94/Euryphos-Agent/pull/87), [#90](https://github.com/gitarman94/Euryphos-Agent/pull/90), [#91](https://github.com/gitarman94/Euryphos-Agent/pull/91), [#93](https://github.com/gitarman94/Euryphos-Agent/pull/93), [#94](https://github.com/gitarman94/Euryphos-Agent/pull/94), combined validation [#96](https://github.com/gitarman94/Euryphos-Agent/pull/96), SBOM correction [#97](https://github.com/gitarman94/Euryphos-Agent/pull/97); Server [#195](https://github.com/gitarman94/Euryphos/pull/195); [preservation gap register](reconciliation/2026-12-22/PRESERVATION-GAP-REGISTER.md).
+**Relevant locations:** [Alpha Test Plan](ALPHA_TEST_PLAN.md), [Installer Operator Runbook](INSTALLER_OPERATOR_RUNBOOK.md), [Server #22](https://github.com/gitarman94/Euryphos/issues/22), and the artifact/run links above.
 
-**Validation:**
-1. PR #97 exact-head Linux Go validation and Windows process-tree checks pass on tested code head `d133882c...`. The supply-chain job is red only because Grant enforces the denied/unlicensed findings; that failure is a policy result and must remain fatal.
-2. Verify all 356 source-map rows have exact Syft package name/version matches; root-only evidence staging is bounded to each module root; zero-evidence module IDs match Syft's `NOASSERTION` Go-module IDs; inspect Grant's full denied/unlicensed report and exit status. Retain artifact SHA-256 and govulncheck output.
-3. Combined Agent #96 at `ccd9533985433c5f95841610fe0e95ca3f3eb765` passed exact-head push/PR Go and actionlint checks, including full `go test ./...`, NATS-only source guard, pinned-NATS bootstrap, vet, Linux packaging, Windows/macOS cross-builds, native Windows DACL/state-key tests, process-tree, and heartbeat regression x100. Its original supply-chain green is not acceptable because its scan was empty; #97 supersedes that evidence only.
-4. Keep Windows TLS/CRL/mTLS skipped scenarios explicit; qualify them on an appropriate Windows runner/host before claiming full coverage. Record independent review of #90 security boundaries, #91 heartbeat behavior, #97 scanner source/evidence selection, and Server #196/#197 with Agent #89. Record the owner disposition for #107 CRL freshness and established-session semantics; test results do not decide that policy.
-5. Reconcile remaining raw preservation archive and exact source snapshots under the preservation-gap register.
+**Validation:** Follow Alpha Test Plan order W1 → full Server #22. Verify the original ZIP digest and internal hashes, run Setup's Linux help, check temporary browser-root fingerprint/import/removal and Setup restart/reconnect; then perform the actual Master + local SQLite + co-located NATS install, activation/readiness, negative/failure/rollback/interruption, SSH-loss/read-only recovery, service restart and actual reboot matrix. Keep NATS native TCP loopback-only and Agent WSS on the selected local IPv4/TCP 443. Do not begin Agent #53 until #22 is accepted.
 
-**Acceptance evidence:** Exact-head Go/Windows checks pass; the scan demonstrably covers all 356 pinned module/version pairs and all staged root-level license evidence; missing evidence and all policy denials remain fatal; DEC-086 receives an explicit approved disposition without policy weakening; original transfer evidence is preserved or remaining omissions are explicitly accepted; independent reviews of Agent #90/#91/#97 and Server #196/#197 plus Agent #89 are recorded; Server #107 owner CRL freshness/session semantics are documented. No merge, production/host qualification or release is implied by CI.
+**Acceptance evidence:** W1 records actual workstation/browser, source pin, trust import/removal and Setup restart/reconnect. #22 records exact VM/bare-metal image/source, SELinux Enforcing, complete install/activation/failure/recovery matrix and actual reboot. CI is not substituted for either host record.
 
-**Next:** After the Agent DEC-086 owner disposition and independent Agent #90/#91/#97 reviews, obtain independent review of the already-implemented Server #196 / Agent #89 CRL-consumer pair and stacked Server #197 protected-write changes; record the separate Server #107 owner decision on CRL freshness and established sessions. Only then consider separately authorized integration. Owner W1/W2 → Server #22 → Agent #53 remains a separate qualification sequence.
+**Next:** After #22 passes, resolve the Agent DEC-086 package gate and execute one separate-host Agent, then five separate Agents, under #53. Independent reviews remain post-alpha/pre-production gates, not prerequisites to W1 or #22.
 
 ---
 
-# 1. P0-A — Make the installer usable and qualify it
+# 1. P0-A — Run and qualify the installer/product alpha
 
-The remaining alpha work is owner workstation trust/restart → full Debian 13/systemd/SELinux-Enforcing Server #22 → one, then five separate Linux Agents #53 → independent source review → production runbook approval. Do not start #53 before complete #22 acceptance. Direct WSS implementation is integrated; this queue requests host qualification, not another broker. Follow the executable checklist in [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md). Publication, merges and policy/dependency changes need separate authorization.
+The required sequence is owner workstation trust/restart (W1) → full Debian 13/systemd/SELinux-Enforcing Server #22 → one, then five separate Linux Agents #53 → independent source review → production runbook approval. The exact-main Setup candidate and CI evidence are recorded in Task 0. Do not put Agent license findings or independent reviews ahead of W1/#22; those gate an accepted Agent package, candidate-source integration and later production use. Do not start #53 before complete #22 acceptance. Direct WSS implementation is integrated; this queue requests actual installer/product qualification, not another broker. Follow [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md).
 
 ## 1.1 Owner-workstation Setup trust and restart/reconnect
 
-**Next action:** Run Setup trust lifecycle on the actual owner workstation/browser with the source-pinned candidate.
+**Next action:** Run Setup trust lifecycle on the actual owner Linux amd64 workstation/browser with the exact-main candidate in Task 0 / [Alpha Test Plan](ALPHA_TEST_PLAN.md).
 
 **Missing:** No owner-workstation record exists. Headless Chromium CI does not prove the real browser/OS trust manager, local PEM cleanup, SSH agent or restart behavior.
 
@@ -57,7 +52,7 @@ The remaining alpha work is owner workstation trust/restart → full Debian 13/s
 
 ## 1.2 Full-system Server qualification — issue #22
 
-**Next action:** Execute the approved server-only runbook on one disposable **full Debian 13 systemd VM or bare-metal host** with SELinux Enforcing. This is the first owner test target: Master + local SQLite + mandatory co-located NATS, without a separate Agent. Containers, Proxmox LXC and isolated systemd fixtures are not substitutes.
+**Next action:** Immediately after W1, execute the approved server-only runbook using the Task 0 source-pinned candidate on one disposable **full Debian 13 systemd VM or bare-metal host** with SELinux Enforcing. This is the first owner test target: Master + local SQLite + mandatory co-located NATS, without a separate Agent. Containers, Proxmox LXC and isolated systemd fixtures are not substitutes.
 
 **Missing:** No full-system target evidence for installed service accounts/permissions, SELinux labels/AVCs, real listener/network behavior, persistent state across reboot and full transaction recovery.
 
@@ -87,7 +82,7 @@ The remaining alpha work is owner workstation trust/restart → full Debian 13/s
 
 **Missing:** Real full-system Server install/activation, external DNS/firewall/routing and separate-host Agent package/enrollment qualification. Existing live Server/Agent CI uses a loopback WSS fixture and does not prove the production interface path.
 
-**Dependencies/owner:** #22 accepted full-system Server evidence; direct WSS code from PR #192; DNS A record and firewall/routing; separate Agent test host(s); Agent installer/operator access.
+**Dependencies/owner:** #22 accepted full-system Server evidence; direct WSS code from PR #192; DNS A record and firewall/routing; separate Agent test host(s); Agent installer/operator access; an exact-source Agent package that passes the required DEC-086 license gate. Agent PR #97 corrects SBOM discovery but intentionally exposes 27 denied and four unlicensed modules; that disposition is required before accepting the Agent package for #53, not before Server W1/#22.
 
 **Validation:** Source-pinned standard install using current restricted shared bootstrap credential and hidden prompt; it is reusable, not an approved one-time design. Agent creates private key locally; Server assigns UUID/cert; outbound per-device NATS WSS/TLS TCP 443; per-device ACL; wrong bootstrap credential and copied/cross-device identity rejection; retry/duplicate/disconnect/restart/renewal/revocation recovery; no Agent SSH or HTTPS fallback. Proxmox LXC and AWS/Azure Debian VM results are separate target classes.
 
@@ -106,9 +101,9 @@ The remaining alpha work is owner workstation trust/restart → full Debian 13/s
 
 **Review scope:** #190 TLS 1.3/hybrid PQC enforcement, TLS consumer inventory, OpenSSH hybrid KEX/composite host-user signature restrictions and downgrade rejection, plus direct NATS WSS ingress identity/bind validation and numeric Master/NATS IP:port collision checks. #192 installer lock/mutation, package bootstrap, SSH host-key verification, source/installer digest pinning, privileged PKI proof custody/redemption, initial-CRL journal, restart/replay/tamper behavior, bearer framing/tmpfs storage, activation/rollback, active-installer inspection/recovery and clean-source Setup build provenance.
 
-**Dependencies/owner:** Independent Server maintainer with repository access; owner must arrange review before release/production use. Do not invent a reviewer.
+**Dependencies/owner:** Independent Server maintainer with repository access; owner must arrange review after the first alpha feedback cycle and before release/production use. This review does not block W1 or #22. Do not invent a reviewer.
 
-**Relevant locations:** Merged #190/#192 source, [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md), [INSTALLER_OPERATOR_RUNBOOK.md](INSTALLER_OPERATOR_RUNBOOK.md) and source/candidate evidence in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). Existing docs PR #195 owns the host-task ordering/continuation refresh; reconcile these local additions there before future publication.
+**Relevant locations:** Merged #190/#192 source; Agent [#90](https://github.com/gitarman94/Euryphos-Agent/pull/90), [#91](https://github.com/gitarman94/Euryphos-Agent/pull/91), [#97](https://github.com/gitarman94/Euryphos-Agent/pull/97); Server [#196](https://github.com/gitarman94/Euryphos/pull/196), [#197](https://github.com/gitarman94/Euryphos/pull/197); [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md), [INSTALLER_OPERATOR_RUNBOOK.md](INSTALLER_OPERATOR_RUNBOOK.md) and [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). The Task 0 / W1 → #22 → #53 sequence is now canonical on main; do not reopen #195 or move independent review ahead of initial alpha.
 
 **Validation:** Review exact merged source and retained tests/vet, builds, clean-source Setup, supply-chain, hybrid/composite SSH, installer locking, Debian 13/systemd install/readiness and SSH-loss/recovery evidence. Revalidate any changed source; hosted CI/container results cannot qualify the owner workstation or full-system host.
 
@@ -187,57 +182,46 @@ The remaining alpha work is owner workstation trust/restart → full Debian 13/s
 
 **Following task:** Reconcile trust inventory #183 and qualify the accepted pair on hosts; #173 stays open until acceptance.
 
-## 2.4 CRL freshness and established-session policy — issue #107
+## 2.4 CRL freshness and established-session enforcement — issue #107
 
-**Next action:** Obtain independent review in dependency order: Server #196 / Agent #89, then rebased Server #197, before separately authorized integration. Obtain explicit owner decisions on CRL freshness and established-session behavior, and complete owner-host acceptance. #196 full Go/Setup validation passed; #197 exact-head PR Go workflow, live NATS integration, and native paired CRL diagnostic all passed on head `18ea6f7a35d1407c2660f23fcd093d39d6a755fc`. The corresponding #197 push Go workflow [#51313460040](https://github.com/gitarman94/Euryphos/actions/runs/51313460040) has now passed all jobs, including its final disposable Debian 13/systemd SSH-loss/read-only recovery qualification. Do not merge drafts or infer integration approval from native tests.
+**Next action:** Complete the source/test consumer matrix and implement/verify the already owner-confirmed session behavior across each applicable Server and Agent trust boundary. Keep the numeric Server-side freshness maximum and refresh cadence out of code until the owner explicitly approves the values.
 
-**Missing:** Independent security review/authorized integration of #196/#197, owner-host acceptance, and exact CRL freshness/established-session policy. The #196 production disk-backed Master authenticator coverage remains in the stack and passes on both exact paired native runs. The rebased #197 exact native run [#51313459846](https://github.com/gitarman94/Euryphos/actions/runs/51313459846) passed on head `18ea6f7a35d1407c2660f23fcd093d39d6a755fc`: six protected-store tests x10, production `authenticateNATSMaster` test x10, Master/device/Agent CRL consumers x10, focused/full Server/Agent suites, both vets, pinned NATS 2.15.3 Agent/Server live tests, source integrity, explicit `RevokedMasterNewSession` PASS, and no skips in targeted CRL/live logs. Artifact [#17654292286](https://github.com/gitarman94/Euryphos/actions/runs/51313459846/artifacts/17654292286) SHA-256 `e457c91563e1f4f09bde51bbff3ee32b051f25e52e026f821407a6fc38221987`; 114/114 EVIDENCE.sha256 entries verify. The first rebase diagnostic failed only in its final grep expression, after all commands passed; it is superseded by the fixed-string assertion at the current head. The broader Go push [#51313460040](https://github.com/gitarman94/Euryphos/actions/runs/51313460040) and PR [#51313469867](https://github.com/gitarman94/Euryphos/actions/runs/51313469867) are still running Setup/SSH and workstation qualification jobs. Source publication is not acceptance. Do not invent a 24-hour cutoff or equate retrieval failure with revocation.
+**Owner-confirmed behavior — do not re-ask or reinterpret:**
+- A valid, signature-verified CRL that lists the certificate serial confirms revocation: immediately terminate every active session authenticated by that certificate and deny new authentication/reconnection.
+- An expired certificate is immediately untrusted: terminate active sessions and deny reconnection, audited separately from CRL-confirmed revocation.
+- When the configured maximum age of successfully verified revocation information is exceeded, disconnect active sessions and deny new connections until current valid revocation information is obtained and verified.
+- CRL retrieval/validation failure is not proof of revocation. Emit structured warning/audit state; do not relabel the certificate as revoked.
+- The proposed 24-hour maximum / 15-minute refresh interval was not approved. The blanket 24-hour Agent-side cutoff was expressly rejected because it can strand long-offline devices. Preserve the independent restricted recovery path required by #182.
 
-**Dependencies/owner:** Server/Agent maintainers may port existing approved fail-closed tests/serialization independently. Independent review and separately authorized integration required; owner/security decision and #183 inventory precede policy implementation. Reuse approved native CI for changed source.
+**Missing:** Numeric Server-side maximum CRL age and refresh cadence are still unapproved. Implementation/testing of active-session termination for confirmed revocation, certificate expiry and the approved freshness deadline must be demonstrated at every applicable consumer; the current `RevokedMasterNewSession` test demonstrates denial of a new Master session only. Finish the consumer/source/test matrix and the disposable full Debian 13/systemd CRL lifecycle qualification.
 
-**Relevant locations:** Server `internal/pki/protected_crl_linux{,_test}.go`, `nats_auth.go`, `nats_crl_test.go`, `nats_pki_test.go`, `nats_e2e_test.go`, `internal/natsclient/{client,crl}_test.go`; Agent `nats_crl_test.go`; #196/Agent #89, stacked #197, source-reference #170/#181/#78 and downstream #194/#87.
+**Dependencies/owner:** The owner is only needed for the numeric Server-side freshness maximum and refresh cadence. The semantics above are already owner-confirmed in the 2026-12-11 clarification on #107. Independent source review and separately authorized integration remain distinct from the first W1/#22 installer alpha. The disposable CRL qualification is post-implementation and on a disposable full-system host; do not run it on production.
 
-**Validation:** #196 exact native diagnostic [#51310903371](https://github.com/gitarman94/Euryphos/actions/runs/51310903371) passed on Server `9802c0fc...` with Agent #89 pinned; full Server/Agent suites, vets, live NATS and production disk-backed Master auth test x10 passed. The broader #196 Go/Setup workflow [#51310903330](https://github.com/gitarman94/Euryphos/actions/runs/51310903330) also passed. Rebasing #197 onto that exact dependency produced head `18ea6f7a35d1407c2660f23fcd093d39d6a755fc`. Native diagnostic [#51313459846](https://github.com/gitarman94/Euryphos/actions/runs/51313459846) passed: six protected-store tests x10 via `go test ./internal/pki -run 'TestProtectedStore.*CRL' -count=10 -timeout=5m`, production `authenticateNATSMaster` x10, Master/device/Agent CRL consumers x10, both focused/full suites and vets, source integrity, pinned NATS 2.15.3 live Agent/Server lifecycle, explicit `RevokedMasterNewSession` PASS and no skips in targeted CRL/live logs. Artifact #17654292286 SHA-256 `e457c91563e1f4f09bde51bbff3ee32b051f25e52e026f821407a6fc38221987`; 114/114 EVIDENCE.sha256 entries verify. Rebased #197 PR Go workflow [#51313469867](https://github.com/gitarman94/Euryphos/actions/runs/51313469867) passed all jobs, including Go validation, supply-chain, OpenSSH hybrid/composite interoperability, distro prerequisite matrix, and Debian 13/systemd production Setup-over-SSH qualification; live NATS PR integration [#51313469687](https://github.com/gitarman94/Euryphos/actions/runs/51313469687) passed. The corresponding push Go workflow [#51313460040](https://github.com/gitarman94/Euryphos/actions/runs/51313460040) passed all jobs, including validate, supply-chain, OpenSSH interop, the distro prerequisite matrix, and production Debian 13/systemd install, actual Setup-over-hybrid/composite SSH and SSH-loss/read-only recovery. Preserve receipt/restart tests; revalidate any changed exact pair.
+**Relevant locations:** Server `internal/pki/protected_crl_linux{,_test}.go`, `nats_auth.go`, `nats_crl_test.go`, `nats_pki_test.go`, `nats_e2e_test.go`, `internal/natsclient/{client,crl}_test.go`; Agent broker TLS/CRL consumer paths; Server #107, #196, #197 and Agent #89. The latest synchronized candidates are Server #196 `3a108b4438c028d02000d018f640f26883fc894c` and stacked #197 `acbca50487986546bc8af88318723d16660e0673`.
 
-**Validation after decision:** Injected-clock boundary tests; fresh/stale/expired/unavailable/malformed/new CRL cases; active-session termination/reconnect; restart/reboot/recovery.
+**Validation:** Existing synchronized #196 PR/push Go, native paired CRL and NATS runs passed (#51320176448, #51320166327, #51320166313, #51320176475). Synchronized #197 PR/push Go, native paired CRL and NATS runs passed (#51320259751, #51320251865, #51320252099, #51320259632). The native #197 regression explicitly proves a revoked Master is denied on a new session. Add/verify active-connection termination and reconnection tests for the owner-confirmed cases; use injected clocks for the numeric freshness boundary after its value is approved. Then run replacement race/durability, distribution, restart, interruption, reboot and recovery against a disposable Debian 13/systemd target.
 
-**Acceptance evidence:** Owner decision, cross-repository tests, live NATS tests and disposable-host results.
+**Acceptance evidence:** Consumer-by-consumer source/test inventory; active-session termination and new-session denial at applicable boundaries; exact owner approval for the numeric Server freshness settings; synchronized paired tests; and full disposable-host CRL lifecycle evidence. Do not count a new-session negative alone as proof of established-session termination.
 
-**Following task:** Implement approved policy boundaries, then #182 recovery/session integration and Gate 0 evidence.
+**Following task:** Coordinate the recovery interaction under #182; keep Gate 0/host qualification separate. No CRL age or session policy is a prerequisite to beginning the already-approved W1/#22 installer alpha.
 
 ## 2.5 Certificate Recovery Safe Mode — issue #182
 
-**Next action:** Complete protocol/threat-model design before implementing the recovery channel.
+**Next action:** Complete the recovery protocol/threat-model before implementing the recovery channel. The high-level behavior below is already owner-approved; only the mechanism and detailed authorization contract remain open.
 
-**Missing decisions:** Independent recovery credential; OS/hardware protection/fallback; rotation/revocation/emergency recovery; fixed permitted recovery actions; disabled/quarantined behavior; stale-CRL reporting; server freshness/session behavior coordinated with #107.
+**Approved behavior:** A revoked/expired Agent loses normal management authority but must not be permanently orphaned. It remains visible in inventory and enters persistent Recovery Mode; the recovery channel is separately authenticated and device-scoped; it permits only certificate replacement and narrowly scoped client recovery/update; it receives no policies, Jobs, general instructions or ordinary device work; normal authority resumes only after the replacement credential is installed/proved and the Agent successfully re-authenticates normally; operators can see/filter remediation status and audit failed recovery. Agent-to-Server transport remains NATS-only.
 
-**Dependencies/owner:** Owner decisions and security review. Behavior is approved; mechanism is not.
+**Missing mechanism decisions:** Independent recovery credential/proof; OS/hardware protection and non-TPM fallback; credential rotation/revocation/emergency recovery; exact fixed-purpose action allowlist; authorization/session isolation; disabled/quarantined behavior; stale-CRL reporting and coordination with #107 freshness enforcement. Do not design these by assumption and do not reuse the revoked device certificate as sole recovery proof.
 
-**Validation after decision:** Separate recovery authentication; persistent Normal → Safe Mode → Recovery Pending → certificate installed/proved → Normal; no ordinary jobs/policies in Safe Mode; replay/duplicate/race/restart/offline-week tests; Linux root/Windows SYSTEM storage.
+**Dependencies/owner:** Owner/security design and threat-model review. This is a separate later cross-repository feature, not a prerequisite to the first Server installer/product alpha or W1/#22.
 
-**Acceptance evidence:** Reviewed protocol/threat model, adversarial cross-repository tests and native platform qualification. No remote shell or policy/job bypass.
+**Validation after decision:** Separate recovery authentication; persistent Normal → Safe Mode → Recovery Pending → replacement credential installed/proved → Normal; no ordinary Jobs/policies in Safe Mode; replay/duplicate/race/restart/long-offline tests; protected Linux root/Windows SYSTEM storage and audit/UI visibility.
 
-**Relevant locations:** Server #182/#107/#183, `cmd/euryphos-server/nats_auth.go`, device/certificate APIs and UI; Agent device identity/rotation, encrypted state and NATS dispatch. Exact new files follow the approved design, not an assumed protocol.
+**Acceptance evidence:** Approved protocol and threat model, adversarial Server/Agent tests, native platform qualification and clear remediation visibility. No remote shell or policy/job bypass.
 
-**Following task:** Implement the first approved persistent state/authorization slice and its no-normal-work regression.
+**Relevant locations:** Server #182/#107/#183, `cmd/euryphos-server/nats_auth.go`, device/certificate APIs and UI; Agent device identity/rotation, encrypted state and NATS dispatch.
 
-## 2.6 Certificate activation protocol reconciliation — Server #179 / Agent #76
-
-**Next action:** Compare the alternate staged-key activation proof/request/ACK with current signed NATS rotation controls from #178/#75. Obtain security disposition: retain current protocol, port a demonstrated gap, or explicitly approve a replacement. Do not enable parallel protocols implicitly.
-
-**Missing:** Independent semantic/replay/correlation/transaction/overlap review of the two implementations; old drafts are not source-identical to main and cannot be called superseded without disposition.
-
-**Dependencies/owner:** Server/Agent maintainers and independent security reviewer; approved contract before runtime change, separate authorization before publication. Do not restore HTTPS rollback/finalization from the old Agent branch or remove current CRL dispatch.
-
-**Relevant locations:** Server `device_certificate_rotation_activation.go`, `nats_device_certificate_rotation.go`, draft `nats_device_certificate_activation{,_test}.go`, `nats_delivery.go`; Agent activation/renewal/rotation equivalents; [source overlap](LOCAL_SCOPE_RECONCILIATION.md).
-
-**Validation:** Server `GOFLAGS=-mod=readonly go test ./cmd/euryphos-server -run 'Test.*(CertificateRotation|CertificateActivation)' -count=1 -timeout=5m`; Agent `GOFLAGS=-mod=readonly go test ./cmd/euryphos-agent -run 'Test.*(CertificateRotation|CertificateActivation)' -count=1 -timeout=5m`; native Linux paired pinned-NATS stage/activate/rollback/finalize, wrong key/device/rotation, replay/lost ACK, crash/restart and overlap expiry. Preserve existing CRL and NATS-only assertions.
-
-**Acceptance evidence:** Explicit protocol disposition and exact-source paired tests/review; any port validated without legacy transport regressions.
-
-**Following task:** Integrate only accepted gaps with #194/#87 and host lifecycle qualification.
-
----
+**Following task:** Implement the first approved persistent-state/authorization slice only after the mechanism is approved.
 
 # 3. Agent and product work
 
@@ -249,7 +233,7 @@ The remaining alpha work is owner workstation trust/restart → full Debian 13/s
 
 **Unresolved license findings:** Both current scanner graphs contain ten MPL-2.0 dependencies and `howett.net/plist@v1.0.1` with BSD-2-Clause-Views. No new license allowance, package ignore or policy exception is approved. Keep diagnostic output outside the product source tree, scan the scanner dependencies as well as the Agent graph, and reject missing module/license results rather than counting partial reports as acceptance.
 
-**Dependencies/owner:** Agent PR #86; owner license disposition or an independently validated, checksum/provenance-verified compliant scanner/toolchain. This item does not supersede P0-A or unblock Agent enrollment #53.
+**Dependencies/owner:** Agent PR #86; owner license disposition or an independently validated, checksum/provenance-verified compliant scanner/toolchain. This item is not a prerequisite to Server W1/#22; a DEC-086-accepted Agent package is required before Agent #53.
 
 **Execution constraint:** Use approved GitHub-hosted Ubuntu jobs with pinned Go/tools, fresh external output, explicit exits and retained failures. Do not install WSL or provision infrastructure. Preserve synchronized concurrent-output regressions and bounded timeouts. Tool-double results are not real scanner/license acceptance.
 
@@ -461,9 +445,9 @@ The remaining alpha work is owner workstation trust/restart → full Debian 13/s
 
 **Next action:** Maintain the compact requirement → source/test/workflow → evidence-maturity map in issue #108 as PR/source heads change. A current cross-repository matrix was posted on 2026-12-23; do not create another architecture document.
 
-**Missing:** Independent reviews of Agent #90/#91 and Server #196/#197; owner DEC-086 license dispositions; Server #107 CRL freshness/established-session policy; owner workstation/full-host #22 and separate Agent-host #53 acceptance. Agent #87/#90/#91 integration review still records 30 Windows overlap skips; these are not passes. CI is not installed-host acceptance.
+**Missing:** Owner W1 and full Server #22 host acceptance; a DEC-086-accepted Agent package before #53; independent reviews of Agent #90/#91 and Server #196/#197 before later integration/release; numeric Server CRL freshness maximum/cadence approval and consumer-level session-termination implementation/tests under #107. The session semantics themselves are owner-confirmed. Agent #87/#90/#91 integration review still records 30 Windows overlap skips; these are not passes. CI is not installed-host acceptance.
 
-**Dependencies/owner:** Server/Agent maintainers own the source/test mapping; independent reviewers provide review evidence; owner supplies license, CRL policy, workstation and host records. Maintain W1/W2 → #22 → #53 order.
+**Dependencies/owner:** Server/Agent maintainers own the source/test mapping; independent reviewers provide post-alpha review evidence; owner supplies the numeric Server CRL freshness settings, workstation and host records. Maintain W1 → #22 → accepted Agent package → #53 order.
 
 **Relevant locations:** #108; Agent PRs #87, #89–#91 and #86/#93/#96/#97; Server PRs #196/#197 and issues #22/#53/#107/#173/#182/#183/#195; [LOCAL_SCOPE_RECONCILIATION.md](LOCAL_SCOPE_RECONCILIATION.md); alpha W1/W2/S1–S3/A1/A5.
 
@@ -471,7 +455,7 @@ The remaining alpha work is owner workstation trust/restart → full Debian 13/s
 
 **Acceptance evidence:** Current #108 matrix retained and refreshed as source heads change; named review/owner gaps remain open. No maturity inflation or automatic issue closure.
 
-**Following task:** Obtain owner/reviewer disposition for the open #97/#90/#91/#107/#196/#197 gates, then continue W1/W2 → #22 → #53 without bypassing dependencies.
+**Following task:** Continue W1 → #22 using the current-main Setup candidate. The later Agent package gate is #97/DEC-086; independent reviews cover #90/#91/#196/#197; #107 still needs numeric Server freshness approval and implementation/test evidence for already-approved session semantics. Then #53. Preserve the 30 Windows overlap skips as skips.
 
 ## Pending-work classification
 
@@ -484,8 +468,8 @@ This is a decision/dependency map, not acceptance history. Each numbered task ab
 | 2.1 | Approved Gate 0 inventory/defensive implementation verification; owner dispositions and host evidence still required. |
 | 2.2 | Existing paired telemetry source work may be reviewed independently; installed Gate 1 acceptance blocked on Gate 0/#22/#53. |
 | 2.3 | Approved NATS-only cleanup; continue #194/#87, preserve shared handlers and resolve overlap. Separate authorization before publication/merge. |
-| 2.4 | Existing serialization/negative-test ports are independent engineering; numeric freshness/established-session behavior is an owner decision before new policy code. |
-| 2.5 | Recovery behavior approved; mechanism/threat model is an owner/security decision, not permission to invent recovery identity or channels. |
+| 2.4 | Session semantics are owner-confirmed; implement and test termination at each consumer. Only numeric Server-side maximum age/refresh cadence remains an owner decision. |
+| 2.5 | High-level recovery behavior is owner-approved; independent credential, protection/fallback, action allowlist and protocol/threat model still require explicit design. |
 | 2.6 | Existing alternate activation protocol requires security disposition against main; no duplicate/replacement protocol assumed. |
 | 3.1 | Compliant authoritative license evidence/owner disposition and complete alternative-scanner design missing. Approved native CI is available; no policy relaxation. |
 | 3.1a–3.1b | Agent PRs #90/#91 exact-head checks 6/6 each pass; independent reviews and #87 semantic overlap resolution remain required before authorized integration. |
@@ -506,8 +490,8 @@ These are decisions to obtain, not engineering assumptions to invent:
 
 | Decision | Required resolution | Blocks |
 |---|---|---|
-| CRL freshness/session policy | Max accepted CRL age/refresh; established-session response to revocation/CRL change | #107, PQC Gate 0, Safe Mode |
-| Recovery identity | Independent credential, OS/hardware protection, rotation/revocation, emergency recovery and fixed actions | #182 |
+| CRL freshness settings | Numeric Server-side maximum age and refresh cadence. Confirmed-revocation, certificate-expiry and freshness-deadline session termination semantics are already owner-confirmed. | #107 implementation/qualification |
+| Recovery protocol | Independent credential/proof, OS/hardware protection/fallback, rotation/revocation, emergency recovery, fixed actions and authorization isolation | #182 |
 | Policy engine | Language/runtime, signing, triggers, execution identity, conflicts, validation/remediation and rollback | Policy evaluation/execution |
 | Instruction signing | Key custody, issuance approval, rotation/recovery and offline verification | Signed instruction/update lifecycle |
 | Bootstrap credential | Reuse/scope, rotation/overlap, rate limits, abuse controls and quotas | Enrollment hardening |
