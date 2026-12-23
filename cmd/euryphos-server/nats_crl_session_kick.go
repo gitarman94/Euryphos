@@ -204,6 +204,16 @@ func (s *Server) reconcileNATSRevokedSessions(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("validate current protected CRL before session reconciliation: %w", err)
 	}
+	currentBrokerServerID := s.natsControlConn.ConnectedServerId()
+	if !nkeys.IsValidPublicServerKey(currentBrokerServerID) {
+		return errors.New("NATS broker-control connection has no valid current process ID")
+	}
+	// This product profile currently has one NATS broker process. A different
+	// Server NKey proves the recorded CID belongs to a process that has exited;
+	// all of that process's sessions ended with it, so those rows are stale.
+	if err := deleteNATSAuthenticatedSessionsFromOtherBrokerGenerations(ctx, s.db, currentBrokerServerID); err != nil {
+		return err
+	}
 	if len(serials) == 0 {
 		_, err := s.db.ExecContext(ctx,
 			"DELETE FROM nats_authenticated_sessions WHERE user_jwt_expires_unix <= ?",
