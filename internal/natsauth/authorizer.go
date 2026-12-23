@@ -361,7 +361,7 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 			return a.signedDenial(request, now, encrypted, senderXKey)
 		}
 		if a.certificateSessionHandler != nil {
-			session, sessionErr := newCertificateSession(
+			session, sessionErr := NewCertificateSession(
 				request, verifiedChain, certificateIdentityType, certificateIdentityID, userJWTExpiry, now,
 			)
 			if sessionErr != nil {
