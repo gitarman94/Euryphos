@@ -184,7 +184,7 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 
 ## 2.4 CRL freshness and established-session enforcement — issue #107
 
-**Next action:** Complete the source/test consumer matrix and implement/verify the already owner-confirmed session behavior across each applicable Server and Agent trust boundary. Keep the numeric Server-side freshness maximum and refresh cadence out of code until the owner explicitly approves the values.
+**Next action:** Implement and test termination of already-established sessions for the owner-confirmed revocation, certificate-expiry and freshness-deadline conditions across every applicable Server and Agent consumer. Do not add numeric freshness settings until the owner approves the Server-side maximum age and refresh cadence.
 
 **Owner-confirmed behavior — do not re-ask or reinterpret:**
 - A valid, signature-verified CRL that lists the certificate serial confirms revocation: immediately terminate every active session authenticated by that certificate and deny new authentication/reconnection.
@@ -193,17 +193,22 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 - CRL retrieval/validation failure is not proof of revocation. Emit structured warning/audit state; do not relabel the certificate as revoked.
 - The proposed 24-hour maximum / 15-minute refresh interval was not approved. The blanket 24-hour Agent-side cutoff was expressly rejected because it can strand long-offline devices. Preserve the independent restricted recovery path required by #182.
 
-**Missing:** Numeric Server-side maximum CRL age and refresh cadence are still unapproved. Implementation/testing of active-session termination for confirmed revocation, certificate expiry and the approved freshness deadline must be demonstrated at every applicable consumer; the current `RevokedMasterNewSession` test demonstrates denial of a new Master session only. Finish the consumer/source/test matrix and the disposable full Debian 13/systemd CRL lifecycle qualification.
+**Merged implementation and regression baseline:**
+- Server #196 is merged to `main` as `c8305e5db9830168bed95f25272a5a0e18a38a08`; it validates Master/auth-responder CRL material and adds production disk-backed Master-authentication coverage plus consumer negatives.
+- The protected CRL serialization increment from stacked #197 is integrated to `main` through PR #198, merge `5108ee591e089a68365c4fae1a2bf7b2cfa3d459`. It serializes protected CRL publication, preserves monotonic CRL numbers under concurrent writers, and adds adversarial lock-file tests plus revoked-Master new-session denial.
+- Agent #89 is merged to Agent `main` as `e40ecf90b2b3db5c8f85777b77c147ce6eea3b5d`; this is test-only broker CRL regression coverage, not Agent runtime/session termination code.
 
-**Dependencies/owner:** The owner is only needed for the numeric Server-side freshness maximum and refresh cadence. The semantics above are already owner-confirmed in the 2026-12-11 clarification on #107. Independent source review and separately authorized integration remain distinct from the first W1/#22 installer alpha. The disposable CRL qualification is post-implementation and on a disposable full-system host; do not run it on production.
+**Missing:** Active authenticated sessions are not yet terminated when their certificate is subsequently confirmed revoked, expires, or the verified CRL freshness deadline is exceeded. The `RevokedMasterNewSession` regression proves denial of a new connection only. The numeric Server-side maximum CRL age and refresh cadence remain unapproved. Full disposable Debian 13/systemd CRL lifecycle qualification remains open.
 
-**Relevant locations:** Server `internal/pki/protected_crl_linux{,_test}.go`, `nats_auth.go`, `nats_crl_test.go`, `nats_pki_test.go`, `nats_e2e_test.go`, `internal/natsclient/{client,crl}_test.go`; Agent broker TLS/CRL consumer paths; Server #107, #196, #197 and Agent #89. The latest synchronized candidates are Server #196 `3a108b4438c028d02000d018f640f26883fc894c` and stacked #197 `acbca50487986546bc8af88318723d16660e0673`.
+**Dependencies/owner:** The owner is only needed for the numeric Server-side maximum age and refresh cadence. Session semantics above are already owner-confirmed in the 2026-12-11 clarification on #107. Implement revocation and expiry session termination without inventing freshness values; complete deadline-based enforcement after numeric approval. The disposable CRL qualification is post-implementation and on a disposable full-system host; do not run it on production.
 
-**Validation:** Prior synchronized product-code-equivalent candidates passed exact-head PR/push Go, native paired CRL and live NATS checks. Current source and exact check status are authoritative on Server [PR #196](https://github.com/gitarman94/Euryphos/pull/196) and stacked [PR #197](https://github.com/gitarman94/Euryphos/pull/197); their PR checks and conversation contain current synchronized heads and fresh exact-head run evidence. Do not rely on historical run IDs after branch synchronization. The native #197 regression proves revoked-Master denial on a new session, not termination of an already-established session. Add/verify active-connection termination and reconnection tests for owner-confirmed revocation, expiry and freshness-deadline behavior; use injected clocks for numeric freshness boundary after its value is approved. Then run replacement race/durability, distribution, restart, interruption, reboot and recovery against a disposable Debian 13/systemd target.
+**Relevant locations:** Server `internal/pki/protected_crl_linux{,_test}.go`, `cmd/euryphos-server/nats_auth.go`, `nats_crl_test.go`, `nats_pki_test.go`, `nats_e2e_test.go`, `internal/natsclient/{client,crl}_test.go`; Agent `cmd/euryphos-agent/nats_transport.go`, `device_revocation.go`, `nats_crl_test.go`; Server #107, #196, #198 and Agent #89. The superseded stacked Server #197 is not the main-branch integration reference; use #198.
 
-**Acceptance evidence:** Consumer-by-consumer source/test inventory; active-session termination and new-session denial at applicable boundaries; exact owner approval for the numeric Server freshness settings; synchronized paired tests; and full disposable-host CRL lifecycle evidence. Do not count a new-session negative alone as proof of established-session termination.
+**Validation:** Exact-head PR Go and live NATS runs passed for Server #196 [#51336246991](https://github.com/gitarman94/Euryphos/actions/runs/51336246991) / [#51336246959](https://github.com/gitarman94/Euryphos/actions/runs/51336246959) and the #197/#198 source tree [#51336267914](https://github.com/gitarman94/Euryphos/actions/runs/51336267914) / [#51336268005](https://github.com/gitarman94/Euryphos/actions/runs/51336268005). Native paired CRL diagnostic [#51336257866](https://github.com/gitarman94/Euryphos/actions/runs/51336257866) passed consumer negatives x10, production disk-backed Master auth, protected CRL writer concurrency/adversarial tests, full Server/Agent suites and vet, and pinned NATS 2.15.3 live tests. This evidence is not active-session termination, approved numeric freshness policy or disposable-host qualification. Add active-session disconnect/reconnect tests; use injected clocks for exact freshness boundaries only after its value is approved.
 
-**Following task:** Coordinate the recovery interaction under #182; keep Gate 0/host qualification separate. No CRL age or session policy is a prerequisite to beginning the already-approved W1/#22 installer alpha.
+**Acceptance evidence:** Consumer-by-consumer source/test inventory; active-session termination and new-session denial at applicable boundaries; exact owner approval for numeric Server freshness settings; paired regression evidence; full disposable-host CRL lifecycle evidence. Do not count a new-session negative alone as proof of established-session termination.
+
+**Following task:** Continue #107 active-session enforcement and coordinate recovery behavior under #182. No CRL age or session policy is a prerequisite to the already-approved W1/#22 installer alpha.
 
 ## 2.5 Certificate Recovery Safe Mode — issue #182
 
@@ -443,19 +448,19 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 
 ## 4.7 Cross-repository regression/readiness inventory — #108
 
-**Next action:** Maintain the compact requirement → source/test/workflow → evidence-maturity map in issue #108 as PR/source heads change. A current cross-repository matrix was posted on 2026-12-23; do not create another architecture document.
+**Next action:** Maintain the compact requirement → source/test/workflow → evidence-maturity map in issue #108 as PR/source heads change. A current cross-repository matrix was posted on 2026-12-23; refresh its CRL row to record Server #196/#198 and Agent #89 as merged main-branch source/test state. Do not create another architecture document.
 
-**Missing:** Owner W1 and full Server #22 host acceptance; a DEC-086-accepted Agent package before #53; independent reviews of Agent #90/#91 and Server #196/#197 before later integration/release; numeric Server CRL freshness maximum/cadence approval and consumer-level session-termination implementation/tests under #107. The session semantics themselves are owner-confirmed. Agent #87/#90/#91 integration review still records 30 Windows overlap skips; these are not passes. CI is not installed-host acceptance.
+**Missing:** Owner W1 and full Server #22 host acceptance; a DEC-086-accepted Agent package before #53; independent reviews of Agent #90/#91; numeric Server CRL freshness maximum/cadence approval and consumer-level active-session termination implementation/tests under #107. The CRL session semantics themselves are owner-confirmed. Agent #87/#90/#91 integration review still records 30 Windows overlap skips; these are not passes. CI is not installed-host acceptance.
 
-**Dependencies/owner:** Server/Agent maintainers own the source/test mapping; independent reviewers provide post-alpha review evidence; owner supplies the numeric Server CRL freshness settings, workstation and host records. Maintain W1 → #22 → accepted Agent package → #53 order.
+**Dependencies/owner:** Server/Agent maintainers own the source/test mapping; independent reviewers provide the remaining Agent source-review evidence; owner supplies numeric Server CRL freshness settings, workstation and host records. Maintain W1 → #22 → accepted Agent package → #53 order.
 
-**Relevant locations:** #108; Agent PRs #87, #89–#91 and #86/#93/#96/#97; Server PRs #196/#197 and issues #22/#53/#107/#173/#182/#183/#195; [LOCAL_SCOPE_RECONCILIATION.md](LOCAL_SCOPE_RECONCILIATION.md); alpha W1/W2/S1–S3/A1/A5.
+**Relevant locations:** #108; Agent PRs #87, #89–#91 and #86/#93/#96/#97; Server PRs #196/#198 and issues #22/#53/#107/#173/#182/#183/#195; [LOCAL_SCOPE_RECONCILIATION.md](LOCAL_SCOPE_RECONCILIATION.md); alpha W1/W2/S1–S3/A1/A5.
 
-**Validation:** Issue #108's 2026-12-23 matrix links exact PR/source heads, exact-head push/PR/native runs, artifacts/digests and result maturity for current CRL and Agent security/supply-chain surfaces. It explicitly distinguishes unit/native, live pinned-NATS, hosted CI, disposable-target, and owner-host evidence. Keep negative/auth/replay/restart/boundary cases visible; never relabel compile-only or skipped cases as passes.
+**Validation:** Issue #108's 2026-12-23 matrix links exact PR/source heads, exact-head push/PR/native runs, artifacts/digests and result maturity for current CRL and Agent security/supply-chain surfaces. It explicitly distinguishes unit/native, live pinned-NATS, hosted CI, disposable-target and owner-host evidence. The merged CRL stack includes protected CRL write serialization, production-path Master CRL validation, new-session revoked-Master denial and Agent broker CRL negatives; it does not include active-session termination. Keep negative/auth/replay/restart/boundary cases visible; never relabel compile-only or skipped cases as passes.
 
 **Acceptance evidence:** Current #108 matrix retained and refreshed as source heads change; named review/owner gaps remain open. No maturity inflation or automatic issue closure.
 
-**Following task:** Continue W1 → #22 using the current-main Setup candidate. The later Agent package gate is #97/DEC-086; independent reviews cover #90/#91/#196/#197; #107 still needs numeric Server freshness approval and implementation/test evidence for already-approved session semantics. Then #53. Preserve the 30 Windows overlap skips as skips.
+**Following task:** Continue W1 → #22 using the current-main Setup candidate. The later Agent package gate is #97/DEC-086; independent reviews cover #90/#91; #107 still needs numeric Server freshness approval and implementation/test evidence for already-approved active-session semantics. Then #53. Preserve the 30 Windows overlap skips as skips.
 
 ## Pending-work classification
 
@@ -468,7 +473,7 @@ This is a decision/dependency map, not acceptance history. Each numbered task ab
 | 2.1 | Approved Gate 0 inventory/defensive implementation verification; owner dispositions and host evidence still required. |
 | 2.2 | Existing paired telemetry source work may be reviewed independently; installed Gate 1 acceptance blocked on Gate 0/#22/#53. |
 | 2.3 | Approved NATS-only cleanup; continue #194/#87, preserve shared handlers and resolve overlap. Separate authorization before publication/merge. |
-| 2.4 | Session semantics are owner-confirmed; implement and test termination at each consumer. Only numeric Server-side maximum age/refresh cadence remains an owner decision. |
+| 2.4 | CRL consumer validation and protected-write serialization are merged; implement and test termination of already-established sessions at each consumer. Only numeric Server-side maximum age/refresh cadence remains an owner decision. |
 | 2.5 | High-level recovery behavior is owner-approved; independent credential, protection/fallback, action allowlist and protocol/threat model still require explicit design. |
 | 2.6 | Existing alternate activation protocol requires security disposition against main; no duplicate/replacement protocol assumed. |
 | 3.1 | Compliant authoritative license evidence/owner disposition and complete alternative-scanner design missing. Approved native CI is available; no policy relaxation. |
@@ -480,7 +485,7 @@ This is a decision/dependency map, not acceptance history. Each numbered task ab
 | 4.4 | Approved durable-messaging target, not implemented capability; stream/retention/replication contract must be approved first. |
 | 4.5 | Future architecture #171/#187; no selectable remote SQL/Storage API, multi-NATS/Master, SNI dispatcher or HA support. |
 | 4.6 | Future measured capacity work; owner workload/SLO/resource decisions first, no >1M endpoint claim. |
-| 4.7 | Approved regression evidence maintenance; publication remains separately authorized. |
+| 4.7 | Approved regression evidence maintenance; update issue #108 with merged CRL source/test state and keep host/review maturity distinct. |
 
 ---
 
