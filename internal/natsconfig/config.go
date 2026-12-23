@@ -236,6 +236,41 @@ func RenderValidated(
 	return renderValidated(deploymentID, nodeID, AgentWSSLoopbackFixtureListenAddr, authIssuerPublicKey, authXKeyPublicKey)
 }
 
+// RenderValidatedWithControl renders the loopback-only live-broker fixture
+// with a separate, validated broker-control client identity. It is intended
+// for integration tests; production Setup uses RenderValidatedForIngressWithControl.
+func RenderValidatedWithControl(
+	deploymentID, nodeID string,
+	serverCertificatePEM, serverKeyPEM []byte,
+	masterCertificatePEM, masterKeyPEM []byte,
+	authCertificatePEM, authKeyPEM []byte,
+	controlCertificatePEM, controlKeyPEM []byte,
+	trustBundlePEM []byte,
+	authIssuerPublicKey, authXKeyPublicKey string,
+	now time.Time,
+) ([]byte, error) {
+	serverIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer,
+		Service: "nats",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+		IPAddresses: []string{"127.0.0.1"},
+	}
+	if err := ValidateMaterials(
+		deploymentID, nodeID,
+		serverCertificatePEM, serverKeyPEM,
+		masterCertificatePEM, masterKeyPEM,
+		authCertificatePEM, authKeyPEM,
+		trustBundlePEM, now,
+	); err != nil {
+		return nil, err
+	}
+	if err := ValidateNATSControlIdentity(serverIdentity, controlCertificatePEM, controlKeyPEM, trustBundlePEM, now); err != nil {
+		return nil, err
+	}
+	return renderValidatedWithControl(deploymentID, nodeID, AgentWSSLoopbackFixtureListenAddr, authIssuerPublicKey, authXKeyPublicKey, true)
+}
+
 // RenderValidatedForIngress renders the production configuration only after
 // validating the SAN-bound public identity and the operational client roles.
 func RenderValidatedForIngress(
