@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gitarman94/euryphos/internal/pki"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 	_ "modernc.org/sqlite"
