@@ -547,7 +547,7 @@ func (s *ProtectedStore) identityGroup(identity Identity) (uint32, error) {
 	if identity.Service == "nats" {
 		return s.natsGID, nil
 	}
-	if identity.Service == "master" || identity.Service == "agent" || identity.Service == "nats-auth" {
+	if identity.Service == "master" || identity.Service == "agent" || identity.Service == "nats-auth" || identity.Service == "nats-control" {
 		return s.serviceGID, nil
 	}
 	return 0, errors.New("unknown internal service identity")
