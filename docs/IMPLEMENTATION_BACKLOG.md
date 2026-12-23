@@ -459,19 +459,19 @@ The remaining alpha work is owner workstation trust/restart → full Debian 13/s
 
 ## 4.7 Cross-repository regression/readiness inventory — #108
 
-**Next action:** Update the compact requirement → source/test/workflow → evidence-maturity map with the published Agent PRs #89–#91 and Server PRs #196–#197. Keep the map in issue #108; do not create another architecture document.
+**Next action:** Maintain the compact requirement → source/test/workflow → evidence-maturity map in issue #108 as PR/source heads change. A current cross-repository matrix was posted on 2026-12-23; do not create another architecture document.
 
-**Missing:** Exact-head results for Agent #90/#91 are still running; independent reviews and #87 overlap decisions remain open. Owner workstation/full-host #22 and separate Agent-host #53 acceptance remain outstanding. CI is not installed-host acceptance.
+**Missing:** Independent reviews of Agent #90/#91 and Server #196/#197; owner DEC-086 license dispositions; Server #107 CRL freshness/established-session policy; owner workstation/full-host #22 and separate Agent-host #53 acceptance. Agent #87/#90/#91 integration review still records 30 Windows overlap skips; these are not passes. CI is not installed-host acceptance.
 
-**Dependencies/owner:** Server/Agent maintainers own the source/test mapping; independent reviewers provide review evidence; owner supplies workstation and host records in W1/W2 → #22 → #53 order.
+**Dependencies/owner:** Server/Agent maintainers own the source/test mapping; independent reviewers provide review evidence; owner supplies license, CRL policy, workstation and host records. Maintain W1/W2 → #22 → #53 order.
 
-**Relevant locations:** #108; Agent PRs #89, #90, #91 and #86; Server PRs #196/#197 and issues #22/#53/#107/#173/#183; [LOCAL_SCOPE_RECONCILIATION.md](LOCAL_SCOPE_RECONCILIATION.md); alpha W1/W2/S1–S3/A1/A5.
+**Relevant locations:** #108; Agent PRs #87, #89–#91 and #86/#93/#96/#97; Server PRs #196/#197 and issues #22/#53/#107/#173/#182/#183/#195; [LOCAL_SCOPE_RECONCILIATION.md](LOCAL_SCOPE_RECONCILIATION.md); alpha W1/W2/S1–S3/A1/A5.
 
-**Validation:** Map each approved requirement to exact source SHA, test/workflow, result maturity and explicit skip/failure. Separate unit/mock, native platform, live pinned-NATS, hosted CI, disposable-target and NOT COVERED. Include negative/auth/replay/restart/boundary cases. Verify source/patch hashes and evidence hashes; never relabel compile-only, skipped or diagnostic runs as host acceptance.
+**Validation:** Issue #108's 2026-12-23 matrix links exact PR/source heads, exact-head push/PR/native runs, artifacts/digests and result maturity for current CRL and Agent security/supply-chain surfaces. It explicitly distinguishes unit/native, live pinned-NATS, hosted CI, disposable-target, and owner-host evidence. Keep negative/auth/replay/restart/boundary cases visible; never relabel compile-only or skipped cases as passes.
 
-**Acceptance evidence:** Updated #108 inventory with exact PR/source/check links, named review gaps and the owner-host evidence rows. No maturity inflation or automatic issue closure.
+**Acceptance evidence:** Current #108 matrix retained and refreshed as source heads change; named review/owner gaps remain open. No maturity inflation or automatic issue closure.
 
-**Following task:** Complete exact-head PR checks and independent review, then continue owner W1/W2 → #22 → #53 without bypassing dependencies.
+**Following task:** Obtain owner/reviewer disposition for the open #97/#90/#91/#107/#196/#197 gates, then continue W1/W2 → #22 → #53 without bypassing dependencies.
 
 ## Pending-work classification
 
