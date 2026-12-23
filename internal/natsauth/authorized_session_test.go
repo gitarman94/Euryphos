@@ -124,3 +124,13 @@ func TestCertificateSessionRequiresNATSBrokerConnectionIdentity(t *testing.T) {
 	}
 }
 
+
+
+func TestCertificateSessionAllowsUnnamedNATSClient(t *testing.T) {
+	session := newCertificateSessionFixture(t, time.Now().UTC())
+	session.ClientName = ""
+	session.SessionTag = certificateSessionTag(session)
+	if err := session.Validate(); err != nil {
+		t.Fatalf("certificate-authenticated NATS session with no optional client name was rejected: %v", err)
+	}
+}
