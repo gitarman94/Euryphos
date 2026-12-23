@@ -72,18 +72,18 @@ type Config struct {
 }
 
 type Authorizer struct {
-	issuer              nkeys.KeyPair
-	expectedServerIDMu  sync.RWMutex
-	expectedServerID    string
-	issuerPublicKey     string
-	bootstrapAuthenticator BootstrapAuthenticator
-	deviceAuthenticator    DeviceAuthenticator
-	masterAuthenticator       MasterAuthenticator
+	issuer                   nkeys.KeyPair
+	expectedServerIDMu       sync.RWMutex
+	expectedServerID         string
+	issuerPublicKey          string
+	bootstrapAuthenticator  BootstrapAuthenticator
+	deviceAuthenticator     DeviceAuthenticator
+	masterAuthenticator     MasterAuthenticator
 	certificateSessionHandler CertificateSessionHandler
-	masterHealthProbeOnly  bool
-	encryptionKey          nkeys.KeyPair
-	jwtLifetime         time.Duration
-	now                 func() time.Time
+	masterHealthProbeOnly   bool
+	encryptionKey           nkeys.KeyPair
+	jwtLifetime              time.Duration
+	now                      func() time.Time
 }
 
 // New creates a NATS authorization callout from the configured trust and access rules.
