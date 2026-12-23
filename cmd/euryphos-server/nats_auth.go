@@ -677,6 +677,13 @@ func (s *Server) stopNATSAuthCallout() {
 	}
 }
 
+func (s *Server) masterNATSMAuthStore() (*pki.ProtectedStore, error) {
+	if s != nil && s.natsAuthStoreLoader != nil {
+		return s.natsAuthStoreLoader()
+	}
+	return loadNATSAuthStore()
+}
+
 // authenticateNATSMaster validates the presented Master certificate against
 // the exact currently installed Master identity and the protected current CRL.
 func (s *Server) authenticateNATSMaster(ctx context.Context, chain []*x509.Certificate) error {
@@ -708,7 +715,7 @@ func (s *Server) authenticateNATSMaster(ctx context.Context, chain []*x509.Certi
 	if err := manifest.validate(); err != nil {
 		return fmt.Errorf("validate deployment manifest for Master NATS authorization: %w", err)
 	}
-	store, err := loadNATSAuthStore()
+	store, err := s.masterNATSAuthStore()
 	if err != nil {
 		return err
 	}
