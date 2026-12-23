@@ -121,6 +121,60 @@ func ValidateMaterialsForIngress(
 	)
 }
 
+// ValidateNATSControlIdentity validates the separately scoped broker-control
+// client certificate. It is not interchangeable with the auth-callout identity.
+func ValidateNATSControlIdentity(
+	serverIdentity pki.Identity,
+	controlCertificatePEM, controlKeyPEM, trustBundlePEM []byte,
+	now time.Time,
+) error {
+	if err := serverIdentity.Validate(); err != nil {
+		return fmt.Errorf("validate NATS server identity for control certificate: %w", err)
+	}
+	controlIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-control",
+		DeploymentID: serverIdentity.DeploymentID,
+		NodeID: serverIdentity.NodeID,
+	}
+	if _, err := pki.ValidateIdentityCertificate(controlCertificatePEM, controlKeyPEM, trustBundlePEM, controlIdentity, now); err != nil {
+		return fmt.Errorf("validate dedicated NATS broker-control client identity: %w", err)
+	}
+	return nil
+}
+
+// RenderValidatedForIngressWithControl renders production NATS configuration
+// only after every client identity, including the separate KICK control
+// identity, has been validated against the approved trust bundle.
+func RenderValidatedForIngressWithControl(
+	serverIdentity pki.Identity,
+	serverCertificatePEM, serverKeyPEM []byte,
+	masterCertificatePEM, masterKeyPEM []byte,
+	authCertificatePEM, authKeyPEM []byte,
+	controlCertificatePEM, controlKeyPEM []byte,
+	trustBundlePEM []byte,
+	authIssuerPublicKey, authXKeyPublicKey string,
+	now time.Time,
+) ([]byte, error) {
+	listenAddress, err := AgentWSSListenAddress(serverIdentity)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateMaterialsForIngress(
+		serverIdentity,
+		serverCertificatePEM, serverKeyPEM,
+		masterCertificatePEM, masterKeyPEM,
+		authCertificatePEM, authKeyPEM,
+		trustBundlePEM, now,
+	); err != nil {
+		return nil, err
+	}
+	if err := ValidateNATSControlIdentity(serverIdentity, controlCertificatePEM, controlKeyPEM, trustBundlePEM, now); err != nil {
+		return nil, err
+	}
+	return renderValidatedWithControl(serverIdentity.DeploymentID, serverIdentity.NodeID, listenAddress, authIssuerPublicKey, authXKeyPublicKey, true)
+}
+
 func validateMaterialsForIdentity(
 	serverIdentity pki.Identity,
 	serverCertificatePEM, serverKeyPEM []byte,
