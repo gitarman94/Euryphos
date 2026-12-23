@@ -38,6 +38,7 @@ type Server struct {
 	db                      *sql.DB
 	natsConn                *nats.Conn
 	natsAuthConn            *nats.Conn
+	natsControlConn         *nats.Conn
 	natsReceiptSubscription *nats.Subscription
 	natsWorkReceiptReplyOverride func(*nats.Msg, []byte) error // Test-only response seam; production leaves nil.
 	natsAuthIssuerKey       nkeys.KeyPair
@@ -171,6 +172,7 @@ func run() error {
 	}
 	var natsConnection *nats.Conn
 	var natsAuthConnection *nats.Conn
+	var natsControlConnection *nats.Conn
 	var natsAuthEncryptionKey nkeys.KeyPair
 
 	graceSeconds, err := config.Int(ctx, "devices.online_grace_seconds")
@@ -243,8 +245,15 @@ func run() error {
 			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the isolated auth responder mTLS connection failed: %w", err)
 		}
 		log.Printf("Dedicated NATS auth responder connected with its own mTLS identity")
+		natsControlConnection, err = loadNATSControlConnection(defaultDeploymentManifestPath)
+		if err != nil {
+			natsAuthConnection.Close()
+			natsAuthEncryptionKey.Wipe()
+			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the separate broker-control mTLS connection failed: %w", err)
+		}
+		log.Printf("Dedicated NATS broker-control connection established with a separate mTLS identity")
 	}
-	s := &Server{db: db, natsConn: nil, natsAuthConn: natsAuthConnection,
+	s := &Server{db: db, natsConn: nil, natsAuthConn: natsAuthConnection, natsControlConn: natsControlConnection,
 		natsAuthEncryptionKey: natsAuthEncryptionKey, dbPath: dbPath,
 		agentBootstrapTokenHash: func() string { if bootstrapToken == "" { return "" }; return hash(bootstrapToken) }(),
 		backupDir: env("EURYPHOS_BACKUP_DIR", "/var/lib/euryphos/backups"),
@@ -256,6 +265,9 @@ func run() error {
 		uiPort: httpsPort,
 		startedAt: time.Now().UTC()}
 	defer s.stopNATSAuthCallout()
+	if natsControlConnection != nil {
+		defer natsControlConnection.Close()
+	}
 
 	if natsEnabled {
 		// Start and flush the isolated auth responder before the operational
