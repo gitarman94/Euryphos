@@ -53,8 +53,10 @@ func (s CertificateSession) Validate() error {
 	if s.ConnectionID == 0 {
 		return errors.New("certificate session has no broker connection ID")
 	}
-	if err := validateSessionText(s.ClientName, 256); err != nil {
-		return fmt.Errorf("certificate session client name: %w", err)
+	if s.ClientName != "" {
+		if err := validateSessionText(s.ClientName, 256); err != nil {
+			return fmt.Errorf("certificate session client name: %w", err)
+		}
 	}
 	if s.IdentityType != CertificateIdentityDevice && s.IdentityType != CertificateIdentityMaster {
 		return errors.New("certificate session has an unsupported identity type")
