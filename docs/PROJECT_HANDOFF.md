@@ -6,7 +6,7 @@ GitHub branches, PRs, issues and exact-head checks are authoritative.
 
 ## Authoritative source and gates
 
-- Server `main`: `2ab55de5d7984197b49ef02b945a826198a458f3` (documentation-only PR #195 squash merge).
+- Server product-code baseline: `3afa20d6990912974ea238c84631ff9496ef8629` (unchanged by this documentation work). PR #195's documentation-only merge is `2ab55de5d7984197b49ef02b945a826198a458f3`; post-merge handoff/backlog sync commits are `74c4c4724602264a492f38fc522da6395dcef289` and `8bd83942a2ef3624ceb8010fa3db03b2fc49eae6`.
 - Agent `main`: `23658c320f33d19acd055c323b9b533d9aa73e99`.
 - Server docs PR [#195](https://github.com/gitarman94/Euryphos/pull/195) merged
   as `2ab55de5d7984197b49ef02b945a826198a458f3`. Its documentation-only changes
