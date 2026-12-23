@@ -57,6 +57,10 @@ type Config struct {
 	BootstrapAuthenticator BootstrapAuthenticator
 	DeviceAuthenticator    DeviceAuthenticator
 	MasterAuthenticator    MasterAuthenticator
+	// OnCertificateAuthorized must durably bind an authenticated certificate
+	// connection before the broker receives the authorization response. It is
+	// optional only for the temporary Master-health-only Setup responder.
+	OnCertificateAuthorized CertificateSessionHandler
 	// EncryptionKey is the protected Curve25519 key used to decrypt requests
 	// and encrypt responses when NATS auth-callout XKey is enabled.
 	EncryptionKey nkeys.KeyPair
@@ -74,7 +78,8 @@ type Authorizer struct {
 	issuerPublicKey     string
 	bootstrapAuthenticator BootstrapAuthenticator
 	deviceAuthenticator    DeviceAuthenticator
-	masterAuthenticator    MasterAuthenticator
+	masterAuthenticator       MasterAuthenticator
+	certificateSessionHandler CertificateSessionHandler
 	masterHealthProbeOnly  bool
 	encryptionKey          nkeys.KeyPair
 	jwtLifetime         time.Duration
@@ -95,6 +100,9 @@ func New(config Config) (*Authorizer, error) {
 	}
 	if config.BootstrapAuthenticator == nil || config.DeviceAuthenticator == nil || config.MasterAuthenticator == nil {
 		return nil, errors.New("bootstrap, device, and Master authenticators are required")
+	}
+	if config.OnCertificateAuthorized == nil && !config.MasterHealthProbeOnly {
+		return nil, errors.New("durable certificate-session registration is required for operational NATS authorization")
 	}
 	if config.EncryptionKey != nil {
 		seed, err := config.EncryptionKey.Seed()
@@ -118,7 +126,8 @@ func New(config Config) (*Authorizer, error) {
 		expectedServerID: config.ExpectedServerID,
 		bootstrapAuthenticator: config.BootstrapAuthenticator,
 		deviceAuthenticator: config.DeviceAuthenticator,
-		masterAuthenticator: config.MasterAuthenticator,
+		masterAuthenticator:       config.MasterAuthenticator,
+		certificateSessionHandler: config.OnCertificateAuthorized,
 		masterHealthProbeOnly: config.MasterHealthProbeOnly,
 		encryptionKey: config.EncryptionKey,
 		jwtLifetime: config.JWTLifetime,
@@ -238,6 +247,7 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 	}
 
 	var permissions jwt.Permissions
+	var certificateIdentityType, certificateIdentityID string
 	switch {
 	case request.ConnectOptions.Username == BootstrapUsername:
 		// The extractable installer credential is never accepted alongside a
@@ -269,6 +279,11 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 				}
 				return a.signedDenial(request, now, encrypted, senderXKey)
 			}
+			certificateIdentityType = CertificateIdentityMaster
+			if len(chain[0].URIs) != 1 || chain[0].URIs[0] == nil {
+				return "", errors.New("Master certificate does not contain one exact SPIFFE identity")
+			}
+			certificateIdentityID = chain[0].URIs[0].String()
 			if a.masterHealthProbeOnly {
 				// Setup's temporary first-activation responder grants no operational
 				// subjects: it exists only to complete the authenticated health probe.
@@ -298,6 +313,8 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 				}
 				return a.signedDenial(request, now, encrypted, senderXKey)
 			}
+			certificateIdentityType = CertificateIdentityDevice
+			certificateIdentityID = deviceID
 			replyPermission, err := inboxPermission(request.ClientInformation.Name)
 			if err != nil {
 				return a.signedDenial(request, now, encrypted, senderXKey)
@@ -326,6 +343,7 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 	}
 	userClaims := jwt.NewUserClaims(request.UserNkey)
 	userClaims.Audience = "$G"
+	var certificateSession *CertificateSession
 	userJWTExpiry := now.Add(a.jwtLifetime).Unix()
 	if len(verifiedChain) > 0 {
 		// NATS v2.15.3 schedules JWT expiry from whole Unix seconds relative
@@ -341,6 +359,16 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 		}
 		if userJWTExpiry <= now.Unix() {
 			return a.signedDenial(request, now, encrypted, senderXKey)
+		}
+		if a.certificateSessionHandler != nil {
+			session, sessionErr := newCertificateSession(
+				request, verifiedChain, certificateIdentityType, certificateIdentityID, userJWTExpiry, now,
+			)
+			if sessionErr != nil {
+				return "", fmt.Errorf("build durable NATS certificate-session record: %w", sessionErr)
+			}
+			userClaims.Tags.Add(session.SessionTag)
+			certificateSession = &session
 		}
 	}
 	userClaims.Expires = userJWTExpiry
@@ -363,7 +391,16 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 	if err != nil {
 		return "", fmt.Errorf("sign NATS authorization response: %w", err)
 	}
-	return a.encodeResponse(encoded, encrypted, senderXKey)
+	encodedResponse, err := a.encodeResponse(encoded, encrypted, senderXKey)
+	if err != nil {
+		return "", err
+	}
+	if certificateSession != nil {
+		if err := a.certificateSessionHandler(ctx, *certificateSession); err != nil {
+			return "", fmt.Errorf("persist authenticated NATS certificate session before granting broker access: %w", err)
+		}
+	}
+	return encodedResponse, nil
 }
 
 // encodeResponse encrypts an encoded response for the NATS server when XKey is enabled.
