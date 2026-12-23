@@ -375,6 +375,7 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 			}
 			return ctx.Err()
 		},
+		OnCertificateAuthorized: func(context.Context, natsauth.CertificateSession) error { return nil },
 		JWTLifetime: 10 * time.Minute,
 	})
 	if err != nil {
