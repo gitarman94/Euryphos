@@ -18,6 +18,9 @@ import (
 func TestAuthenticateNATSMasterUsesProtectedCurrentCRL(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	base := t.TempDir()
+	if err := os.Chmod(base, 0700); err != nil {
+		t.Fatal(err)
+	}
 	storeRoot := filepath.Join(base, "pki")
 	store, err := pki.NewProtectedStore(
 		storeRoot,
