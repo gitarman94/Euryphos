@@ -38,6 +38,10 @@ trap finish EXIT
 git ls-files -z | xargs -0 sha256sum > "$EVIDENCE/server-source.sha256"
 (cd "$agent" && git ls-files -z | xargs -0 sha256sum) > "$EVIDENCE/agent-source.sha256"
 run_check natsclient "$ROOT" 300 go test ./internal/natsclient -count=10 -timeout=4m -v
+run_check protected-crl "$ROOT" 600 go test ./internal/pki -run 'TestProtectedStore.*CRL' -count=10 -timeout=5m -v
+for name in TestProtectedStoreStoresAndAtomicallyReplacesCRL TestProtectedStoreRejectsInvalidAndSymlinkedCRL TestProtectedStoreSerializesConcurrentCRLReplacement TestProtectedStoreRejectsSymlinkedCRLLockFile TestProtectedStoreCRLWriteLockRemainsExclusiveUntilClosed TestProtectedStoreCRLWriteLockRejectsUnsafeFilesWithoutMutation; do
+  [[ "$(grep -c "^--- PASS: $name (" "$EVIDENCE/protected-crl.stdout" || true)" == 10 ]] || failed=1
+done
 run_check server-crl "$ROOT" 300 go test ./cmd/euryphos-server -run 'TestValidatePresentedNATSMasterCertificateFailsClosedForInvalidCRL|TestAuthenticateNATSMasterUsesProtectedCurrentCRL|TestAuthenticateNATSDeviceFailsClosedForInvalidCRLMaterial' -count=10 -timeout=4m -v
 run_check agent-crl "$agent" 300 go test ./cmd/euryphos-agent -run '^TestAgentNATSTLSFailsClosedForInvalidCRL$' -count=10 -timeout=4m -v
 for spec in 'natsclient:TestNewTLSConfigFailsClosedForInvalidCRLAtEveryNATSCaller' 'server-crl:TestValidatePresentedNATSMasterCertificateFailsClosedForInvalidCRL' 'server-crl:TestAuthenticateNATSMasterUsesProtectedCurrentCRL' 'server-crl:TestAuthenticateNATSDeviceFailsClosedForInvalidCRLMaterial' 'agent-crl:TestAgentNATSTLSFailsClosedForInvalidCRL'; do
@@ -79,6 +83,7 @@ run_check agent-live "$agent" 600 go test ./cmd/euryphos-agent -run '^TestAgent(
 run_check server-live "$ROOT" 900 go test ./cmd/euryphos-server -run '^TestNATS(BootstrapEndToEndWithAgentBinary|DeviceCertificateRotationControlRequestReply)$' -count=1 -timeout=10m -v
 for name in TestAgentNATSBootstrapEnrollmentAgainstPinnedServer TestAgentForceCancelResultReplaysLocalTombstoneOverPinnedNATS; do grep -q "^--- PASS: $name (" "$EVIDENCE/agent-live.stdout" || failed=1; done
 for name in TestNATSBootstrapEndToEndWithAgentBinary TestNATSDeviceCertificateRotationControlRequestReply; do grep -q "^--- PASS: $name (" "$EVIDENCE/server-live.stdout" || failed=1; done
-if grep -q -- '--- SKIP:' "$EVIDENCE/agent-live.stdout" "$EVIDENCE/server-live.stdout" "$EVIDENCE/server-crl.stdout" "$EVIDENCE/agent-crl.stdout"; then failed=1; fi
+grep -Fq -- '--- PASS: TestNATSBootstrapEndToEndWithAgentBinary/RevokedMasterNewSession (' "$EVIDENCE/server-live.stdout" || failed=1
+if grep -q -- '--- SKIP:' "$EVIDENCE/agent-live.stdout" "$EVIDENCE/server-live.stdout" "$EVIDENCE/server-crl.stdout" "$EVIDENCE/agent-crl.stdout" "$EVIDENCE/protected-crl.stdout"; then failed=1; fi
 (cd "$ROOT" && sha256sum --check "$EVIDENCE/server-source.sha256") > "$EVIDENCE/server-integrity-after.txt"
 (cd "$agent" && sha256sum --check "$EVIDENCE/agent-source.sha256") > "$EVIDENCE/agent-integrity-after.txt"
