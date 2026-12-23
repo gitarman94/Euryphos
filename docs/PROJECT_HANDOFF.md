@@ -20,31 +20,43 @@ GitHub branches, PRs, issues and exact-head checks are authoritative.
 - Gate 0 remains **OPEN**; Gate 1 remains **BLOCKED**. No PR merge, host
   qualification, release approval or production readiness is implied.
 
-## Single next action — close scanner-integrity and evidence gates
+## Single next action — owner disposition and independent review
 
 Follow Task 0 at the top of [IMPLEMENTATION_BACKLOG.md](IMPLEMENTATION_BACKLOG.md).
-Agent #96 has passed combined #87/#90/#91 CI, including the 100-iteration
-native Linux heartbeat regression. It remains a validation-only draft; do not
-merge it or infer independent review from CI.
+Agent #96 passed combined #87/#90/#91 CI, including the 100-iteration native
+Linux heartbeat regression. It remains a validation-only draft; do not merge
+it or infer independent review from CI.
 
-Agent [#97](https://github.com/gitarman94/Euryphos-Agent/pull/97) fixes the
-false-green dependency-license scan. Current head:
-`d133882c635eb4d3cc60307713d99116b85bc828`. Its previous exact-head
-`bd92fb38a8c4298b0b5e1136a038944344109af2` passed Linux/Go validation and
-Windows process-tree checks. The true scan found 356/356 Go module packages,
-356 exact PURLs and exact package-name/version parity with the pinned module
-map. Root-only license evidence is used (no recursive local/remote cache scan):
-308 modules have one root evidence file, 43 have two, one has three, and four
-have none. Syft reports 22 unique license expressions. Grant reports 329
-allowed, 27 denied and 4 unlicensed; the four unlicensed packages exactly
-match the four modules with zero root license evidence. Govulncheck exited 0.
-The strict Grant gate fails, as intended, and no DEC-086 policy, allowlist,
-ignore, dependency or exception was changed. The downloaded push artifact
-[#17652161426](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51307347715/artifacts/17652161426)
-has SHA-256
-`b34151e1c34758b3513de5993957ab751725ae9500dfa97cf8440652394629d5`;
-356/356 module names/versions match and the artifact bytes match the digest.
-A final exact-ID regression guard compares zero-root-evidence module IDs to Syft `NOASSERTION` Go-module package IDs. The first selector attempt failed on the synthetic directory package, which has no Go `sourceInfo`; the selector was narrowed to Go PURLs and the expected module source path, and a local check against the retained SPDX artifact matched the four expected IDs. The corrected code is commit `abccf563a52c377709ec496aac90b335728c7828`; current PR #97 head also contains this handoff synchronization at `d133882c635eb4d3cc60307713d99116b85bc828`. Exact-head push run [#51308350356](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51308350356) is in progress. Do not call the latest head validated until both exact-head push and PR checks complete.
+Agent [#97](https://github.com/gitarman94/Euryphos-Agent/pull/97) corrects the
+false-green dependency-license scan. Current PR head is
+`0a894cc157995ae300a247bc1c457bf6fe3d502f`; its code head is
+`d133882c635eb4d3cc60307713d99116b85bc828` (the final handoff commit changes
+documentation only). Exact push [#51308350356](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51308350356)
+and PR [#51308362993](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51308362993)
+checks complete: `validate` and `windows-process-tree` passed; `supply-chain`
+failed only at the intended Grant license-policy gate after all scan guards
+passed.
+
+The verified scan covers all 356 pinned Go modules, 356 unique PURLs and exact
+module-name/version parity. Root-only license evidence (no recursive cache
+lookup) was staged for 352 modules; four had no root license files. Syft found
+22 unique license expressions. Grant evaluated 356 packages: 329 allowed, 27
+denied and 4 unlicensed. Denials include ten MPL-2.0 packages,
+`howett.net/plist@v1.0.1` (BSD-2-Clause-Views) and additional unknown/LicenseRef
+or other denied expressions. The four unlicensed module IDs exactly match the
+four Syft `NOASSERTION` Go-module IDs. Govulncheck exited 0. Artifact
+[#17652775959](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51308350356/artifacts/17652775959)
+SHA-256:
+`ab631b5de79c109248fd064203d981a7f8d4083bffea06bb1419122945b6dde7`.
+The artifact bytes and 356-row source map, SPDX, version parity and unlicensed
+ID parity were verified. The Grant failure is correct and mandatory; no
+DEC-086 policy, allowlist, ignore, dependency or license exception changed.
+The owner must provide a disposition for every denied/unlicensed module.
+
+Independent review of #90/#91 and the scanner source/evidence selection in #97
+remains outstanding. The #87 Windows overlap audit retains 30 skips; those are
+not passes. Do not merge any source or validation-only draft or bypass external
+review, owner policy or host gates.
 
 ### Agent #93 — separate go-licenses diagnostic
 
