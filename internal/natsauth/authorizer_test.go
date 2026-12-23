@@ -147,6 +147,7 @@ func TestMasterAuthorizationUsesDedicatedMasterAuthenticator(t *testing.T) {
 			deviceCalled = true
 			return testDeviceID, nil
 		},
+		OnCertificateAuthorized: func(context.Context, CertificateSession) error { return nil },
 		JWTLifetime: 10 * time.Minute,
 	})
 	if err != nil {
@@ -288,6 +289,7 @@ func TestAuthCalloutXKeyEncryptsRequestsAndResponses(t *testing.T) {
 		MasterAuthenticator: func(context.Context, []*x509.Certificate) error {
 			return errors.New("Master authorization is not expected")
 		},
+		OnCertificateAuthorized: func(context.Context, CertificateSession) error { return nil },
 		JWTLifetime: 10 * time.Minute,
 	})
 	if err != nil {
