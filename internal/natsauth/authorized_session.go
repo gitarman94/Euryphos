@@ -176,6 +176,7 @@ func certificateSessionTag(session CertificateSession) string {
 		session.IssuerFingerprintSHA256,
 		session.CertificateSerialHex,
 		strconv.FormatInt(session.UserJWTExpiresAt.Unix(), 10),
+		strconv.FormatInt(session.AuthenticatedAt.UnixNano(), 10),
 	}, "\x00")
 	digest := sha256.Sum256([]byte(binding))
 	return "euryphos-session-v1-" + hex.EncodeToString(digest[:])
