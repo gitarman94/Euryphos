@@ -78,8 +78,8 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 	if clientService == "" {
 		clientService = "master"
 	}
-	if clientService != "master" && clientService != "nats-auth" {
-		return nil, errors.New("NATS client service must be either master or nats-auth")
+	if clientService != "master" && clientService != "nats-auth" && clientService != "nats-control" {
+		return nil, errors.New("NATS client service must be master, nats-auth, or nats-control")
 	}
 	identity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceClient,
