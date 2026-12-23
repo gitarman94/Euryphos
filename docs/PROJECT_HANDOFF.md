@@ -82,23 +82,16 @@ live-run skip. This output explicitly remains unsigned diagnostic evidence
 acceptance, owner-host acceptance or independent review.
 
 
-### Current implementation PRs to reconcile, not duplicate
+### Current implementation PRs and combined qualification
 
-- Agent #90 broker CA owner/DACL hardening:
-  `0239653895c11f421901c11c08808fcabdbb7b10`; exact-head PR Go, Windows process-tree, supply-chain and actionlint checks passed
-  ([Go run 51196476005](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51196476005), [actionlint run 51196475897](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51196475897)); matching push checks passed as well.
-- Agent #91 deterministic heartbeat regression:
-  `2ca9699a8e3e366b83e9edf4344bf9473f26029b`; exact-head PR and push Go validation, Windows process-tree and supply-chain checks passed
-  ([PR run 51132825992](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132825992), [push run 51132798072](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132798072)).
-- Agent #87 HTTP compatibility retirement remains the overlap review surface. The current branches share changed files: #87 and #90 both modify `.github/workflows/go.yml`, `README.md` and `cmd/euryphos-agent/state_journal_test.go`; #87 and #91 both modify `cmd/euryphos-agent/cycle_test.go`. The existing Linux combined fixture is #90+#91 over main, not over #87. Rebase/resolve these common files deliberately and execute the resulting #87+#90+#91 combination natively before integration.
-- Server #196 / Agent #89 is the current CRL consumer regression pair.
-  Server #197 is stacked on #196 and adds protected CRL write serialization
-  plus revoked-Master new-session rejection. Their native validation is recorded
-  in the owning PRs; independent review remains outstanding.
+- Agent #96 is a **validation-only draft** at `4002de2ff8de113975d9ee3724c3a9b2d9c491c2`, based on current Agent main `23658c320f33d19acd055c323b9b533d9aa73e99`. It composes #87 NATS-only retirement, #90 broker-CA opened-handle/owner/DACL hardening, and #91's deterministic heartbeat test. The test no longer creates a dummy HTTP server because the #87 client has no HTTP API; the NATS-only source guard remains. Actionlint run [#51303353214](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51303353214) passed; combined Go run [#51303353121](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51303353121) was still running at this snapshot. Do not merge #96; it exists to qualify the combined source and preserve a concrete overlap result.
+- Source PR heads remain Agent #87 `4e5dbd6a35e71d60ac8c928ad1b9d134d390c26e`, #90 `0239653895c11f421901c11c08808fcabdbb7b10`, and #91 `2ca9699a8e3e366b83e9edf4344bf9473f26029b`. #90/#91 exact-head CI and previous isolated native Linux fixtures passed; #96 is the first combined #87+#90+#91 qualification surface.
+- Agent #93 remains draft and stacked on #86. Its exact-head validation harness passes, but supply-chain fails: candidate go-licenses metadata scans are incomplete under readonly module enforcement and the authoritative Syft/Grant gate still denies 11 scanner dependencies. Reports and exact results are on [#93](https://github.com/gitarman94/Euryphos-Agent/pull/93) and [#86](https://github.com/gitarman94/Euryphos-Agent/pull/86); do not change the license policy.
+- Agent #94 preserves the transfer records and original patches. The four existing native Linux artifacts cover baseline, #90-only, #91-only and #90+#91; they do not include #87. Windows #87-overlap evidence has 30 skips, including platform-dependent TLS/CRL/mTLS scenarios; skips are not passes. The preservation-gap register still lists the missing raw transfer archive and source snapshots.
+- Server #196 / Agent #89 is the CRL consumer regression pair. Server #197 is stacked on #196 and covers protected CRL write serialization and revoked-Master new-session rejection. Keep review and merge order tied to the owning PRs and the current lifecycle.
 
-Do not create duplicate source PRs for changes already represented by #90/#91.
-Replay the original #94 patches only in clean worktrees at the exact recorded
-baselines and compare against #87/#89/current PR heads.
+Do not create duplicate source PRs or replay archived patches outside exact-source worktrees. #96 is a test candidate, not a source-of-truth replacement for #87/#90/#91.
+
 
 ## Scanner and policy boundary
 
