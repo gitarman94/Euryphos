@@ -96,8 +96,8 @@ func watchProtectedNATSCRLDirectory(ctx context.Context, directory string, recon
 	if err != nil {
 		return fmt.Errorf("initialize protected CRL filesystem watch: %w", err)
 	}
-	watchDescriptor, err := unix.InotifyAddWatch(fd, directory,
-		unix.IN_MOVED_TO|unix.IN_CLOSE_WRITE|unix.IN_CREATE|unix.IN_ATTRIB|unix.IN_DELETE|unix.IN_Q_OVERFLOW)
+	_, err = unix.InotifyAddWatch(fd, directory,
+		unix.IN_MOVED_TO|unix.IN_CLOSE_WRITE|unix.IN_CREATE|unix.IN_ATTRIB|unix.IN_DELETE)
 	if err != nil {
 		_ = unix.Close(fd)
 		return fmt.Errorf("watch protected CRL directory: %w", err)
@@ -175,7 +175,6 @@ func watchProtectedNATSCRLDirectory(ctx context.Context, directory string, recon
 					log.Printf("NATS CRL event reconciliation failed: %v", err)
 				}
 			}
-			_ = watchDescriptor
 		}
 	}()
 	return nil
@@ -312,9 +311,10 @@ func kickNATSAuthenticatedSession(ctx context.Context, connection *nats.Conn, se
 		return fmt.Errorf("encode NATS KICK request: %w", err)
 	}
 	subject := "$SYS.REQ.SERVER." + session.BrokerServerID + ".KICK"
-	requestCtx, cancel := context.WithTimeout(ctx, natsCRLKickTimeout)
-	defer cancel()
-	response, err := connection.RequestWithContext(requestCtx, subject, payload)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	response, err := connection.Request(subject, payload, natsCRLKickTimeout)
 	if err != nil {
 		return fmt.Errorf("request targeted NATS broker KICK for connection %d on %s: %w", session.ConnectionID, session.BrokerServerID, err)
 	}
