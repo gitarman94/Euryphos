@@ -19,9 +19,9 @@
 - Historical Server/Agent heads, source overlap decisions, dependency order and validation facts are retained with machine-specific paths redacted.
 
 ### Agent PR #93
-- Scanner diagnostic implementation, fail-closed output/reporting logic, workflow validation and failure-injection tests.
-- The latest Darwin target assertion fix is pending exact-head CI.
-- The actual readonly dependency-module evaluation failure remains unresolved, and the existing Syft/Grant gate still reports 11 denied scanner dependencies (10 MPL-2.0, one BSD-2-Clause-Views). No policy exception/ignore was introduced.
+- Scanner diagnostic implementation, fail-closed output/reporting logic, workflow validation and failure-injection tests. Current head: `1a266788ced90b1b5cb2d8943cf0ffab04aefc1e`.
+- Exact-head run [#51300558385](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51300558385) passes `validate` and `windows-process-tree`; authoritative `supply-chain` fails. The pinned go-licenses evaluation is incomplete on linux/amd64, windows/amd64 and darwin/arm64 because it requests go.mod updates under `-mod=readonly`; first-party Agent package discovery also reports packages without discovered licenses. Reports are preserved in [#17649336354](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51300558385/artifacts/17649336354).
+- The strict Syft/Grant DEC-086 gate still denies 11 scanner dependencies (10 MPL-2.0, one BSD-2-Clause-Views); full reports are in [#17648467884](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51300558385/artifacts/17648467884). No policy exception, ignore, dependency or allowlist change was introduced.
 
 ### Agent PR #94
 - Separate runtime and heartbeat patches with original patch SHA-256.
@@ -53,3 +53,11 @@ The complete list and contents are represented in the local sanitized tar manife
 - Verify exact-head CI and the final GitHub PR file list. Do not merge automatically.
 
 **No approval, source integration, policy relaxation, host acceptance or release state changes are implied by this register.**
+
+## Validation artifact verification — 2026-12-23
+
+The four native Linux Agent fixture artifacts are retained on GitHub runs #51093120057, #51093165572, #51093184086 and #51093203723. Each ZIP's internal 51-entry `EVIDENCE.sha256` manifest was checked locally against the downloaded bytes; all entries matched. These fixtures cover baseline, #90-only, #91-only and #90+#91 combined, with focused/full/vet and heartbeat x100 exits all zero. Their relevant Git blobs match the current #90/#91 PR heads. No native Linux #87-overlap fixture is present; the Windows overlap result remains 236 passes with 30 skips.
+
+The pinned-NATS package artifact #17562116450 from Server run #51093424009 was also downloaded. Its outer ZIP SHA-256 is `a915efce1d924a64a1e8da3197f510370fc532e2ac34d11eb0a4163b6f471df8`; its 79-entry evidence manifest, embedded package checksums, Agent candidate tar checksum and NATS v2.15.3 archive checksum all verify. The recorded paired tests passed without live-run skips, but the artifact explicitly says `acceptedPackage:false`, unsigned and diagnostic-only.
+
+Agent #90/#91 exact-head CI is green, but independent external security/source review remains outstanding. Branch overlap with #87 is not resolved: #87/#90 share workflow, README and state-journal test changes; #87/#91 share cycle-test changes. Rebase and native Linux validation of the combined source remain required before integration.
