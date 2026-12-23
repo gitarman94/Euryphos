@@ -28,6 +28,7 @@ func newCertificateExpiryTestAuthorizer(t *testing.T, now time.Time, issuer, ser
 		MasterAuthenticator: func(context.Context, []*x509.Certificate) error {
 			return nil
 		},
+		OnCertificateAuthorized: func(context.Context, CertificateSession) error { return nil },
 		JWTLifetime: time.Hour,
 		Now: func() time.Time {
 			return now

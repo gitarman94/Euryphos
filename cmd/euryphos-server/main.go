@@ -1470,6 +1470,28 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (31)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (32)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (33)`,
+		`CREATE TABLE IF NOT EXISTS nats_authenticated_sessions (
+			broker_server_id TEXT NOT NULL,
+			connection_id TEXT NOT NULL CHECK(length(connection_id) BETWEEN 1 AND 20 AND connection_id NOT GLOB '*[^0-9]*'),
+			client_name TEXT NOT NULL,
+			identity_type TEXT NOT NULL CHECK(identity_type IN ('device','master')),
+			identity_id TEXT NOT NULL,
+			certificate_fingerprint_sha256 TEXT NOT NULL CHECK(length(certificate_fingerprint_sha256)=64 AND certificate_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'),
+			issuer_fingerprint_sha256 TEXT NOT NULL CHECK(length(issuer_fingerprint_sha256)=64 AND issuer_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'),
+			certificate_serial_hex TEXT NOT NULL CHECK(length(certificate_serial_hex) BETWEEN 1 AND 512 AND certificate_serial_hex NOT GLOB '*[^0-9a-f]*'),
+			certificate_not_after_unix INTEGER NOT NULL,
+			user_jwt_expires_unix INTEGER NOT NULL,
+			authenticated_at_unix INTEGER NOT NULL,
+			session_tag TEXT NOT NULL,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY(broker_server_id, connection_id),
+			CHECK(user_jwt_expires_unix < certificate_not_after_unix)
+		) WITHOUT ROWID`,
+		`CREATE INDEX IF NOT EXISTS idx_nats_authenticated_sessions_certificate
+			ON nats_authenticated_sessions(issuer_fingerprint_sha256, certificate_serial_hex, user_jwt_expires_unix)`,
+		`CREATE INDEX IF NOT EXISTS idx_nats_authenticated_sessions_expiry
+			ON nats_authenticated_sessions(user_jwt_expires_unix)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (34)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
