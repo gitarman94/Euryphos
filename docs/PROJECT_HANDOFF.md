@@ -20,22 +20,43 @@ GitHub branches, PRs, issues and exact-head checks are authoritative.
 - Gate 0 remains **OPEN**; Gate 1 remains **BLOCKED**. No PR merge, host
   qualification, release approval or production readiness is implied.
 
-## Single next action — validate ZIP-preserved changes before integration
+## Single next action — close scanner-integrity and evidence gates
 
 Follow Task 0 at the top of [IMPLEMENTATION_BACKLOG.md](IMPLEMENTATION_BACKLOG.md).
-Do not merge or overlay archived patches before exact-base/source-manifest
-verification, validation-evidence verification, overlap review and independent
-security/source review. Rerun only where the exact source, package or evidence
-hash does not match the recorded candidate.
+Agent #96 has passed combined #87/#90/#91 CI, including the 100-iteration
+native Linux heartbeat regression. It remains a validation-only draft; do not
+merge it or infer independent review from CI.
 
-### Agent #93 — scanner diagnostic code
+Agent [#97](https://github.com/gitarman94/Euryphos-Agent/pull/97) fixes the
+false-green dependency-license scan. Current head:
+`14c231fb731cf38613ecbee2f303ccc66c2ed7ca`. Its previous exact-head
+`bd92fb38a8c4298b0b5e1136a038944344109af2` passed Linux/Go validation and
+Windows process-tree checks. The true scan found 356/356 Go module packages,
+356 exact PURLs and exact package-name/version parity with the pinned module
+map. Root-only license evidence is used (no recursive local/remote cache scan):
+308 modules have one root evidence file, 43 have two, one has three, and four
+have none. Syft reports 22 unique license expressions. Grant reports 329
+allowed, 27 denied and 4 unlicensed; the four unlicensed packages exactly
+match the four modules with zero root license evidence. Govulncheck exited 0.
+The strict Grant gate fails, as intended, and no DEC-086 policy, allowlist,
+ignore, dependency or exception was changed. The downloaded push artifact
+[#17652161426](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51307347715/artifacts/17652161426)
+has SHA-256
+`b34151e1c34758b3513de5993957ab751725ae9500dfa97cf8440652394629d5`;
+356/356 module names/versions match and the artifact bytes match the digest.
+A final exact-ID regression guard comparing zero-root-evidence modules to
+Syft `NOASSERTION` packages is now in #97 head `14c231fb...`; push
+[#51307951538](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51307951538)
+and PR checks are still running. Do not call this last commit validated until
+both complete.
+
+### Agent #93 — separate go-licenses diagnostic
 
 Current head: `1a266788ced90b1b5cb2d8943cf0ffab04aefc1e`.
 
-- Exact-head push run [#51300558385](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51300558385): `validate` and `windows-process-tree` passed; `supply-chain` failed. The full fail-closed diagnostic/reporting test harness now passes after two test-only corrections: newline-delimited fake-scanner output and safe capture of the expected non-zero competing evaluator `wait`.
-- Candidate pinned go-licenses v2.0.1 evaluation is **not complete**. Agent and scanner dependency scans fail for linux/amd64, windows/amd64 and darwin/arm64 because go-licenses requests go.mod updates while `-mod=readonly` is enforced. Agent first-party package discovery also reports packages without a discovered license. Reports and per-target exits are retained in [artifact #17649336354](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51300558385/artifacts/17649336354), SHA-256 `7bf9be055168914df9b496c119c2cbb78cb69b802f1098e2ea998d080eb684da`.
-- The authoritative Syft/Grant DEC-086 gate independently fails with 11 denied scanner dependencies (10 MPL-2.0 and one BSD-2-Clause-Views); project dependency and govulncheck license subchecks pass. Full supply-chain reports are retained in [artifact #17648467884](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51300558385/artifacts/17648467884), SHA-256 `dd04b52df026626f9aa6d4d307946bfa554deaeea39986ce123393c3e26ea7a0`.
-- No dependency, scanner policy, allowlist or ignore was changed. #93 remains diagnostic-only and stacked on #86; it does not satisfy DEC-086 or authorize a scanner replacement/merge.
+- Exact-head push run [#51300558385](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51300558385): `validate` and `windows-process-tree` passed; `supply-chain` failed. The fail-closed reporting harness passes after the two test-only corrections for newline-delimited fake scanner records and expected concurrent-process rejection.
+- Candidate pinned go-licenses v2.0.1 evaluation remains incomplete. Agent and scanner dependency scans request go.mod updates while `-mod=readonly` is enforced for linux/amd64, windows/amd64 and darwin/arm64. First-party Agent package discovery also reports packages without discovered license metadata. Reports are retained in [artifact #17649336354](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51300558385/artifacts/17649336354), SHA-256 `7bf9be055168914df9b496c119c2cbb78cb69b802f1098e2ea998d080eb684da`.
+- #93 is diagnostic-only and stacked on #86; do not treat it as replacing the authoritative Syft/Grant scan or as satisfying DEC-086. No dependency, policy, allowance or ignore change was made.
 
 ### Agent #94 — preserved original patches and evidence
 
@@ -82,15 +103,15 @@ live-run skip. This output explicitly remains unsigned diagnostic evidence
 acceptance, owner-host acceptance or independent review.
 
 
-### Current implementation PRs and combined qualification
+### Current implementation PRs and review order
 
-- Agent #96 is a **validation-only draft** at `4002de2ff8de113975d9ee3724c3a9b2d9c491c2`, based on current Agent main `23658c320f33d19acd055c323b9b533d9aa73e99`. It composes #87 NATS-only retirement, #90 broker-CA opened-handle/owner/DACL hardening, and #91's deterministic heartbeat test. The test no longer creates a dummy HTTP server because the #87 client has no HTTP API; the NATS-only source guard remains. Actionlint run [#51303353214](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51303353214) passed; combined Go run [#51303353121](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51303353121) was still running at this snapshot. Do not merge #96; it exists to qualify the combined source and preserve a concrete overlap result.
-- Source PR heads remain Agent #87 `4e5dbd6a35e71d60ac8c928ad1b9d134d390c26e`, #90 `0239653895c11f421901c11c08808fcabdbb7b10`, and #91 `2ca9699a8e3e366b83e9edf4344bf9473f26029b`. #90/#91 exact-head CI and previous isolated native Linux fixtures passed; #96 is the first combined #87+#90+#91 qualification surface.
-- Agent #93 remains draft and stacked on #86. Its exact-head validation harness passes, but supply-chain fails: candidate go-licenses metadata scans are incomplete under readonly module enforcement and the authoritative Syft/Grant gate still denies 11 scanner dependencies. Reports and exact results are on [#93](https://github.com/gitarman94/Euryphos-Agent/pull/93) and [#86](https://github.com/gitarman94/Euryphos-Agent/pull/86); do not change the license policy.
-- Agent #94 preserves the transfer records and original patches. The four existing native Linux artifacts cover baseline, #90-only, #91-only and #90+#91; they do not include #87. Windows #87-overlap evidence has 30 skips, including platform-dependent TLS/CRL/mTLS scenarios; skips are not passes. The preservation-gap register still lists the missing raw transfer archive and source snapshots.
-- Server #196 / Agent #89 is the CRL consumer regression pair. Server #197 is stacked on #196 and covers protected CRL write serialization and revoked-Master new-session rejection. Keep review and merge order tied to the owning PRs and the current lifecycle.
+- Agent #96 is a **validation-only draft** at `ccd9533985433c5f95841610fe0e95ca3f3eb765`. Exact-head push/PR Go validation and actionlint passed: Go [#51304684925](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51304684925) / [#51304695952](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51304695952), lint [#51304685014](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51304685014) / [#51304696036](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51304696036). Its native Linux heartbeat x100 step, NATS-only source guard, full tests, vet, pinned-NATS bootstrap, Linux packaging, cross-builds, Windows DACL/state-key and process-tree checks passed. Its supply-chain job was a false-green empty scan, corrected separately in #97; do not reuse it as license evidence.
+- Source PR heads remain Agent #87 `4e5dbd6a35e71d60ac8c928ad1b9d134d390c26e`, #90 `0239653895c11f421901c11c08808fcabdbb7b10`, and #91 `2ca9699a8e3e366b83e9edf4344bf9473f26029b`. #96 validates the combined code tree but does not resolve external review or the 30 Windows overlap skips. Keep source PRs open/draft pending independent review.
+- Agent #97 is draft and open at `14c231fb731cf38613ecbee2f303ccc66c2ed7ca`; it corrects the SBOM module graph and root-license evidence scope. Previous head `bd92fb...` validates all 356 module/package entries; Grant remains red with 27 denied and four unlicensed. The current guard and exact-head PR/push checks remain pending. No policy modification is approved.
+- Agent #94 preserves the transfer records and original patches. Four native Linux artifacts cover baseline, #90-only, #91-only and #90+#91; not #87. Windows #87-overlap evidence has 30 skips, including TLS/CRL/mTLS; skips are not passes. The preservation-gap register still lists the missing raw transfer archive and source snapshots.
+- Server #196 / Agent #89 is the CRL consumer regression pair. Exact-pair run [#51101299219](https://github.com/gitarman94/Euryphos/actions/runs/51101299219) passed; artifact [#17566206500](https://github.com/gitarman94/Euryphos/actions/runs/51101299219/artifacts/17566206500) was downloaded and verified (108 evidence hashes). Stacked Server #197 has 24/24 checks green and exact-pair run [#51108012615](https://github.com/gitarman94/Euryphos/actions/runs/51108012615) passed; artifact [#17567647621](https://github.com/gitarman94/Euryphos/actions/runs/51108012615/artifacts/17567647621) was verified (114 evidence hashes), including concurrent CRL write and revoked-Master new-session denial. Both PRs remain drafts; independent reviews and owner freshness/session decisions remain outstanding.
 
-Do not create duplicate source PRs or replay archived patches outside exact-source worktrees. #96 is a test candidate, not a source-of-truth replacement for #87/#90/#91.
+Do not create duplicate source PRs or replay archived patches outside exact-source worktrees. No PR merge, policy acceptance, trust change, production approval, host qualification or release is implied.
 
 
 ## Scanner and policy boundary
