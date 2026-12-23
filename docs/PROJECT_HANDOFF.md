@@ -1,24 +1,24 @@
 # Euryphos — Continuation Handoff
 
-**Snapshot:** 2026-12-23. Read [AGENTS.md](../AGENTS.md) and the
+**Snapshot:** 2026-12-23 (after documentation PR #195 merge). Read [AGENTS.md](../AGENTS.md) and the
 [Implementation Backlog](IMPLEMENTATION_BACKLOG.md) before continuing. Live
 GitHub branches, PRs, issues and exact-head checks are authoritative.
 
 ## Authoritative source and gates
 
-- Server `main`: `3afa20d6990912974ea238c84631ff9496ef8629`.
+- Server `main`: `2ab55de5d7984197b49ef02b945a826198a458f3` (documentation-only PR #195 squash merge).
 - Agent `main`: `23658c320f33d19acd055c323b9b533d9aa73e99`.
-- Server docs PR [#195](https://github.com/gitarman94/Euryphos/pull/195) is
-  draft/open. It carries the ZIP validation task at the top of the backlog, a
-  sanitized transfer continuation, W2 review draft and cross-repository
-  reconciliation.
+- Server docs PR [#195](https://github.com/gitarman94/Euryphos/pull/195) merged
+  as `2ab55de5d7984197b49ef02b945a826198a458f3`. Its documentation-only changes
+  now live on `main`: pending backlog order, alpha test/runbook synchronization,
+  sanitized transfer continuation, W2 review draft and preservation-gap register.
 - Agent [#93](https://github.com/gitarman94/Euryphos-Agent/pull/93) preserves
   scanner diagnostic tooling, stacked on Agent #86.
 - Agent [#94](https://github.com/gitarman94/Euryphos-Agent/pull/94) preserves
   the original separate runtime/heartbeat patches and their structured
   validation audit, hashes and reconciliation notes.
-- Gate 0 remains **OPEN**; Gate 1 remains **BLOCKED**. No PR merge, host
-  qualification, release approval or production readiness is implied.
+- Gate 0 remains **OPEN**; Gate 1 remains **BLOCKED**. No product-source PR
+  merge, host qualification, release approval or production readiness is implied.
 
 ## Single next action — owner disposition and independent review
 
@@ -127,7 +127,7 @@ Rebased #197 PR Go workflow [#51313469867](https://github.com/gitarman94/Eurypho
 - Agent #94 preserves the transfer records and original patches. Four native Linux artifacts cover baseline, #90-only, #91-only and #90+#91; not #87. Windows #87-overlap evidence has 30 skips, including TLS/CRL/mTLS; skips are not passes. The preservation-gap register still lists the missing raw transfer archive and source snapshots.
 - Server #196 / Agent #89 is the CRL consumer regression pair. Exact-pair run [#51101299219](https://github.com/gitarman94/Euryphos/actions/runs/51101299219) passed; artifact [#17566206500](https://github.com/gitarman94/Euryphos/actions/runs/51101299219/artifacts/17566206500) was downloaded and verified (108 evidence hashes). Stacked Server #197 has 24/24 checks green and exact-pair run [#51108012615](https://github.com/gitarman94/Euryphos/actions/runs/51108012615) passed; artifact [#17567647621](https://github.com/gitarman94/Euryphos/actions/runs/51108012615/artifacts/17567647621) was verified (114 evidence hashes), including concurrent CRL write and revoked-Master new-session denial. Both PRs remain drafts; independent reviews and owner freshness/session decisions remain outstanding.
 
-Do not create duplicate source PRs or replay archived patches outside exact-source worktrees. No PR merge, policy acceptance, trust change, production approval, host qualification or release is implied.
+Do not create duplicate source PRs or replay archived patches outside exact-source worktrees. The documentation-only PR #195 is merged; no product-source PR merge, policy acceptance, trust change, production approval, host qualification or release is implied.
 
 
 ## Scanner and policy boundary
