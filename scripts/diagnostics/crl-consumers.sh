@@ -38,9 +38,9 @@ trap finish EXIT
 git ls-files -z | xargs -0 sha256sum > "$EVIDENCE/server-source.sha256"
 (cd "$agent" && git ls-files -z | xargs -0 sha256sum) > "$EVIDENCE/agent-source.sha256"
 run_check natsclient "$ROOT" 300 go test ./internal/natsclient -count=10 -timeout=4m -v
-run_check server-crl "$ROOT" 300 go test ./cmd/euryphos-server -run 'TestValidatePresentedNATSMasterCertificateFailsClosedForInvalidCRL|TestAuthenticateNATSDeviceFailsClosedForInvalidCRLMaterial' -count=10 -timeout=4m -v
+run_check server-crl "$ROOT" 300 go test ./cmd/euryphos-server -run 'TestValidatePresentedNATSMasterCertificateFailsClosedForInvalidCRL|TestAuthenticateNATSMasterUsesProtectedCurrentCRL|TestAuthenticateNATSDeviceFailsClosedForInvalidCRLMaterial' -count=10 -timeout=4m -v
 run_check agent-crl "$agent" 300 go test ./cmd/euryphos-agent -run '^TestAgentNATSTLSFailsClosedForInvalidCRL$' -count=10 -timeout=4m -v
-for spec in 'natsclient:TestNewTLSConfigFailsClosedForInvalidCRLAtEveryNATSCaller' 'server-crl:TestValidatePresentedNATSMasterCertificateFailsClosedForInvalidCRL' 'server-crl:TestAuthenticateNATSDeviceFailsClosedForInvalidCRLMaterial' 'agent-crl:TestAgentNATSTLSFailsClosedForInvalidCRL'; do
+for spec in 'natsclient:TestNewTLSConfigFailsClosedForInvalidCRLAtEveryNATSCaller' 'server-crl:TestValidatePresentedNATSMasterCertificateFailsClosedForInvalidCRL' 'server-crl:TestAuthenticateNATSMasterUsesProtectedCurrentCRL' 'server-crl:TestAuthenticateNATSDeviceFailsClosedForInvalidCRLMaterial' 'agent-crl:TestAgentNATSTLSFailsClosedForInvalidCRL'; do
   file="${spec%%:*}"; name="${spec#*:}"
   [[ "$(grep -c "^--- PASS: $name (" "$EVIDENCE/$file.stdout" || true)" == 10 ]] || failed=1
 done
