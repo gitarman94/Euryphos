@@ -83,7 +83,7 @@ run_check agent-live "$agent" 600 go test ./cmd/euryphos-agent -run '^TestAgent(
 run_check server-live "$ROOT" 900 go test ./cmd/euryphos-server -run '^TestNATS(BootstrapEndToEndWithAgentBinary|DeviceCertificateRotationControlRequestReply)$' -count=1 -timeout=10m -v
 for name in TestAgentNATSBootstrapEnrollmentAgainstPinnedServer TestAgentForceCancelResultReplaysLocalTombstoneOverPinnedNATS; do grep -q "^--- PASS: $name (" "$EVIDENCE/agent-live.stdout" || failed=1; done
 for name in TestNATSBootstrapEndToEndWithAgentBinary TestNATSDeviceCertificateRotationControlRequestReply; do grep -q "^--- PASS: $name (" "$EVIDENCE/server-live.stdout" || failed=1; done
-grep -Eq '^[[:space:]]*--- PASS: TestNATSBootstrapEndToEndWithAgentBinary/RevokedMasterNewSession \\(' "$EVIDENCE/server-live.stdout" || failed=1
+grep -Fq -- '--- PASS: TestNATSBootstrapEndToEndWithAgentBinary/RevokedMasterNewSession (' "$EVIDENCE/server-live.stdout" || failed=1
 if grep -q -- '--- SKIP:' "$EVIDENCE/agent-live.stdout" "$EVIDENCE/server-live.stdout" "$EVIDENCE/server-crl.stdout" "$EVIDENCE/agent-crl.stdout" "$EVIDENCE/protected-crl.stdout"; then failed=1; fi
 (cd "$ROOT" && sha256sum --check "$EVIDENCE/server-source.sha256") > "$EVIDENCE/server-integrity-after.txt"
 (cd "$agent" && sha256sum --check "$EVIDENCE/agent-source.sha256") > "$EVIDENCE/agent-integrity-after.txt"
