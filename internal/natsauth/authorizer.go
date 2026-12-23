@@ -326,7 +326,25 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 	}
 	userClaims := jwt.NewUserClaims(request.UserNkey)
 	userClaims.Audience = "$G"
-	userClaims.Expires = now.Add(a.jwtLifetime).Unix()
+	userJWTExpiry := now.Add(a.jwtLifetime).Unix()
+	if len(verifiedChain) > 0 {
+		// NATS enforces a user JWT's expiry on an established connection and
+		// closes the socket when it expires. Do not let a certificate-backed
+		// session outlive any certificate in the TLS-verified identity chain.
+		for _, certificate := range verifiedChain {
+			if certificate == nil {
+				return "", errors.New("verified client certificate chain contains a nil certificate")
+			}
+			certificateExpiry := certificate.NotAfter.UTC().Unix()
+			if certificateExpiry < userJWTExpiry {
+				userJWTExpiry = certificateExpiry
+			}
+		}
+		if userJWTExpiry <= now.Unix() {
+			return a.signedDenial(request, now, encrypted, senderXKey)
+		}
+	}
+	userClaims.Expires = userJWTExpiry
 	userClaims.Permissions = permissions
 	userValidation := jwt.CreateValidationResults()
 	userClaims.Validate(userValidation)

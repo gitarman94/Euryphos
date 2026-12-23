@@ -1,6 +1,6 @@
 # Euryphos — Continuation Handoff
 
-**Snapshot:** 2026-12-23 (after documentation PR #195 merge). Read [AGENTS.md](../AGENTS.md) and the
+**Snapshot:** 2026-12-23 (after Server documentation PR #199 merge; Server PR #201 certificate-expiry increment passes exact-head CI and awaits independent review). Read [AGENTS.md](../AGENTS.md) and the
 [Implementation Backlog](IMPLEMENTATION_BACKLOG.md) before continuing. Live
 GitHub branches, PRs, issues and exact-head checks are authoritative.
 
@@ -130,6 +130,22 @@ Exact-head validation for the merged candidate tree passed:
 - Agent #89 original Go push [#51101283273](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51101283273); the paired native diagnostic used the exact Agent test-source head `36be92b7a42921eb3aa1e2a230e53aaaf18a06af`. The merged Agent main commit `e40ecf...` retains that same Agent test/runtime tree while carrying the later current-main handoff.
 
 The merges do **not** complete Server issue [#107](https://github.com/gitarman94/Euryphos/issues/107). The explicit new-session test proves denial on a subsequent connection, not termination of an already-authenticated connection. Owner-confirmed termination behavior for confirmed revocation, certificate expiry and exceeding the configured CRL freshness deadline remains unimplemented/untested across applicable active sessions. The numeric Server-side freshness maximum and refresh cadence remain unapproved. CRL retrieval/validation failure must not be mislabeled as confirmed revocation. Full disposable Debian 13/systemd CRL lifecycle qualification also remains open.
+
+### 2026-12-23 active-session enforcement progress
+
+Server [PR #201](https://github.com/gitarman94/Euryphos/pull/201) is a draft source increment: certificate-authenticated NATS user JWTs expire no later than the earliest `NotAfter` in the verified client certificate chain, bounded by the existing configured JWT lifetime. Bootstrap-token sessions are unchanged. Regression tests cover both Agent/device and Master certificate identities and the certificate-less bootstrap boundary. The PR does not claim immediate disconnect on a still-valid certificate newly added to the CRL, and it does not implement the unapproved numeric freshness deadline.
+
+The implementation/test code head `22b8da3097f2ce17b139ade2b3b76cbe2bdd4309` passed both [push workflow #51360783556](https://github.com/gitarman94/Euryphos/actions/runs/51360783556) and [pull-request workflow #51360790231](https://github.com/gitarman94/Euryphos/actions/runs/51360790231). Both completed successfully: Go tests/vet, supply-chain/SBOM/license/vulnerability checks, Server and PKI-helper builds, Linux release packaging, Setup source build/cross-compilation, ML-DSA TLS/Chromium trust lifecycle, OpenSSH 10.6p1 hybrid/composite SSH interoperability, supported platform prerequisite checks, and Debian 13/systemd disposable integration covering first install/ready gate, actual Setup-over-SSH and injected SSH-loss/read-only recovery. This is not the owner workstation trust import/removal/restart check or full owner-host #22 acceptance.
+
+The implementation/test code head `22b8da3097f2ce17b139ade2b3b76cbe2bdd4309` remains the source baseline for this PR; follow-on commits in this branch change only the handoff and backlog, not runtime or test source. The prior documentation-only head `07506adca80d778ab2943f7223e0de0804ff2a18` passed exact push [#51362487086](https://github.com/gitarman94/Euryphos/actions/runs/51362487086) and PR [#51362501259](https://github.com/gitarman94/Euryphos/actions/runs/51362501259), both successful. The subsequent docs-sync push [#51368950782](https://github.com/gitarman94/Euryphos/actions/runs/51368950782) and PR [#51368959073](https://github.com/gitarman94/Euryphos/actions/runs/51368959073) were in progress at 2026-12-23 15:28Z; do not count them as passes. This handoff/backlog-only refresh requires its own exact-head CI check before integration.
+
+**Review gate:** PR #201 remains draft. No submitted review or inline review thread is recorded. The connected GitHub account is the PR author, so independent approval must be recorded by a separate reviewer; do not self-approve or merge. The next CRL implementation milestone is blocked on that review.
+
+NATS Server 2.15.3 exposes server-directed KICK at `$SYS.REQ.SERVER.<server-id>.KICK` with a connection ID payload. Euryphos pins `github.com/nats-io/jwt/v2 v2.8.3`; the signed auth-callout request contains `server_id.id` and `client_info.id` (`uint64`). The registry implementation following review must bind the verified certificate issuer/serial to the exact broker server ID and connection ID, and retain certificate/JWT expiry information needed to reject stale records. Storage must be protected, durable, bounded and atomically updated; registration must fail closed if it cannot be persisted. Handle auth/CRL publication races, stale-record cleanup, process restart and broker-node restart without issuing KICK against potentially reused connection IDs. Reconcile or safely terminate sessions that predate registry activation, and cover every broker node.
+
+Keep the broker-control identity separate from `EURYPHOS_AUTH`: that dedicated responder must retain only auth-callout and reply-inbox permissions. Provision a separately scoped system-account/control identity with only the server-directed KICK capability required. Authenticated `CONNZ` details can expose live client JWTs; do not use it as the default registry/inventory path. No broker-control privilege expansion or KICK runtime implementation has been committed.
+
+#107 remains open for confirmed-CRL-revocation active-session termination and new-session denial, complete restart/multi-node consumer regressions, any subsequently approved freshness deadline, and disposable owner-host qualification. Numeric Server freshness maximum and refresh cadence remain unapproved; do not infer values.
 
 ### Current implementation PRs and review order
 
