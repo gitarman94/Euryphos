@@ -7,7 +7,7 @@ GitHub branches, PRs, issues and exact-head checks are authoritative.
 ## Authoritative source and gates
 
 - Server product-code baseline: `3afa20d6990912974ea238c84631ff9496ef8629` (unchanged by documentation-only work). Documentation PR #195 is merged as `2ab55de5d7984197b49ef02b945a826198a458f3`; its backlog, handoff, alpha-plan and preservation updates are on `main`.
-- Agent `main`: `23658c320f33d19acd055c323b9b533d9aa73e99`.
+- Agent paired-integration source pin: `1b9df1da2cb53c5b7c5364c900ab08d94a8e0cec`. Compare against Agent `main` confirms the current 16-commit delta is documentation-only (`README.md` and `docs/PROJECT_HANDOFF.md`); no Agent runtime/build source is missing from the Server integration pin.
 - Server docs PR [#195](https://github.com/gitarman94/Euryphos/pull/195) merged
   as `2ab55de5d7984197b49ef02b945a826198a458f3`. Its documentation-only changes
   now live on `main`: pending backlog order, alpha test/runbook synchronization,
