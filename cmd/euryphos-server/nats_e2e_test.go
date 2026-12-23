@@ -2716,6 +2716,16 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		if err := protectedStore.StoreCertificateRevocationList(masterRevokedCRL, time.Now().UTC()); err != nil {
 			t.Fatalf("publish signed revoked-Master CRL to protected store: %v", err)
 		}
+		if err := server.reconcileNATSRevokedSessions(dbCtx); err != nil {
+			t.Fatalf("reconcile active Master session after signed CRL publication: %v", err)
+		}
+		masterDisconnectDeadline := time.Now().Add(5 * time.Second)
+		for masterConnection.IsConnected() && time.Now().Before(masterDisconnectDeadline) {
+			time.Sleep(25 * time.Millisecond)
+		}
+		if masterConnection.IsConnected() {
+			t.Fatal("pinned NATS did not disconnect established revoked Master session")
+		}
 		revokedMaster, err := connectMaster()
 		if err == nil {
 			revokedMaster.Close()
