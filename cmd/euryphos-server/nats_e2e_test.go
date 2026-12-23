@@ -1649,6 +1649,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	server = &Server{
 		db: db,
 		natsAuthConn: restartedAuthConnection,
+		natsControlConn: controlConnection,
 		natsAuthEncryptionKey: restartedEncryptionKey,
 		agentBootstrapTokenHash: bootstrapTokenHash,
 		deviceCertificateIssuer: deviceIssuer,
