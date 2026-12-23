@@ -6,7 +6,9 @@ GitHub branches, PRs, issues and exact-head checks are authoritative.
 
 ## Authoritative source and gates
 
-- Server product-code baseline: `3afa20d6990912974ea238c84631ff9496ef8629` (unchanged by documentation-only work). Documentation PR #195 is merged as `2ab55de5d7984197b49ef02b945a826198a458f3`; its backlog, handoff, alpha-plan and preservation updates are on `main`.
+- Server CRL consumer/source integration is now on `main`: PR #196 merged as `c8305e5db9830168bed95f25272a5a0e18a38a08`; the protected CRL serialization/revoked-Master-new-session changes from stacked PR #197 were integrated to `main` by PR #198 as `5108ee591e089a68365c4fae1a2bf7b2cfa3d459`. The original #197 merge commit `6544db907415c1167bffd09591bb325f56d8958d` was on its stack base, not `main`; #198 is the authoritative main integration.
+- Agent CRL regression PR #89 is merged as `e40ecf90b2b3db5c8f85777b77c147ce6eea3b5d`; it adds test coverage only and does not change Agent runtime behavior. Server's CRL diagnostic workflow is being synchronized to this exact Agent main source pin.
+- Documentation PR #195 remains merged as `2ab55de5d7984197b49ef02b945a826198a458f3`; its backlog, handoff, alpha-plan and preservation updates remain on `main`.
 - Agent paired-integration source pin: `1b9df1da2cb53c5b7c5364c900ab08d94a8e0cec`. Compare against Agent `main` confirms its ahead/zero-behind delta is documentation-only (`README.md` and `docs/PROJECT_HANDOFF.md`); no Agent runtime/build source is missing from the Server integration pin.
 - Server docs PR [#195](https://github.com/gitarman94/Euryphos/pull/195) merged
   as `2ab55de5d7984197b49ef02b945a826198a458f3`. Its documentation-only changes
@@ -17,8 +19,7 @@ GitHub branches, PRs, issues and exact-head checks are authoritative.
 - Agent [#94](https://github.com/gitarman94/Euryphos-Agent/pull/94) preserves
   the original separate runtime/heartbeat patches and their structured
   validation audit, hashes and reconciliation notes.
-- Gate 0 remains **OPEN**; Gate 1 remains **BLOCKED**. No product-source PR
-  merge, host qualification, release approval or production readiness is implied.
+- Gate 0 remains **OPEN**; Gate 1 remains **BLOCKED**. The CRL source/test stack is merged, but this does not establish active-session termination, numerical freshness policy, host qualification, release approval or production readiness.
 
 ## Single next action — run the current-main installer and Server alpha
 
@@ -115,13 +116,20 @@ live-run skip. This output explicitly remains unsigned diagnostic evidence
 acceptance, owner-host acceptance or independent review.
 
 
-### CRL consumer continuation status
+### CRL consumer status — merged to main
 
-Server [PR #196](https://github.com/gitarman94/Euryphos/pull/196) is the current CRL-consumer candidate. Its diff against main is limited to the ten intended workflow/source/test/diagnostic files. The production-path test seam remains test-only: production defaults to `loadNATSAuthStore()` and the fixed system PKI root. `TestAuthenticateNATSMasterUsesProtectedCurrentCRL` invokes disk-backed `authenticateNATSMaster` with no callback override, accepts the current Master, rejects it after the protected CRL revokes the identity, and rejects missing CRL material. Exact-head Go validation [#51336246991](https://github.com/gitarman94/Euryphos/actions/runs/51336246991) and paired live NATS [#51336246959](https://github.com/gitarman94/Euryphos/actions/runs/51336246959) passed for head `6ed115739cf646dd3a07e983588f08d572365312`. Keep the PR draft until independent review is complete.
+Server [PR #196](https://github.com/gitarman94/Euryphos/pull/196) is merged to `main` as `c8305e5db9830168bed95f25272a5a0e18a38a08`. It adds fail-closed CRL consumer validation across the Master and dedicated auth responder NATS TLS clients, the disk-backed Master authenticator, device authorization, and the Agent broker-verification regression pair. The production-path test `TestAuthenticateNATSMasterUsesProtectedCurrentCRL` exercises the real protected-store loader with no callback override: active Master accepted, revoked Master rejected after CRL publication, missing CRL rejected.
 
-Server [PR #197](https://github.com/gitarman94/Euryphos/pull/197) is stacked on #196. Its diff against the #196 base is limited to the five intended CRL serialization files: workflow, live NATS test, protected-store implementation/tests and diagnostics. The native test set covers six protected-store cases x10, production Master authentication x10, CRL consumer tests x10, full suites/vet, pinned-NATS lifecycle and explicit `RevokedMasterNewSession` denial. Exact-head Go validation [#51336267914](https://github.com/gitarman94/Euryphos/actions/runs/51336267914) and paired live NATS [#51336268005](https://github.com/gitarman94/Euryphos/actions/runs/51336268005) passed for head `0da0b6f4b1f9bf4d4325df10077b4315a76c96b6`. Keep the PR draft pending independent review; its base is #196, so preserve that dependency.
+The protected CRL serialization increment was originally stacked as [PR #197](https://github.com/gitarman94/Euryphos/pull/197) on the #196 feature branch. Its first merge commit `6544db907415c1167bffd09591bb325f56d8958d` was therefore on that branch, not `main`. The five-file source/test diff was then integrated to current `main` by [PR #198](https://github.com/gitarman94/Euryphos/pull/198), merged as `5108ee591e089a68365c4fae1a2bf7b2cfa3d459`. It serializes protected CRL read/compare/publish with a root-only sidecar lock, enforces monotonically increasing CRL numbers under concurrent writers, rejects adversarial lock-file states, and retains the explicit `RevokedMasterNewSession` pinned-NATS denial test.
 
-Neither candidate is merged. The numeric Server CRL-freshness maximum and refresh cadence remain separate owner settings. Session semantics for confirmed revocation, certificate expiry and exceeding the freshness deadline are already owner-confirmed; their enforcement across consumers remains implementation/qualification work.
+Agent [PR #89](https://github.com/gitarman94/Euryphos-Agent/pull/89) is merged to Agent `main` as `e40ecf90b2b3db5c8f85777b77c147ce6eea3b5d`. It isolates the NATS broker CRL negative regression tests from the transitional HTTP fixture; it adds no Agent production/runtime code.
+
+Exact-head validation for the merged candidate tree passed:
+- Server #196 Go [#51336246991](https://github.com/gitarman94/Euryphos/actions/runs/51336246991) and live NATS [#51336246959](https://github.com/gitarman94/Euryphos/actions/runs/51336246959).
+- Server #197/#198 Go [#51336267914](https://github.com/gitarman94/Euryphos/actions/runs/51336267914), live NATS [#51336268005](https://github.com/gitarman94/Euryphos/actions/runs/51336268005), and exact-source paired native CRL diagnostic [#51336257866](https://github.com/gitarman94/Euryphos/actions/runs/51336257866). The diagnostic covered 96 concurrent CRL sequence candidates, lock-file adversarial cases, production disk-backed Master authentication, CRL consumer tests x10, full Server/Agent suites and vet, and pinned NATS 2.15.3 live Agent/Server lifecycle including revoked-Master new-session denial.
+- Agent #89 original Go push [#51101283273](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51101283273); the paired native diagnostic used the exact Agent test-source head `36be92b7a42921eb3aa1e2a230e53aaaf18a06af`. The merged Agent main commit `e40ecf...` retains that same Agent test/runtime tree while carrying the later current-main handoff.
+
+The merges do **not** complete Server issue [#107](https://github.com/gitarman94/Euryphos/issues/107). The explicit new-session test proves denial on a subsequent connection, not termination of an already-authenticated connection. Owner-confirmed termination behavior for confirmed revocation, certificate expiry and exceeding the configured CRL freshness deadline remains unimplemented/untested across applicable active sessions. The numeric Server-side freshness maximum and refresh cadence remain unapproved. CRL retrieval/validation failure must not be mislabeled as confirmed revocation. Full disposable Debian 13/systemd CRL lifecycle qualification also remains open.
 
 ### Current implementation PRs and review order
 
@@ -129,9 +137,10 @@ Neither candidate is merged. The numeric Server CRL-freshness maximum and refres
 - Source PR heads remain Agent #87 `4e5dbd6a35e71d60ac8c928ad1b9d134d390c26e`, #90 `0239653895c11f421901c11c08808fcabdbb7b10`, and #91 `2ca9699a8e3e366b83e9edf4344bf9473f26029b`. #96 validates the combined code tree but does not resolve external review or the 30 Windows overlap skips. Keep source PRs open/draft pending independent review.
 - Agent #97 is draft and open at `0a894cc157995ae300a247bc1c457bf6fe3d502f`; its tested code head is `d133882c635eb4d3cc60307713d99116b85bc828` (the final PR commit only synchronizes documentation). Latest exact-head push/PR runs [#51308923831](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51308923831) / [#51308933367](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51308933367) pass Go validation and Windows process-tree; supply-chain fails at the mandatory Grant policy gate. The current log confirms 356 packages: 329 allowed, 27 denied and four unlicensed. No policy modification is approved; owner disposition and independent review remain open.
 - Agent #94 preserves the transfer records and original patches. Four native Linux artifacts cover baseline, #90-only, #91-only and #90+#91; not #87. Windows #87-overlap evidence has 30 skips, including TLS/CRL/mTLS; skips are not passes. The preservation-gap register still lists the missing raw transfer archive and source snapshots.
-- Server #196 / Agent #89 is the CRL consumer regression pair. Exact-pair run [#51101299219](https://github.com/gitarman94/Euryphos/actions/runs/51101299219) passed; artifact [#17566206500](https://github.com/gitarman94/Euryphos/actions/runs/51101299219/artifacts/17566206500) was downloaded and verified (108 evidence hashes). Stacked Server #197 has 24/24 checks green and exact-pair run [#51108012615](https://github.com/gitarman94/Euryphos/actions/runs/51108012615) passed; artifact [#17567647621](https://github.com/gitarman94/Euryphos/actions/runs/51108012615/artifacts/17567647621) was verified (114 evidence hashes), including concurrent CRL write and revoked-Master new-session denial. Both PRs remain drafts; independent reviews and owner freshness/session decisions remain outstanding.
+- Server #196 and the #197 changes are merged to Server `main` through #196 and #198; Agent #89 is merged to Agent `main`. The exact-head checks and native evidence are summarized in **CRL consumer status — merged to main** above. The older Server #181 / Agent #78 drafts remain historical candidates only; do not merge them over the integrated source.
 
-Do not create duplicate source PRs or replay archived patches outside exact-source worktrees. The documentation-only PR #195 is merged; no product-source PR merge, policy acceptance, trust change, production approval, host qualification or release is implied.
+
+Do not create duplicate source PRs or replay archived patches outside exact-source worktrees. Documentation PR #195 and CRL PRs #196/#198 plus Agent #89 are merged. These merges do not imply CRL active-session enforcement is complete, no freshness values are approved, and no trust change, production approval, host qualification or release is implied.
 
 
 ## Scanner and policy boundary
