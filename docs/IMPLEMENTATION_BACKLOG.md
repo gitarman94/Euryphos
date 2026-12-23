@@ -223,12 +223,6 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 
 **Following task:** Implement the first approved persistent-state/authorization slice only after the mechanism is approved.
 
-## 2.6 Certificate activation transport — completed
-
-The staged-certificate activation migration is implemented in merged Server PR [#178](https://github.com/gitarman94/Euryphos/pull/178) and Agent PR [#75](https://github.com/gitarman94/Euryphos-Agent/pull/75); the linked tracking issues Server #179 and Agent #76 are closed as completed. No alternate activation protocol or parallel implementation is pending here. Broader NATS-only retirement remains in #173; CRL lifecycle remains in #107; Recovery Mode is a separate future implementation under #182.
-
----
-
 # 3. Agent and product work
 
 ## 3.1 Agent software supply-chain license gate — Agent PR #86
