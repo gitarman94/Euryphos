@@ -1,6 +1,6 @@
 # Euryphos — Continuation Handoff
 
-**Snapshot:** 2026-12-22. Read [AGENTS.md](../AGENTS.md) and the
+**Snapshot:** 2026-12-23. Read [AGENTS.md](../AGENTS.md) and the
 [Implementation Backlog](IMPLEMENTATION_BACKLOG.md) before continuing. Live
 GitHub branches, PRs, issues and exact-head checks are authoritative.
 
@@ -30,37 +30,16 @@ hash does not match the recorded candidate.
 
 ### Agent #93 — scanner diagnostic code
 
-Current head: `06971adfc9137ada1291a6a93d5f763b3ba910a0`.
+Current head: `574cc1afee73ba5760630cdc9c38df61f3124cdb`.
 
-- Earlier exact-head runs [#51158820478](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51158820478)
-  and [#51160705471](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51160705471)
-  failed supply-chain evaluation because dependency-module scans requested
-  go.mod updates under readonly mode. Per-target evidence was retained in
-  artifacts [#17590441947](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51158820478)
-  and [#17591150510](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51160705471).
-- Head `a4f607e1` corrected the test harness's ERR trap, but still failed:
-  the scanner-tool candidate was asked to include its own tests even though the
-  intended scope excludes scanner upstream tests. Its reporting assertion then
-  failed at line 150 because the fake scanner rejected that scope. The run's
-  supply-chain artifact [#17592600570](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51162448327)
-  retains complete Agent/scanner target logs. It confirms the dependency
-  package-pattern scan still needs go.mod updates with `-mod=readonly`.
-- Head `28e249b4` aligned test scope by including Agent product tests and
-  excluding scanner-tool upstream tests. Its validation found one additional
-  harness assertion that read the combined stderr file before it exists on an
-  early failure; the output is correctly preserved in
-  `project-go-licenses.stderr`. The assertion was corrected at current head
-  `06971adf`; exact-head push [#51163437643](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51163437643)
-  was pending at the last live check. Earlier exact-head push/PR checks remain
-  red at the prior heads; do not treat the current candidate as green yet.
-- The original strict Syft/Grant gate is unchanged and still reports 11 denied
-  scanner dependencies (10 MPL-2.0 and one BSD-2-Clause-Views). No ignore,
-  allowlist or policy exception was added. #93 is diagnostic tooling, not a
-  policy-approved replacement or a green supply-chain result.
+- The previous exact-head PR/push runs [#51191214572](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51191214572) and [#51191202296](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51191202296) failed validation because the reporting-test fake scanner emitted literal escaped newline text rather than separate call records. The fake's two `printf` formats are corrected at the current head; no production scanner or project dependency behavior was changed by this correction.
+- Fresh exact-head push validation [#51300331699](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51300331699) is **in progress**. Do not mark #93 green until the exact-head checks finish and the diagnostic artifacts are inspected.
+- On the prior candidate, the diagnostic pinned go-licenses evaluation completed and retained its reports. The independent authoritative Syft/Grant step still failed on 11 denied scanner dependencies (10 MPL-2.0 and one BSD-2-Clause-Views). Agent #86/DEC-086 remains unresolved; no license exception, ignore or allowlist change is permitted.
+- #93 remains a diagnostic-only candidate stacked on #86. It neither replaces the Syft/Grant gate nor authorizes a scanner/toolchain change.
 
 ### Agent #94 — preserved original patches and evidence
 
-Current head: `23f1a08332fe678118ffafb63b959f4b982faa67`.
+Current head: `3874d49042cbfdf5cdfaab3842e8c63d631aaf0f`.
 
 Exact-head docs-only push/PR checks [#51159925473](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51159925473)
 and [#51159959769](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51159959769)
