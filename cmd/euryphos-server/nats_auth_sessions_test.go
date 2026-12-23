@@ -211,7 +211,7 @@ func TestPersistNATSAuthenticatedSessionPrunesExpiredRecords(t *testing.T) {
 }
 
 func TestPersistNATSAuthenticatedSessionRejectsExpiredJWT(t *testing.T) {
-	session, now := newTestNATSAuthCertificateSession(t, 12)
+	session, _ := newTestNATSAuthCertificateSession(t, 12)
 	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-session-expired.sqlite"))
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
