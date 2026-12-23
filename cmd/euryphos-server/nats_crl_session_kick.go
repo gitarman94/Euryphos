@@ -32,6 +32,8 @@ const (
 	natsCRLKickTimeout       = 2 * time.Second
 )
 
+var errNATSClientNotYetRegistered = errors.New("NATS client connection is not active yet")
+
 type registeredNATSRevocationSession struct {
 	BrokerServerID          string
 	ConnectionID            uint64
@@ -106,7 +108,8 @@ func watchProtectedNATSCRLDirectory(ctx context.Context, directory string, recon
 	// Install the watch before the first scan, so a concurrent atomic replace
 	// is either visible in the scan or queued as an inotify event.
 	if err := reconcile(ctx); err != nil {
-		log.Printf("Initial NATS CRL session reconciliation did not complete: %v", err)
+		_ = unix.Close(fd)
+		return fmt.Errorf("initial protected CRL session reconciliation failed: %w", err)
 	}
 
 	go func() {
@@ -281,6 +284,13 @@ func (s *Server) reconcileNATSRevokedSessions(ctx context.Context) error {
 			return err
 		}
 		if err := kickNATSAuthenticatedSession(ctx, s.natsControlConn, session); err != nil {
+			if errors.Is(err, errNATSClientNotYetRegistered) {
+				// Auth-callout registration precedes the broker's insertion of
+				// the new client into its active CID map. Retain the record and
+				// retry on the next CRL/watch reconciliation rather than deleting
+				// a session whose TLS handshake is still completing.
+				continue
+			}
 			reconciliationErrors = append(reconciliationErrors, err)
 			continue
 		}
@@ -325,6 +335,9 @@ func kickNATSAuthenticatedSession(ctx context.Context, connection *nats.Conn, se
 		}
 	}
 	if result.Error != nil {
+		if result.Error.Code == 404 && result.Error.Description == "no such client or leafnode id" {
+			return errNATSClientNotYetRegistered
+		}
 		return fmt.Errorf("NATS broker refused KICK for connection %d: %s", session.ConnectionID, result.Error.Description)
 	}
 	return nil
