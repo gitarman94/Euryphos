@@ -283,6 +283,28 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	var currentCRL atomic.Value
 	currentCRL.Store(initialDeviceCRL)
 
+	// The live integration test uses the real protected-store reader and CRL
+	// validator, backed by a disposable fixture instead of system service users.
+	protectedStore, err := pki.NewProtectedStore(
+		filepath.Join(dir, "protected-pki"),
+		uint32(os.Geteuid()),
+		uint32(os.Getegid()),
+		uint32(os.Getegid()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	protectedCAChain := append(append([]byte(nil), intermediateCertificate...), root.CertificatePEM...)
+	if err := protectedStore.StoreCAChain(protectedCAChain, intermediateRequest.PrivateKeyPEM, time.Now().UTC()); err != nil {
+		t.Fatalf("prepare disposable protected CA chain: %v", err)
+	}
+	if err := protectedStore.StoreCertificateRevocationList(currentCRL.Load().([]byte), time.Now().UTC()); err != nil {
+		t.Fatalf("prepare disposable protected CRL: %v", err)
+	}
+	testNATSAuthStoreLoader := func() (*pki.ProtectedStore, error) {
+		return protectedStore, nil
+	}
+
 	authTLS, err := natsclient.NewTLSConfig(natsclient.Config{
 		DeploymentID: deploymentID,
 		NodeID: nodeID,
@@ -363,6 +385,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		natsAuthEncryptionKey: authEncryptionKey,
 		agentBootstrapTokenHash: bootstrapTokenHash,
 		deviceCertificateIssuer: deviceIssuer,
+		natsAuthStoreLoader: testNATSAuthStoreLoader,
 		masterNATSAuthenticator: func(ctx context.Context, chain []*x509.Certificate) error {
 			if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil {
 				return errors.New("Master client certificate chain is incomplete")
@@ -1574,6 +1597,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		natsAuthEncryptionKey: restartedEncryptionKey,
 		agentBootstrapTokenHash: bootstrapTokenHash,
 		deviceCertificateIssuer: deviceIssuer,
+		natsAuthStoreLoader: testNATSAuthStoreLoader,
 		masterNATSAuthenticator: func(ctx context.Context, chain []*x509.Certificate) error {
 			if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil {
 				return errors.New("Master client certificate chain is incomplete")
