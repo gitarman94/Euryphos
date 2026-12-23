@@ -1,6 +1,6 @@
 # Euryphos — Continuation Handoff
 
-**Snapshot:** 2026-12-23 (after documentation PR #195 merge). Read [AGENTS.md](../AGENTS.md) and the
+**Snapshot:** 2026-12-23 (after Server documentation PR #199 merge; Server PR #201 active-session expiry work in progress). Read [AGENTS.md](../AGENTS.md) and the
 [Implementation Backlog](IMPLEMENTATION_BACKLOG.md) before continuing. Live
 GitHub branches, PRs, issues and exact-head checks are authoritative.
 
@@ -130,6 +130,14 @@ Exact-head validation for the merged candidate tree passed:
 - Agent #89 original Go push [#51101283273](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51101283273); the paired native diagnostic used the exact Agent test-source head `36be92b7a42921eb3aa1e2a230e53aaaf18a06af`. The merged Agent main commit `e40ecf...` retains that same Agent test/runtime tree while carrying the later current-main handoff.
 
 The merges do **not** complete Server issue [#107](https://github.com/gitarman94/Euryphos/issues/107). The explicit new-session test proves denial on a subsequent connection, not termination of an already-authenticated connection. Owner-confirmed termination behavior for confirmed revocation, certificate expiry and exceeding the configured CRL freshness deadline remains unimplemented/untested across applicable active sessions. The numeric Server-side freshness maximum and refresh cadence remain unapproved. CRL retrieval/validation failure must not be mislabeled as confirmed revocation. Full disposable Debian 13/systemd CRL lifecycle qualification also remains open.
+
+### 2026-12-23 active-session enforcement progress
+
+Server [PR #201](https://github.com/gitarman94/Euryphos/pull/201) is a draft source increment: certificate-authenticated NATS user JWTs expire no later than the earliest `NotAfter` in the verified client certificate chain, bounded by the existing configured JWT lifetime. Bootstrap-token sessions are unchanged. Regression tests cover both Agent/device and Master certificate identities and the certificate-less bootstrap boundary. The PR does not claim immediate disconnect on a still-valid certificate newly added to the CRL, and it does not implement the unapproved numeric freshness deadline.
+
+NATS Server 2.15.3 has a server-directed KICK request at `$SYS.REQ.SERVER.<server-id>.KICK` with a connection ID payload. Its authenticated connection-inventory response can include session tags but also includes live client JWTs. The current Euryphos config has no NATS system account and the dedicated `EURYPHOS_AUTH` responder is not granted broker-control permissions. No config privilege expansion or KICK implementation has been committed. A secure follow-up must prove a narrow system-account/control identity, account for the JWT data exposed by inventory queries, and establish complete active-session coverage across all NATS nodes before the source can claim immediate revocation enforcement.
+
+The exact-head PR #201 Go, supply-chain, hybrid-SSH and Debian 13/systemd CI checks are being revalidated after scope cleanup and documentation updates. Earlier success on a superseded head is not final acceptance. PR #201 remains draft pending current-head validation and review.
 
 ### Current implementation PRs and review order
 
