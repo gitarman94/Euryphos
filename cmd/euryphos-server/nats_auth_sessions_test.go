@@ -221,3 +221,43 @@ func TestPersistNATSAuthenticatedSessionRejectsExpiredJWT(t *testing.T) {
 		t.Fatal("expired certificate-backed NATS session was persisted")
 	}
 }
+
+func TestDeleteNATSAuthenticatedSessionsFromOtherBrokerGenerations(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-session-generations.sqlite"))
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatalf("migrate test database: %v", err)
+	}
+	oldGeneration, now := newTestNATSAuthCertificateSession(t, 100)
+	currentGeneration, _ := newTestNATSAuthCertificateSession(t, 200)
+	if oldGeneration.BrokerServerID == currentGeneration.BrokerServerID {
+		t.Fatal("test fixture unexpectedly reused a NATS broker server ID")
+	}
+	if err := persistNATSAuthenticatedSession(ctx, db, oldGeneration, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := persistNATSAuthenticatedSession(ctx, db, currentGeneration, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteNATSAuthenticatedSessionsFromOtherBrokerGenerations(ctx, db, currentGeneration.BrokerServerID); err != nil {
+		t.Fatalf("prune prior broker generation: %v", err)
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM nats_authenticated_sessions").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("registry rows after broker generation cleanup = %d, want one current-generation row", count)
+	}
+	var retainedServerID string
+	if err := db.QueryRowContext(ctx, "SELECT broker_server_id FROM nats_authenticated_sessions").Scan(&retainedServerID); err != nil {
+		t.Fatal(err)
+	}
+	if retainedServerID != currentGeneration.BrokerServerID {
+		t.Fatalf("retained server ID %q does not match current broker %q", retainedServerID, currentGeneration.BrokerServerID)
+	}
+}
