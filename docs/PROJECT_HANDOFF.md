@@ -30,12 +30,12 @@ hash does not match the recorded candidate.
 
 ### Agent #93 — scanner diagnostic code
 
-Current head: `574cc1afee73ba5760630cdc9c38df61f3124cdb`.
+Current head: `1a266788ced90b1b5cb2d8943cf0ffab04aefc1e`.
 
-- The previous exact-head PR/push runs [#51191214572](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51191214572) and [#51191202296](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51191202296) failed validation because the reporting-test fake scanner emitted literal escaped newline text rather than separate call records. The fake's two `printf` formats are corrected at the current head; no production scanner or project dependency behavior was changed by this correction.
-- Fresh exact-head push validation [#51300331699](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51300331699) is **in progress**. Do not mark #93 green until the exact-head checks finish and the diagnostic artifacts are inspected.
-- On the prior candidate, the diagnostic pinned go-licenses evaluation completed and retained its reports. The independent authoritative Syft/Grant step still failed on 11 denied scanner dependencies (10 MPL-2.0 and one BSD-2-Clause-Views). Agent #86/DEC-086 remains unresolved; no license exception, ignore or allowlist change is permitted.
-- #93 remains a diagnostic-only candidate stacked on #86. It neither replaces the Syft/Grant gate nor authorizes a scanner/toolchain change.
+- Exact-head push run [#51300558385](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51300558385): `validate` and `windows-process-tree` passed; `supply-chain` failed. The full fail-closed diagnostic/reporting test harness now passes after two test-only corrections: newline-delimited fake-scanner output and safe capture of the expected non-zero competing evaluator `wait`.
+- Candidate pinned go-licenses v2.0.1 evaluation is **not complete**. Agent and scanner dependency scans fail for linux/amd64, windows/amd64 and darwin/arm64 because go-licenses requests go.mod updates while `-mod=readonly` is enforced. Agent first-party package discovery also reports packages without a discovered license. Reports and per-target exits are retained in [artifact #17649336354](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51300558385/artifacts/17649336354), SHA-256 `7bf9be055168914df9b496c119c2cbb78cb69b802f1098e2ea998d080eb684da`.
+- The authoritative Syft/Grant DEC-086 gate independently fails with 11 denied scanner dependencies (10 MPL-2.0 and one BSD-2-Clause-Views); project dependency and govulncheck license subchecks pass. Full supply-chain reports are retained in [artifact #17648467884](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51300558385/artifacts/17648467884), SHA-256 `dd04b52df026626f9aa6d4d307946bfa554deaeea39986ce123393c3e26ea7a0`.
+- No dependency, scanner policy, allowlist or ignore was changed. #93 remains diagnostic-only and stacked on #86; it does not satisfy DEC-086 or authorize a scanner replacement/merge.
 
 ### Agent #94 — preserved original patches and evidence
 
@@ -49,35 +49,48 @@ archived runtime/heartbeat patches.
 Original runtime and heartbeat patches, four structured Windows audit
 JSON records, outcome summaries, source hashes and per-run evidence hashes are
 preserved in `docs/reconciliation/2026-12-22/` in Agent #94. The audit
-distinguishes known runtime-only/heartbeat-only Windows failures from combined
-#89 and #87-overlap Windows passes; full Windows suites retain fixture/platform
-skips.
+distinguishes runtime-only/heartbeat-only Windows failures from combined #89
+and #87-overlap Windows passes; the combined and overlap Windows full suites
+retain 36 and 30 fixture/platform skips respectively. These skips are not
+passes.
 
-The original Agent-specific handoff is also preserved in
-`AGENT-PROJECT-HANDOFF-TRANSFER.md`. It records four separate native Linux
-amd64 Go 1.27.5 fixture runs: baseline [#51093120057](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093120057),
-runtime-only [#51093165572](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093165572),
-heartbeat-only [#51093184086](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093184086),
-and combined [#51093203723](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093203723).
-The handoff reports focused/full/vet and heartbeat x100 passing for these
-fixtures. It also records a pinned-NATS packaged candidate run
-[#51093424009](https://github.com/gitarman94/Euryphos/actions/runs/51093424009),
-artifact [17562116450](https://github.com/gitarman94/Euryphos/actions/runs/51093424009/artifacts/17562116450),
-where the combined Agent package passed Server lifecycle/rotation and both
-Agent pinned-NATS tests with no live-run skips against NATS 2.15.3. This is
-historical unsigned diagnostic evidence, not a policy-approved release, owner
-host acceptance or independent review; verify the archive and inner tar hashes
-before reusing it. No Windows device-mTLS parity claim is made.
+The four native Linux/amd64 Go 1.27.5 fixture artifacts were downloaded and
+their internal `EVIDENCE.sha256` manifests independently checked: each
+manifest verifies all 51/51 entries. Baseline [#51093120057](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093120057)
+uses Agent main `23658c320f33d19acd055c323b9b533d9aa73e99`; runtime-only
+[#51093165572](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093165572)
+uses `6aa60e7f3894427bf0524cd035f7942201801f7c`; heartbeat-only
+[#51093184086](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093184086)
+uses `ca14d860e0b9ef00a58b5090d1c45680a435b951`; combined #90+#91
+[#51093203723](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093203723)
+uses `841454b88b40e9209044d7c8619ee93cda80ce76`. Each recorded focused tests,
+full `go test ./...`, heartbeat x100 and `go vet ./...` with exit 0 and no
+deadline. File-blob checks match the runtime-only fixture to current Agent #90,
+the heartbeat-only fixture to current Agent #91, and the combined fixture to
+both PR heads. These native Linux artifacts do not include the #87 overlap.
+
+The paired package candidate [#51093424009](https://github.com/gitarman94/Euryphos/actions/runs/51093424009),
+artifact [#17562116450](https://github.com/gitarman94/Euryphos/actions/runs/51093424009/artifacts/17562116450),
+was downloaded and verified: outer SHA-256
+`a915efce1d924a64a1e8da3197f510370fc532e2ac34d11eb0a4163b6f471df8`;
+all 79/79 entries in its `EVIDENCE.sha256` match; inner package
+`SHA256SUMS`, the Agent tarball candidate hash and NATS v2.15.3 archive
+checksum match. The recorded Agent bootstrap/Force Cancel and Server CRL
+rotation/end-to-end tests passed, all commands exit 0, no deadline and no
+live-run skip. This output explicitly remains unsigned diagnostic evidence
+(`acceptedPackage:false)); it is not an approved package/release, license
+acceptance, owner-host acceptance or independent review.
+
 
 ### Current implementation PRs to reconcile, not duplicate
 
 - Agent #90 broker CA owner/DACL hardening:
-  `eebe63c4cf4b148136888aaf69b114a12226a507`; exact-head 6/6 checks passed
-  ([run 51134242063](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51134242063)).
+  `0239653895c11f421901c11c08808fcabdbb7b10`; exact-head PR Go, Windows process-tree, supply-chain and actionlint checks passed
+  ([Go run 51196476005](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51196476005), [actionlint run 51196475897](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51196475897)); matching push checks passed as well.
 - Agent #91 deterministic heartbeat regression:
-  `2ca9699a8e3e366b83e9edf4344bf9473f26029b`; exact-head 6/6 checks passed
-  ([run 51132825992](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132825992)).
-- Agent #87 HTTP compatibility retirement remains the overlap review surface.
+  `2ca9699a8e3e366b83e9edf4344bf9473f26029b`; exact-head PR and push Go validation, Windows process-tree and supply-chain checks passed
+  ([PR run 51132825992](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132825992), [push run 51132798072](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132798072)).
+- Agent #87 HTTP compatibility retirement remains the overlap review surface. The current branches share changed files: #87 and #90 both modify `.github/workflows/go.yml`, `README.md` and `cmd/euryphos-agent/state_journal_test.go`; #87 and #91 both modify `cmd/euryphos-agent/cycle_test.go`. The existing Linux combined fixture is #90+#91 over main, not over #87. Rebase/resolve these common files deliberately and execute the resulting #87+#90+#91 combination natively before integration.
 - Server #196 / Agent #89 is the current CRL consumer regression pair.
   Server #197 is stacked on #196 and adds protected CRL write serialization
   plus revoked-Master new-session rejection. Their native validation is recorded
