@@ -2631,34 +2631,59 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Establish a fresh Agent certificate-authenticated socket immediately
+	// before revocation. The earlier end-to-end lifecycle connection may have
+	// naturally reached its broker-enforced JWT expiry during this long test.
+	kickTestInbox := "_INBOX.EURY." + strings.Repeat("d", 32)
+	kickTestDeviceConnection, err := nats.Connect(
+		websocketURL,
+		nats.Secure(deviceNATSTLS),
+		nats.Timeout(3*time.Second),
+		nats.Name("Euryphos CRL KICK device runtime"),
+		nats.CustomInboxPrefix(kickTestInbox),
+		nats.MaxReconnects(0),
+	)
+	if err != nil {
+		t.Fatalf("connect fresh Agent session for confirmed-revocation KICK regression: %v", err)
+	}
+	defer kickTestDeviceConnection.Close()
+	if !kickTestDeviceConnection.IsConnected() {
+		t.Fatal("fresh Agent session did not connect before confirmed-revocation KICK regression")
+	}
+	var kickTestSessionCount int
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT COUNT(*) FROM nats_authenticated_sessions WHERE client_name=?",
+		"Euryphos CRL KICK device runtime",
+	).Scan(&kickTestSessionCount); err != nil {
+		t.Fatalf("count fresh Agent certificate-session record: %v", err)
+	}
+	if kickTestSessionCount != 1 {
+		t.Fatalf("fresh Agent session registry rows=%d, want exactly one", kickTestSessionCount)
+	}
+
 	currentCRL.Store(revokedCRL)
 	if err := protectedStore.StoreCertificateRevocationList(revokedCRL, time.Now().UTC()); err != nil {
 		t.Fatalf("publish signed revoked-device CRL to protected store: %v", err)
-	}
-	if !deviceNATSConnection.IsConnected() {
-		t.Fatal("device NATS connection was not active before confirmed-revocation KICK regression")
 	}
 	if err := server.reconcileNATSRevokedSessions(dbCtx); err != nil {
 		t.Fatalf("reconcile active sessions after signed CRL publication: %v", err)
 	}
 	deviceDisconnectDeadline := time.Now().Add(5 * time.Second)
-	for deviceNATSConnection.IsConnected() && time.Now().Before(deviceDisconnectDeadline) {
+	for kickTestDeviceConnection.IsConnected() && time.Now().Before(deviceDisconnectDeadline) {
 		time.Sleep(25 * time.Millisecond)
 	}
-	if deviceNATSConnection.IsConnected() {
-		t.Fatal("pinned NATS did not disconnect established revoked Agent session")
+	if kickTestDeviceConnection.IsConnected() {
+		t.Fatal("pinned NATS did not disconnect freshly authenticated revoked Agent session")
 	}
-	var revokedIssuerFingerprint [32]byte
-	revokedIssuerFingerprint = sha256.Sum256(intermediateTestCertificate.Raw)
-	var remainingRevokedSessions int
+	var remainingKickTestSessions int
 	if err := db.QueryRowContext(dbCtx,
-		"SELECT COUNT(*) FROM nats_authenticated_sessions WHERE issuer_fingerprint_sha256=? AND certificate_serial_hex=?",
-		hex.EncodeToString(revokedIssuerFingerprint[:]), strings.ToLower(certificateSerial.Text(16)),
-	).Scan(&remainingRevokedSessions); err != nil {
-		t.Fatalf("count revoked Agent session registry entries after KICK: %v", err)
+		"SELECT COUNT(*) FROM nats_authenticated_sessions WHERE client_name=?",
+		"Euryphos CRL KICK device runtime",
+	).Scan(&remainingKickTestSessions); err != nil {
+		t.Fatalf("count revoked Agent session registry records after KICK: %v", err)
 	}
-	if remainingRevokedSessions != 0 {
-		t.Fatalf("revoked Agent session records remain after successful KICK: %d", remainingRevokedSessions)
+	if remainingKickTestSessions != 0 {
+		t.Fatalf("fresh revoked Agent session records remain after successful KICK: %d", remainingKickTestSessions)
 	}
 	crlRevokedCommand := exec.Command(agentBinary, "--config", agentConfigPath, "--nats-auth-check")
 	crlRevokedCommand.Env = environmentWithOverrides(natsEnvironment)
@@ -2699,6 +2724,11 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 			t.Fatalf("connect non-revoked Master with prior CRL view: %v\n%s", err, brokerOutput.String())
 		}
 		beforeRevocation.Close()
+		masterRevocationConnection, err := connectMaster()
+		if err != nil {
+			t.Fatalf("connect fresh Master session for confirmed-revocation KICK regression: %v\n%s", err, brokerOutput.String())
+		}
+		defer masterRevocationConnection.Close()
 
 		masterRevocationNow := time.Now().UTC()
 		masterRevokedCRL, err := pki.CreateCertificateRevocationList(
@@ -2720,11 +2750,11 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 			t.Fatalf("reconcile active Master session after signed CRL publication: %v", err)
 		}
 		masterDisconnectDeadline := time.Now().Add(5 * time.Second)
-		for masterConnection.IsConnected() && time.Now().Before(masterDisconnectDeadline) {
+		for masterRevocationConnection.IsConnected() && time.Now().Before(masterDisconnectDeadline) {
 			time.Sleep(25 * time.Millisecond)
 		}
-		if masterConnection.IsConnected() {
-			t.Fatal("pinned NATS did not disconnect established revoked Master session")
+		if masterRevocationConnection.IsConnected() {
+			t.Fatal("pinned NATS did not disconnect freshly authenticated revoked Master session")
 		}
 		revokedMaster, err := connectMaster()
 		if err == nil {
