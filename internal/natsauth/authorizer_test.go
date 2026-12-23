@@ -1,8 +1,8 @@
 package natsauth
 
 import (
-	"errors"
 	"context"
+	"errors"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
