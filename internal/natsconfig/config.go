@@ -22,6 +22,7 @@ const (
 	HealthProbeSubject                = "euryphos.v1.health.probe"
 	BootstrapSubject                  = "euryphos.v1.bootstrap.enroll"
 	authCalloutAccount                = "EURYPHOS_AUTH"
+	brokerControlAccount               = "EURYPHOS_SYSTEM"
 	serverCertificate                 = "/etc/euryphos/pki/services/nats-internal_service_server/tls.crt"
 	serverPrivateKey                  = "/etc/euryphos/pki/services/nats-internal_service_server/tls.key"
 	trustedRoots                      = "/etc/euryphos/pki/trust/trust-roots.pem"
@@ -209,6 +210,12 @@ func RenderValidatedForIngress(
 }
 
 func renderValidated(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey string) ([]byte, error) {
+	return renderValidatedWithControl(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey, false)
+}
+
+// renderValidatedWithControl adds the separate system-account identity used
+// only for broker-directed KICK requests. The auth-callout identity is unchanged.
+func renderValidatedWithControl(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey string, includeBrokerControl bool) ([]byte, error) {
 	if !nkeys.IsValidPublicAccountKey(authIssuerPublicKey) {
 		return nil, errors.New("NATS auth-callout issuer must be a valid dedicated account public NKey")
 	}
@@ -218,7 +225,7 @@ func renderValidated(deploymentID, nodeID, websocketListenAddress, authIssuerPub
 	if _, err := nkeys.FromPublicKey(authXKeyPublicKey); err != nil {
 		return nil, fmt.Errorf("NATS auth-callout encryption key is invalid: %w", err)
 	}
-	return renderWithWSSListenAddress(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey)
+	return renderWithWSSListenAddressAndControl(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey, includeBrokerControl)
 }
 
 // render is retained for isolated loopback broker tests only. Production code
@@ -230,6 +237,10 @@ func render(deploymentID, nodeID, authIssuerPublicKey, authXKeyPublicKey string)
 // renderWithWSSListenAddress returns the fixed fail-closed configuration after
 // its caller has established the certificate and auth-callout key preconditions.
 func renderWithWSSListenAddress(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey string) ([]byte, error) {
+	return renderWithWSSListenAddressAndControl(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey, false)
+}
+
+func renderWithWSSListenAddressAndControl(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey string, includeBrokerControl bool) ([]byte, error) {
 	authIdentity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceClient,
 		Service: "nats-auth",
@@ -255,8 +266,23 @@ func renderWithWSSListenAddress(deploymentID, nodeID, websocketListenAddress, au
 		return nil, fmt.Errorf("invalid NATS Agent WSS listen address: %w", err)
 	}
 	authUser := "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats-auth"
+	controlUser := "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats-control"
+	if includeBrokerControl {
+		controlIdentity := pki.Identity{
+			Purpose: pki.PurposeInternalServiceClient,
+			Service: "nats-control",
+			DeploymentID: deploymentID,
+			NodeID: nodeID,
+		}
+		if err := controlIdentity.Validate(); err != nil {
+			return nil, fmt.Errorf("invalid NATS broker-control identity: %w", err)
+		}
+	}
 
 	var b strings.Builder
+	if includeBrokerControl {
+		fmt.Fprintf(&b, "system_account: %s\n", brokerControlAccount)
+	}
 	fmt.Fprintf(&b, "listen: %s\n", strconv.Quote(ListenAddress))
 	b.WriteString("max_payload: 2MB\n")
 	b.WriteString("jetstream {\n")
@@ -300,13 +326,30 @@ func renderWithWSSListenAddress(deploymentID, nodeID, websocketListenAddress, au
 	b.WriteString("      }\n")
 	b.WriteString("    ]\n")
 	b.WriteString("  }\n")
+	if includeBrokerControl {
+		b.WriteString("  " + brokerControlAccount + ": {\n")
+		b.WriteString("    users: [\n")
+		b.WriteString("      {\n")
+		fmt.Fprintf(&b, "        user: %s\n", strconv.Quote(controlUser))
+		b.WriteString("        permissions: {\n")
+		b.WriteString("          publish: { allow: [\"$SYS.REQ.SERVER.*.KICK\"] }\n")
+		b.WriteString("          subscribe: { allow: [\"_INBOX.>\"] }\n")
+		b.WriteString("        }\n")
+		b.WriteString("      }\n")
+		b.WriteString("    ]\n")
+		b.WriteString("  }\n")
+	}
 	b.WriteString("}\n")
 	b.WriteString("authorization {\n")
 	b.WriteString("  timeout: 2\n")
 	b.WriteString("  auth_callout {\n")
 	fmt.Fprintf(&b, "    account: %s\n", strconv.Quote(authCalloutAccount))
 	fmt.Fprintf(&b, "    issuer: %s\n", strconv.Quote(authIssuerPublicKey))
-	b.WriteString("    auth_users: [" + strconv.Quote(authUser) + "]\n")
+	if includeBrokerControl {
+		b.WriteString("    auth_users: [" + strconv.Quote(authUser) + ", " + strconv.Quote(controlUser) + "]\n")
+	} else {
+		b.WriteString("    auth_users: [" + strconv.Quote(authUser) + "]\n")
+	}
 	fmt.Fprintf(&b, "    xkey: %s\n", strconv.Quote(authXKeyPublicKey))
 	b.WriteString("  }\n")
 	b.WriteString("}\n")
