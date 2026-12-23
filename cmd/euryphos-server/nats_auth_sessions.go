@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/pem"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/natsauth"
-	"github.com/gitarman94/euryphos/internal/pki"
 )
 
 const maxNATSAuthenticatedSessionRecords = 250000
