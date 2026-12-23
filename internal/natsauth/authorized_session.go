@@ -191,8 +191,12 @@ func validSerialHex(value string) bool {
 	if len(value) == 0 || len(value) > 512 || value != strings.ToLower(value) {
 		return false
 	}
-	_, err := hex.DecodeString(value)
-	return err == nil
+	for _, character := range value {
+		if !((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')) {
+			return false
+		}
+	}
+	return true
 }
 
 func validateSessionText(value string, maximum int) error {
