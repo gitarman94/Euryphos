@@ -103,7 +103,7 @@ type StorageSpec struct {
 }
 
 func (t Topology) Validate() error {
-	if t.SchemaVersion != SchemaVersion || strings.TrimSpace(t.DeploymentID) == "" || t.DeploymentID != strings.TrimSpace(t.DeploymentID) {
+	if t.SchemaVersion != SchemaVersion || !validID(t.DeploymentID) {
 		return invalid("schema version or deployment identity is invalid")
 	}
 	if len(t.Nodes) == 0 || len(t.Nodes) > 1024 {
@@ -206,7 +206,7 @@ func (t Topology) Validate() error {
 		return invalid("SQLite path must be a clean absolute file path")
 	}
 	filesystem := strings.ToLower(strings.TrimSpace(t.Storage.Filesystem))
-	if filesystem == "" || filesystem == "nfs" || filesystem == "smb" || filesystem == "cifs" {
+	if filesystem == "" || isNetworkFilesystem(filesystem) {
 		return invalid("SQLite requires a local, non-shared filesystem")
 	}
 
@@ -322,15 +322,35 @@ func validInterfaceName(value string) bool {
 }
 
 func validSSHUser(value string) bool {
-	if value == "" || len(value) > 128 || strings.TrimSpace(value) != value {
+	if value == "" || len(value) > 128 {
 		return false
 	}
-	for _, character := range value {
-		if character < 0x21 || character > 0x7e || character == '/' || character == '\\' {
+	first := value[0]
+	if !(first >= 'a' && first <= 'z' || first >= 'A' && first <= 'Z' || first == '_') {
+		return false
+	}
+	for _, character := range value[1:] {
+		if !(character >= 'a' && character <= 'z' ||
+			character >= 'A' && character <= 'Z' ||
+			character >= '0' && character <= '9' ||
+			character == '_' || character == '.' || character == '-') {
 			return false
 		}
 	}
 	return true
+}
+
+func isNetworkFilesystem(filesystem string) bool {
+	for _, prefix := range []string{
+		"nfs", "smb", "cifs", "9p", "ceph", "glusterfs", "afs",
+		"lustre", "davfs", "sshfs", "fuse.sshfs", "fuse.rclone",
+		"fuse.s3fs", "fuse.gcsfuse", "fuse.goofys",
+	} {
+		if strings.HasPrefix(filesystem, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func validHost(value string) bool {

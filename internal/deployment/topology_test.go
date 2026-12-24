@@ -275,3 +275,35 @@ func TestRejectsUnknownComponents(t *testing.T) {
 	plan.Nodes[0].Components = append(plan.Nodes[0].Components, "postgres")
 	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
 }
+
+func TestRejectsIPv6AgentIngress(t *testing.T) {
+	plan := fixture()
+	plan.Nodes[0].Interfaces[0].Addresses = append(plan.Nodes[0].Interfaces[0].Addresses, "2001:db8::10")
+	plan.Endpoints[1].BindAddress = "2001:db8::10"
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+}
+
+func TestRejectsDuplicateEndpointID(t *testing.T) {
+	plan := fixture()
+	duplicate := plan.Endpoints[1]
+	plan.Endpoints = append(plan.Endpoints, duplicate)
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+}
+
+func TestRejectsInvalidSSHUserAndDeploymentID(t *testing.T) {
+	plan := fixture()
+	plan.Nodes[0].Management.User = "operator@untrusted-host"
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+
+	plan = fixture()
+	plan.DeploymentID = " deployment-1 "
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+}
+
+func TestRejectsNetworkFilesystemVariants(t *testing.T) {
+	for _, filesystem := range []string{"nfs4", "smb3", "cifs", "fuse.sshfs", "fuse.s3fs", "ceph"} {
+		plan := fixture()
+		plan.Storage.Filesystem = filesystem
+		requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+	}
+}
