@@ -13,6 +13,7 @@ func TestEmbeddedExistingDeploymentRemoteScriptsPassBashSyntax(t *testing.T) {
 	}
 	scripts := map[string]string{
 		"target package preflight": targetPreflightScript,
+		"management HTTPS bind preflight": managementBindPreflightScript,
 		"same-host backup verification": existingOperationBackupVerifyScript,
 		"release stage inspection": existingOperationStageInspectScript,
 		"release stage upload": existingOperationStageUploadScript,
@@ -28,6 +29,7 @@ func TestEmbeddedExistingDeploymentRemoteScriptsPassBashSyntax(t *testing.T) {
 		"read-only interrupted activation transaction inspection": existingOperationActivationTransactionInspectScript,
 		"final stopped-service rollback snapshot": existingOperationFinalBackupScript,
 		"read-only final rollback snapshot inspection": existingOperationFinalBackupInspectScript,
+		"Master HTTPS bearer request": remoteMasterHTTPSCommandWithBearer(`curl --config "$authorization_file" --data-binary @- "https://$url_host:$https_port/api/v1/setup/pki-audit/receipt"`),
 	}
 	for name, script := range scripts {
 		t.Run(name, func(t *testing.T) {

@@ -1,0 +1,59 @@
+name: Exact-source paired CRL consumer diagnostics
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/crl-consumers.yml'
+      - 'cmd/euryphos-server/nats_*.go'
+      - 'cmd/euryphos-server/device_mtls*.go'
+      - 'internal/natsclient/**'
+      - 'internal/pki/**'
+      - 'scripts/diagnostics/**'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out exact Server source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up pinned Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Check out exact Agent regression source
+        uses: actions/checkout@v4
+        with:
+          repository: gitarman94/Euryphos-Agent
+          ref: e40ecf90b2b3db5c8f85777b77c147ce6eea3b5d
+          path: agent-source
+          persist-credentials: false
+      - name: Repeat CRL consumers, suites, vet and pinned-NATS pair
+        shell: bash
+        env:
+          EURYPHOS_CANDIDATE_SOURCE: ${{ github.workspace }}/agent-source
+          EURYPHOS_CANDIDATE_SHA: e40ecf90b2b3db5c8f85777b77c147ce6eea3b5d
+        run: bash scripts/diagnostics/crl-consumers.sh
+      - name: Retain source hashes, command exits, skips and test candidate
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crl-consumers-${{ github.sha }}
+          path: ${{ runner.temp }}/crl-consumers.*/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 30

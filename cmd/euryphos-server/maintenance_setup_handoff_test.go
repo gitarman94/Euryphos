@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,7 +37,13 @@ func setupHandoffTestServer(t *testing.T) (*Server, http.Handler, *sql.DB) {
 	if err := os.WriteFile(manifestPath, manifest, 0600); err != nil {
 		t.Fatal(err)
 	}
-	server := &Server{db: db, testAdminToken: "handoff-admin-test", deploymentManifestPath: manifestPath}
+	proofDir := filepath.Join(t.TempDir(), "initial-crl-proofs")
+	server := &Server{
+		db: db, testAdminToken: "handoff-admin-test", deploymentManifestPath: manifestPath,
+		initialSetupBootstrapProofDirectory: proofDir,
+		initialSetupBootstrapProofOwnerUID: uint32(os.Geteuid()),
+		initialSetupBootstrapProofServiceGID: uint32(os.Getegid()),
+	}
 	return server, securityHeaders(apiRoutes(server)), db
 }
 
@@ -122,5 +129,41 @@ func TestMaintenanceSetupHandoffExpiredCodeCannotBeRedeemed(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("expired redemption status = %d, want 401", response.Code)
+	}
+}
+
+func TestLocalHostRequestAcceptsAssignedInterfaceAddressesOnly(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.RemoteAddr = "127.0.0.1:5000"
+	if !localHostRequest(request) {
+		t.Fatal("loopback source must be accepted")
+	}
+
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatalf("enumerate local interface addresses: %v", err)
+	}
+	for _, address := range addresses {
+		var ip net.IP
+		switch value := address.(type) {
+		case *net.IPNet:
+			ip = value.IP
+		case *net.IPAddr:
+			ip = value.IP
+		}
+		if ip == nil || ip.IsLoopback() {
+			continue
+		}
+		request.RemoteAddr = net.JoinHostPort(ip.String(), "5000")
+		if !localHostRequest(request) {
+			t.Errorf("assigned local interface address %q was rejected", ip)
+		}
+		break
+	}
+
+	request.RemoteAddr = "192.0.2.10:5000"
+	request.Header.Set("X-Forwarded-For", "127.0.0.1")
+	if localHostRequest(request) {
+		t.Fatal("forwarded loopback header must not make a non-local source trusted")
 	}
 }

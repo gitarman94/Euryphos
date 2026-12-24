@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/gitarman94/euryphos/internal/natsconfig"
 	"github.com/gitarman94/euryphos/internal/pki"
 	"golang.org/x/crypto/ssh"
 )
@@ -144,7 +145,7 @@ func validateSetupPKIPublicMaterial(chainText, trustText string) ([]byte, []byte
 func setupPKIHelperCommand(operation string, useSudo bool) (string, error) {
 	switch operation {
 	case "create-master-csr", "install-master-certificate", "issue-master-certificate", "init-intermediate", "install-intermediate",
-		"create-service-csr", "issue-service-certificate", "install-service-certificate", "configure-nats", "activate-nats", "recover-nats-activation", "activate-master-nats", "inspect-master-nats", "recover-master-nats", "activate-agent-mtls", "recover-agent-mtls-activation", "ensure-crl", "inspect-crl", "revoke-certificates", "inspect-pki-inventory", "revoke-identity",
+		"create-service-csr", "issue-service-certificate", "install-service-certificate", "configure-nats", "activate-nats", "recover-nats-activation", "activate-master-nats", "inspect-master-nats", "recover-master-nats", "activate-agent-mtls", "recover-agent-mtls-activation", "authorize-initial-setup-crl", "ensure-crl", "inspect-crl", "revoke-certificates", "inspect-pki-inventory", "revoke-identity",
 		"create-renewal-csr", "issue-renewal-certificate", "stage-renewal-certificate", "inspect-renewal", "approve-renewal", "activate-renewal":
 	default:
 		return "", fmt.Errorf("unsupported Setup PKI helper operation %q", operation)
@@ -473,9 +474,8 @@ func setupNATSActivationIdentity(request setupPKIServiceIdentityRequest) (pki.Id
 	if err != nil {
 		return pki.Identity{}, err
 	}
-	if identity.Service != "nats" || identity.Purpose != pki.PurposeInternalServiceServer ||
-		len(identity.DNSNames) != 0 || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
-		return pki.Identity{}, errors.New("NATS activation requires the nats server identity with exactly the 127.0.0.1 IP SAN")
+	if _, err := natsconfig.AgentWSSListenAddress(identity); err != nil {
+		return pki.Identity{}, err
 	}
 	return identity, nil
 }
@@ -783,14 +783,14 @@ func (a *setupApp) configureNATS(w http.ResponseWriter, r *http.Request) {
 		writeSetupPKIError(w, http.StatusBadRequest, err)
 		return
 	}
-	identity, err := setupInternalServiceIdentity(request)
+	identity, err := setupNATSActivationIdentity(request)
 	if err != nil {
 		writeSetupPKIError(w, http.StatusBadRequest, err)
 		return
 	}
-	if identity.Service != "nats" || identity.Purpose != pki.PurposeInternalServiceServer ||
-		len(identity.DNSNames) != 0 || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
-		writeSetupPKIError(w, http.StatusBadRequest, errors.New("NATS configuration requires the nats server identity with exactly the 127.0.0.1 IP SAN"))
+	expectedWSSListen, err := natsconfig.AgentWSSListenAddress(identity)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
 		return
 	}
 	client, useSudo, err := a.setupPKITarget()
@@ -812,9 +812,13 @@ func (a *setupApp) configureNATS(w http.ResponseWriter, r *http.Request) {
 		Ready           bool     `json:"ready"`
 		ConfigPath      string   `json:"config_path"`
 		Listen          string   `json:"listen"`
-		Authentication  string   `json:"authentication"`
-		AllowedSubjects []string `json:"allowed_subjects"`
-		ServiceStarted  bool     `json:"service_started"`
+		Authentication       string   `json:"authentication"`
+		WebsocketAuthentication string `json:"websocket_authentication"`
+		WebsocketListen      string   `json:"websocket_listen"`
+		WebsocketURL         string   `json:"websocket_url"`
+		WebsocketExposure    string   `json:"websocket_exposure"`
+		AllowedSubjects      []string `json:"allowed_subjects"`
+		ServiceStarted       bool     `json:"service_started"`
 	}
 	if err := decodeSetupPKIJSON(bytes.NewReader(output), &result); err != nil {
 		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote helper returned invalid NATS configuration receipt: %w", err))
@@ -822,6 +826,10 @@ func (a *setupApp) configureNATS(w http.ResponseWriter, r *http.Request) {
 	}
 	if !result.Ready || result.ConfigPath != "/etc/euryphos/nats/nats.conf" ||
 		result.Listen != "127.0.0.1:4222" || result.Authentication != "mutual_tls_uri_san_mapping" ||
+		result.WebsocketAuthentication != "mutual_tls_uri_san_mapping" ||
+		result.WebsocketListen != expectedWSSListen ||
+		result.WebsocketURL != "wss://" + identity.DNSNames[0] ||
+		result.WebsocketExposure != "direct_nats_tls" ||
 		result.ServiceStarted || len(result.AllowedSubjects) != 1 || result.AllowedSubjects[0] != "euryphos.v1.health.probe" {
 		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned an unexpected NATS configuration receipt"))
 		return

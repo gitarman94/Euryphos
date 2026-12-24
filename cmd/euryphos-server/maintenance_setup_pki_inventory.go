@@ -11,7 +11,7 @@ import (
 // by the one-time Maintenance handoff. It is restricted to the verified SSH
 // loopback channel and never grants browser-admin access.
 func (s *Server) listMaintenanceSetupRetiredDeviceCertificates(w http.ResponseWriter, r *http.Request) {
-	if !loopbackRequest(r) {
+	if !localHostRequest(r) {
 		write(w, http.StatusForbidden, response{"error": "setup_pki_inventory_requires_verified_ssh_loopback"})
 		return
 	}

@@ -16,7 +16,7 @@ ExecStartPre=/usr/bin/install -d -m 0700 /var/lib/nats/jetstream
 ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/services/nats-internal_service_server/tls.crt
 ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/services/nats-internal_service_server/tls.key
 ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/trust/trust-roots.pem
-ExecStartPre=/usr/bin/test ! -e /etc/euryphos/nats/activation.pending
+ExecStartPre=+/opt/euryphos/current/euryphos-pki authorize-nats-start
 ExecStart=/opt/euryphos/components/nats/v2.15.3/nats-server --config /etc/euryphos/nats/nats.conf
 Restart=on-failure
 RestartSec=5s
@@ -39,8 +39,9 @@ RestrictRealtime=true
 RestrictNamespaces=true
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-CapabilityBoundingSet=
-AmbientCapabilities=
+# Permit only the low-port bind needed for the dedicated WSS listener on TCP 443.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 ReadOnlyPaths=/etc/euryphos/nats /etc/euryphos/pki
 ReadWritePaths=/var/lib/nats
 

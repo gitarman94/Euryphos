@@ -41,6 +41,9 @@ files_type(euryphos_var_lib_t)
 type euryphos_nats_var_lib_t;
 files_type(euryphos_nats_var_lib_t)
 
+type euryphos_setup_bootstrap_t;
+files_type(euryphos_setup_bootstrap_t)
+
 type euryphos_config_t;
 files_config_file(euryphos_config_t)
 
@@ -91,6 +94,10 @@ files_search_var_lib(euryphos_t)
 
 files_search_etc(euryphos_t)
 allow euryphos_t euryphos_config_t:dir search_dir_perms;
+files_search_pids(euryphos_t)
+allow euryphos_t euryphos_setup_bootstrap_t:dir search_dir_perms;
+read_files_pattern(euryphos_t, euryphos_setup_bootstrap_t, euryphos_setup_bootstrap_t)
+delete_files_pattern(euryphos_t, euryphos_setup_bootstrap_t, euryphos_setup_bootstrap_t)
 allow euryphos_t euryphos_pki_store_t:dir search_dir_perms;
 allow euryphos_t { euryphos_pki_public_t euryphos_master_key_t }:dir search_dir_perms;
 read_files_pattern(euryphos_t, euryphos_pki_public_t, euryphos_pki_public_t)
@@ -147,14 +154,16 @@ allow euryphos_nats_t euryphos_nats_config_t:dir search_dir_perms;
 read_files_pattern(euryphos_nats_t, euryphos_nats_config_t, euryphos_nats_config_t)
 allow euryphos_nats_t euryphos_nats_journal_t:file { getattr open read };
 allow euryphos_nats_t self:tcp_socket create_stream_socket_perms;
+allow euryphos_nats_t self:capability net_bind_service;
 corenet_tcp_bind_generic_node(euryphos_nats_t)
-corenet_tcp_sendrecv_generic_node(euryphos_nats_t)
-# NATS loopback-only interface access (no generic external interface permission).
+corenet_tcp_sendrecv_all_nodes(euryphos_nats_t)
+corenet_tcp_sendrecv_all_if(euryphos_nats_t)
+# The direct WSS listener binds TCP 443, which retains the host's HTTP port label.
 optional_policy(`
   gen_require(`
-    type lo_netif_t;
+    type http_port_t;
   ')
-  allow euryphos_nats_t lo_netif_t:netif { ingress egress };
+  allow euryphos_nats_t http_port_t:tcp_socket name_bind;
 ')
 allow euryphos_nats_t euryphos_nats_port_t:tcp_socket name_bind;
 manage_dirs_pattern(euryphos_nats_t, euryphos_nats_var_lib_t, euryphos_nats_var_lib_t)
@@ -168,6 +177,9 @@ allow euryphos_nats_t euryphos_config_t:dir search_dir_perms;
 # granted access to unrelated service data or arbitrary host files.
 #
 files_search_etc(euryphos_pki_t)
+files_search_pids(euryphos_pki_t)
+manage_dirs_pattern(euryphos_pki_t, var_run_t, euryphos_setup_bootstrap_t)
+manage_files_pattern(euryphos_pki_t, euryphos_setup_bootstrap_t, euryphos_setup_bootstrap_t)
 allow euryphos_pki_t euryphos_config_t:dir search_dir_perms;
 manage_dirs_pattern(euryphos_pki_t, euryphos_config_t, euryphos_config_t)
 manage_dirs_pattern(euryphos_pki_t, euryphos_config_t, euryphos_pki_store_t)
@@ -224,6 +236,8 @@ optional_policy(`
 # Enable/disable may create or remove only the two Euryphos service links.
 type_transition euryphos_pki_t systemd_unit_file_type:lnk_file euryphos_unit_file_t "euryphos.service";
 type_transition euryphos_pki_t systemd_unit_file_type:lnk_file euryphos_unit_file_t "euryphos-nats.service";
+type_transition euryphos_pki_t var_run_t:dir euryphos_setup_bootstrap_t "euryphos-setup-bootstrap";
+type_transition euryphos_pki_t euryphos_setup_bootstrap_t:file euryphos_setup_bootstrap_t;
 
 # Name-based transitions ensure new PKI directories/files created by the
 # root helper keep their role labels without relying on a later manual chcon.

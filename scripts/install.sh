@@ -20,10 +20,242 @@ NATS_VERSION="2.15.3"
 NATS_COMPONENTS_DIR="${INSTALL_ROOT}/components/nats"
 NATS_VERSION_DIR="${NATS_COMPONENTS_DIR}/v${NATS_VERSION}"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-12-02.2"
+INSTALLER_REVISION="2026-12-15.5"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
+
+# Ensure the lock binary exists before attempting to serialize Euryphos work.
+# The only permitted pre-lock mutation is a narrowly-scoped package-manager
+# transaction to install lock prerequisites. APT/DNF/microdnf provide their
+# own transaction locks and repository signature verification; all Euryphos
+# release/config/data/service mutations remain behind the shared flock lock.
+euryphos_ensure_lock_dependencies() {
+  local os_release="${1:-/etc/os-release}"
+  local os_id=""
+  local need_flock=0 need_stat=0 need_dnf=0
+  local -a packages=()
+
+  [[ -r "$os_release" ]] || {
+    printf '%s\n' '[euryphos] ERROR: Cannot read /etc/os-release to bootstrap installer lock prerequisites.' >&2
+    return 1
+  }
+  # os-release is the OS-supplied, shell-compatible platform metadata.
+  . "$os_release"
+  os_id="${ID:-}"
+  os_id="${os_id,,}"
+
+  command -v flock >/dev/null 2>&1 || need_flock=1
+  command -v stat >/dev/null 2>&1 || need_stat=1
+  case "$os_id" in
+    rhel|rocky|almalinux)
+      command -v dnf >/dev/null 2>&1 || need_dnf=1
+      ;;
+  esac
+
+  if (( need_flock == 0 && need_stat == 0 && need_dnf == 0 )); then
+    return 0
+  fi
+
+  (( need_flock == 0 )) || packages+=("util-linux")
+  (( need_stat == 0 )) || packages+=("coreutils")
+
+  case "$os_id" in
+    debian)
+      command -v apt-get >/dev/null 2>&1 || {
+        printf '%s\n' '[euryphos] ERROR: apt-get is required to bootstrap missing lock prerequisites on Debian.' >&2
+        return 1
+      }
+      if (( ${#packages[@]} > 0 )); then
+        log "Bootstrapping only installer lock prerequisites with APT before the Euryphos mutex; APT's transaction lock protects this package operation."
+        apt-get update || {
+          printf '%s\n' '[euryphos] ERROR: APT metadata refresh failed while bootstrapping installer lock prerequisites.' >&2
+          return 1
+        }
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}" || {
+          printf '%s\n' '[euryphos] ERROR: APT could not install the installer lock prerequisites.' >&2
+          return 1
+        }
+      fi
+      ;;
+    rhel|rocky|almalinux)
+      if command -v dnf >/dev/null 2>&1; then
+        if (( ${#packages[@]} > 0 )); then
+          log "Bootstrapping only installer lock prerequisites with DNF before the Euryphos mutex; DNF's transaction lock protects this package operation."
+          dnf install -y --setopt=gpgcheck=1 "${packages[@]}" || {
+            printf '%s\n' '[euryphos] ERROR: DNF could not install the installer lock prerequisites.' >&2
+            return 1
+          }
+        fi
+      elif command -v microdnf >/dev/null 2>&1; then
+        # RHEL/Alma minimal images carry microdnf rather than dnf. Install the
+        # DNF frontend required by the existing adapter along with util-linux.
+        packages+=("dnf")
+        log "Bootstrapping DNF and installer lock prerequisites with microdnf before the Euryphos mutex; microdnf's RPM transaction lock protects this package operation."
+        microdnf install -y "${packages[@]}" || {
+          printf '%s\n' '[euryphos] ERROR: microdnf could not install DNF and the installer lock prerequisites.' >&2
+          return 1
+        }
+      else
+        printf '%s\n' '[euryphos] ERROR: Neither dnf nor microdnf is available to bootstrap RHEL-family installer lock prerequisites.' >&2
+        return 1
+      fi
+      ;;
+    *)
+      printf '[euryphos] ERROR: No safe package-manager bootstrap is defined for OS ID %s; refusing to run without installer lock prerequisites.\n' "$os_id" >&2
+      return 1
+      ;;
+  esac
+
+  command -v flock >/dev/null 2>&1 || {
+    printf '%s\n' '[euryphos] ERROR: Package bootstrap completed without providing flock (util-linux).' >&2
+    return 1
+  }
+  command -v stat >/dev/null 2>&1 || {
+    printf '%s\n' '[euryphos] ERROR: Package bootstrap completed without providing stat (coreutils).' >&2
+    return 1
+  }
+  if [[ "$os_id" == "rhel" || "$os_id" == "rocky" || "$os_id" == "almalinux" ]]; then
+    command -v dnf >/dev/null 2>&1 || {
+      printf '%s\n' '[euryphos] ERROR: RHEL-family package bootstrap completed without providing the required dnf frontend.' >&2
+      return 1
+    }
+  fi
+}
+
+
+# Acquire the shared host-wide installer mutex. The lock directory must be
+# owned by the effective user and not writable by group/other, preventing an
+# unprivileged user from pre-placing a symlink at the lock path.
+euryphos_acquire_installer_lock() {
+  local lock_file="${1:-}"
+  local lock_dir dir_owner dir_mode lock_owner lock_links
+
+  [[ "$lock_file" == /* ]] || {
+    printf '%s\n' '[euryphos] ERROR: Installer lock path must be absolute.' >&2
+    return 1
+  }
+  lock_dir="${lock_file%/*}"
+  [[ -n "$lock_dir" ]] || lock_dir="/"
+
+  command -v flock >/dev/null 2>&1 || {
+    printf '%s\n' '[euryphos] ERROR: flock (util-linux) is required to safely serialize installer operations.' >&2
+    return 1
+  }
+  command -v stat >/dev/null 2>&1 || {
+    printf '%s\n' '[euryphos] ERROR: stat (coreutils) is required to validate the installer lock path.' >&2
+    return 1
+  }
+  [[ -d "$lock_dir" && ! -L "$lock_dir" ]] || {
+    printf '[euryphos] ERROR: Installer lock directory is missing or is a symlink: %s\n' "$lock_dir" >&2
+    return 1
+  }
+
+  dir_owner="$(stat -c '%u' -- "$lock_dir")" || {
+    printf '%s\n' '[euryphos] ERROR: Could not verify installer lock directory ownership.' >&2
+    return 1
+  }
+  [[ "$dir_owner" == "$EUID" ]] || {
+    printf '%s\n' '[euryphos] ERROR: Installer lock directory must be owned by the effective user.' >&2
+    return 1
+  }
+  dir_mode="$(stat -c '%a' -- "$lock_dir")" || {
+    printf '%s\n' '[euryphos] ERROR: Could not verify installer lock directory permissions.' >&2
+    return 1
+  }
+  [[ "$dir_mode" =~ ^[0-7]{3,4}$ ]] || {
+    printf '%s\n' '[euryphos] ERROR: Installer lock directory permissions are unreadable.' >&2
+    return 1
+  }
+  if (( (8#$dir_mode & 0022) != 0 )); then
+    printf '%s\n' '[euryphos] ERROR: Installer lock directory must not be group- or world-writable.' >&2
+    return 1
+  fi
+
+  [[ ! -L "$lock_file" ]] || {
+    printf '%s\n' '[euryphos] ERROR: Installer lock file must not be a symlink.' >&2
+    return 1
+  }
+  # Reject special files before opening: opening a FIFO for append can block
+  # indefinitely, and chmod on a hard link would change the linked inode too.
+  if [[ -e "$lock_file" ]]; then
+    [[ -f "$lock_file" ]] || {
+      printf '%s\n' '[euryphos] ERROR: Existing installer lock path must be a regular file.' >&2
+      return 1
+    }
+    lock_links="$(stat -c '%h' -- "$lock_file")" || {
+      printf '%s\n' '[euryphos] ERROR: Could not verify installer lock file link count.' >&2
+      return 1
+    }
+    [[ "$lock_links" == "1" ]] || {
+      printf '%s\n' '[euryphos] ERROR: Installer lock file must have exactly one hard link.' >&2
+      return 1
+    }
+  fi
+  exec 9>>"$lock_file" || {
+    printf '%s\n' '[euryphos] ERROR: Could not open the Euryphos installer lock.' >&2
+    return 1
+  }
+  [[ -f "$lock_file" && ! -L "$lock_file" ]] || {
+    printf '%s\n' '[euryphos] ERROR: Installer lock path is not a regular, non-symlink file.' >&2
+    return 1
+  }
+  lock_owner="$(stat -c '%u' -- "$lock_file")" || {
+    printf '%s\n' '[euryphos] ERROR: Could not verify installer lock file ownership.' >&2
+    return 1
+  }
+  [[ "$lock_owner" == "$EUID" ]] || {
+    printf '%s\n' '[euryphos] ERROR: Installer lock file must be owned by the effective user.' >&2
+    return 1
+  }
+  lock_links="$(stat -c '%h' -- "$lock_file")" || {
+    printf '%s\n' '[euryphos] ERROR: Could not verify installer lock file link count.' >&2
+    return 1
+  }
+  [[ "$lock_links" == "1" ]] || {
+    printf '%s\n' '[euryphos] ERROR: Installer lock file must have exactly one hard link.' >&2
+    return 1
+  }
+  chmod 0600 -- "$lock_file" || {
+    printf '%s\n' '[euryphos] ERROR: Could not secure the Euryphos installer lock file.' >&2
+    return 1
+  }
+  flock -n 9 || {
+    printf '%s\n' '[euryphos] ERROR: Another Euryphos installer operation is already running; wait for it to finish before retrying.' >&2
+    return 2
+  }
+}
+
+# Validate the complete caller-facing action and argument shape before
+# root checks, package bootstrap, lock creation, helper fetch or host probing.
+# "upgrade" is an internal state selected only by "reinstall --preserve-data";
+# accepting it as a direct argument would bypass clean-install inventory.
+case "$MODE" in
+  install)
+    [[ "$#" -eq 1 ]] || die "Usage: install.sh install"
+    ;;
+  reset-password)
+    [[ "$#" -eq 1 ]] || die "Usage: install.sh reset-password"
+    ;;
+  restore-database)
+    [[ "$#" -eq 2 && "${2:-}" =~ ^euryphos-(backup|pre-restore)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\.sqlite$ ]] ||
+      die "Usage: install.sh restore-database <verified-backup-file-name>"
+    ;;
+  uninstall)
+    [[ "$#" -le 2 && ( "${2:-}" == "" || "${2:-}" == "--purge" ) ]] ||
+      die "Usage: install.sh uninstall [--purge]"
+    ;;
+  reinstall)
+    case "${2:-}" in
+      --purge|--preserve-data) ;;
+      *) die "Reinstall requires exactly --purge or --preserve-data." ;;
+    esac
+    [[ "$#" -eq 2 ]] || die "Reinstall accepts only the action and its explicit data-handling option."
+    ;;
+  *)
+    die "Unsupported installer action: $MODE. Use install, reinstall, uninstall, reset-password or restore-database."
+    ;;
+esac
 
 
 bootstrap_deployment_helpers() {
@@ -33,7 +265,7 @@ bootstrap_deployment_helpers() {
   BOOTSTRAP_DIR=""
 
   local helper missing=0 response
-  local required_helpers=(platform.sh package-manager.sh selinux-labels.sh selinux-policy.sh build-selinux-policy.sh package-rpm-payload.sh extract-rpm-payload.sh)
+  local required_helpers=(platform.sh package-manager.sh selinux-labels.sh selinux-policy.sh build-selinux-policy.sh package-rpm-payload.sh extract-rpm-payload.sh first-install-guard.sh)
   for helper in "${required_helpers[@]}"; do
     [[ -r "${SCRIPT_DIR}/${helper}" ]] || missing=1
   done
@@ -248,32 +480,31 @@ show_web_access() {
   https_name="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
   url="https://${https_name}"
   [[ "$https_port" == "443" ]] || url="https://${https_name}:${https_port}"
-  ui_section "5/5  Installation complete"
+  ui_section "5/5  Master service status"
   if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
-    ui_ok "Euryphos service is active; the HTTPS application health checks passed."
+    ui_ok "Euryphos Master service is active; the HTTPS application health checks passed."
   else
     ui_warn "The updated service remains stopped because it was inactive before maintenance."
     ui_warn "Start it when ready with: systemctl start $SERVICE"
   fi
-  printf '  Service:  systemctl status %s\n' "$SERVICE"
-  printf '  Logs:     journalctl -u %s -f\n' "$SERVICE"
-  printf '  Console:  %s/login\n' "$url"
-  printf '  Agent API: %s\n' "$url"
-  printf '  Setup API: %s\n' "$url"
-  printf '  HTTPS:    mandatory; TCP port 80 is not used by Euryphos.\n'
+  ui_warn "Master HTTPS health alone does not prove deployment readiness; Setup must verify NATS and Master mTLS before first-administrator creation."
+  printf '  Service:            systemctl status %s\n' "$SERVICE"
+  printf '  Logs:               journalctl -u %s -f\n' "$SERVICE"
+  printf '  Management Console: %s/login\n' "$url"
+  printf '  Agent transport:    authenticated NATS WSS/TLS on TCP 443 (separate broker identity)\n'
+  printf '  HTTPS:              mandatory; TCP port 80 is not used by Euryphos.\n'
   if [[ "$HTTPS_CERTIFICATE_TYPE" == "self_signed" ]]; then
     printf '\n'
-    ui_warn "A standalone self-signed HTTPS server certificate is active."
-    ui_warn "Establish trust for this exact certificate on administrator browsers and each Agent; never bypass certificate warnings."
-    printf '  Export public certificate: sudo %s/current/euryphos-pki export-master-certificate\n' "$INSTALL_ROOT"
-    printf '  Agent install option:      --server-ca-file <copied-server-certificate.pem>\n'
-    printf '  Certificate fingerprint:  %s\n' "${HTTPS_CERT_FINGERPRINT:-inspect in Maintenance → Certificates}"
+    ui_warn "A standalone self-signed Master HTTPS certificate is active."
+    ui_warn "Trust this exact certificate in administrator browsers only; Agents use the separate NATS broker trust chain."
+    printf '  Export public Master certificate: sudo %s/current/euryphos-pki export-master-certificate\n' "$INSTALL_ROOT"
+    printf '  Master certificate fingerprint:  %s\n' "${HTTPS_CERT_FINGERPRINT:-inspect in Maintenance → Certificates}"
   else
-    ui_ok "A CA-issued HTTPS server certificate is active; clients must retain normal chain and hostname validation."
+    ui_ok "Administrator browsers must validate the Master HTTPS certificate chain and hostname normally."
   fi
   printf '\n'
-  ui_info "Use the exact HTTPS name above when enrolling Agents; it must match the server certificate SAN."
-  printf '  CT address: ip -4 -brief address\n'
+  ui_info "Use the NATS WSS endpoint and dedicated broker trust configured by Setup for Agents. Never use the Master HTTPS Console/API as an Agent transport or fallback."
+  printf '  Host addresses: ip -4 -brief address\n'
 }
 
 case "$MODE" in
@@ -566,6 +797,23 @@ remove_installation() {
 
 
 [[ "${EUID}" -eq 0 ]] || die "Run as root inside a supported Linux server."
+
+# The package manager's own transaction lock is used only when a pristine
+# minimal OS image lacks flock (or the DNF frontend needed later). No Euryphos
+# release/config/data/service mutation occurs until the shared mutex is held.
+euryphos_ensure_lock_dependencies "/etc/os-release" || die "Could not safely bootstrap installer lock prerequisites."
+
+# Every mutating installer mode shares one fail-closed, non-blocking mutex.
+# /run/lock is intentionally not used: Debian 13 configures it as 1777.
+# /run itself is root-owned and non-writable by group/other users.
+# Validate this runtime path and reject symlinks before opening it.
+INSTALLER_LOCK_FILE="/run/euryphos-installer.lock"
+euryphos_acquire_installer_lock "$INSTALLER_LOCK_FILE" || exit 1
+
+# Keep FD 9 open in this installer shell. Active child processes inherit
+# the same locked open-file description, so if this shell is interrupted while
+# a synchronous operation continues, that child keeps the host-wide mutex.
+# The installer and sourced helper audit found no detached/background work.
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 bootstrap_deployment_helpers
 trap '[[ -z "${BOOTSTRAP_DIR:-}" ]] || rm -rf -- "$BOOTSTRAP_DIR"' EXIT
@@ -576,13 +824,15 @@ SELINUX_POLICY_HELPER="${SCRIPT_DIR}/selinux-policy.sh"
 SELINUX_POLICY_BUILD_HELPER="${SCRIPT_DIR}/build-selinux-policy.sh"
 RPM_PACKAGE_HELPER="${SCRIPT_DIR}/package-rpm-payload.sh"
 RPM_EXTRACTOR_HELPER="${SCRIPT_DIR}/extract-rpm-payload.sh"
-for helper in "$PLATFORM_HELPER" "$PACKAGE_MANAGER_HELPER" "$SELINUX_HELPER" "$SELINUX_POLICY_HELPER" "$SELINUX_POLICY_BUILD_HELPER" "$RPM_PACKAGE_HELPER" "$RPM_EXTRACTOR_HELPER"; do
+FIRST_INSTALL_GUARD_HELPER="${SCRIPT_DIR}/first-install-guard.sh"
+for helper in "$PLATFORM_HELPER" "$PACKAGE_MANAGER_HELPER" "$SELINUX_HELPER" "$SELINUX_POLICY_HELPER" "$SELINUX_POLICY_BUILD_HELPER" "$RPM_PACKAGE_HELPER" "$RPM_EXTRACTOR_HELPER" "$FIRST_INSTALL_GUARD_HELPER"; do
   [[ -r "$helper" && -f "$helper" && ! -L "$helper" ]] || die "Required host-deployment helper is missing or unsafe: $helper"
 done
 . "$PLATFORM_HELPER"
 . "$PACKAGE_MANAGER_HELPER"
 . "$SELINUX_HELPER"
 . "$SELINUX_POLICY_HELPER"
+. "$FIRST_INSTALL_GUARD_HELPER"
 PLATFORM_INFO="$(euryphos_platform_info /etc/os-release)" || die "Cannot identify the operating system."
 IFS="|" read -r PLATFORM_FAMILY PLATFORM_ID PLATFORM_VERSION PLATFORM_PACKAGE_MANAGER PLATFORM_STATUS <<< "$PLATFORM_INFO"
 [[ "$PLATFORM_STATUS" == "supported" ]] || die "Detected ${PLATFORM_ID:-unknown} ${PLATFORM_VERSION:-unknown} (${PLATFORM_FAMILY}); supported server targets are Debian 13 and RHEL, Rocky Linux or AlmaLinux 9/10."
@@ -643,6 +893,13 @@ elif [[ "$MODE" == "reinstall" && "${2:-}" == "--preserve-data" ]]; then
 else
   log "Install mode: ${MODE}"
   preflight_resources
+fi
+
+# A clean install is permitted only on a host with no Euryphos or NATS
+# footprint. Setup performs the same read-only inventory while reviewing
+# approval; this independent shell gate prevents direct invocation bypass.
+if [[ "$MODE" != "upgrade" ]]; then
+  euryphos_assert_clean_first_install_target || die "Clean installation is blocked by existing or partial Euryphos/NATS state. Use Setup's exact-target read-only inspection and recovery flow before retrying."
 fi
 
 # Resource and operating-system pre-flight is read-only. Complete it before
@@ -725,6 +982,12 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]; then
   install_gh_attestation_verifier
 fi
 
+# Recheck after prerequisite setup and immediately before creating service
+# identities or protected application paths.
+if [[ "$MODE" != "upgrade" ]]; then
+  euryphos_assert_clean_first_install_target || die "The target acquired an Euryphos/NATS footprint during prerequisite setup. No service identities or application directories were created; inspect and recover the target before retrying."
+fi
+
 if ! getent passwd euryphos >/dev/null 2>&1; then
   useradd --system --home-dir "$DATA_DIR" --create-home --shell /usr/sbin/nologin --user-group euryphos
 fi
@@ -791,13 +1054,24 @@ detect_default_https_name() {
 }
 
 configure_https_only_environment() {
-  local https_addr https_name port temporary
+  local https_addr https_name port temporary bind_host octet
+  local -a octets
   https_addr="${EURYPHOS_HTTPS_LISTEN:-$(read_env_value EURYPHOS_HTTPS_LISTEN)}"
-  https_addr="${https_addr:-0.0.0.0:443}"
+  [[ -n "$https_addr" ]] || die "Set EURYPHOS_HTTPS_LISTEN to an explicit management IPv4:port address before installing (wildcard binds are not supported)."
+  bind_host="${https_addr%:*}"
+  [[ "$bind_host" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] ||
+    die "EURYPHOS_HTTPS_LISTEN must use a numeric IPv4 address; this build uses TCP4."
+  IFS='.' read -r -a octets <<< "$bind_host"
+  for octet in "${octets[@]}"; do
+    (( 10#$octet <= 255 )) || die "EURYPHOS_HTTPS_LISTEN contains an invalid IPv4 octet."
+  done
   port="${https_addr##*:}"
   [[ "$port" =~ ^[0-9]{1,5}$ && "$port" -ge 1 && "$port" -le 65535 ]] ||
     die "EURYPHOS_HTTPS_LISTEN must end with a valid TCP port number."
   [[ "$port" != "80" ]] || die "TCP port 80 is prohibited for every Euryphos application listener."
+  command -v ip >/dev/null 2>&1 || die "The iproute2 package is required to validate the explicit management IPv4 address."
+  ip -o -4 address show | awk -v wanted="$bind_host" '{split($4, pair, "/"); if (pair[1] == wanted) found=1} END {exit !found}' ||
+    die "EURYPHOS_HTTPS_LISTEN address $bind_host is not assigned to a local IPv4 interface."
   https_name="${EURYPHOS_HTTPS_SERVER_NAME:-$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)}"
   https_name="${https_name:-$(detect_default_https_name)}"
   [[ "$https_name" != *[[:space:]/?#@]* && -n "$https_name" ]] ||
@@ -813,7 +1087,7 @@ configure_https_only_environment() {
   chown root:root "$temporary"
   chmod 0600 "$temporary"
   mv -f "$temporary" "$ENV_FILE"
-  log "Configured one HTTPS-only application origin at https://$https_name (port $port); retired HTTP listener settings."
+  log "Configured HTTPS on explicit management bind $https_addr for https://$https_name; retired HTTP listener settings."
 }
 
 # The online-presence and stale-job values now live in the database-backed
@@ -857,10 +1131,27 @@ validate_deployment_manifest() {
 
 stage_deployment_manifest() {
   local now hostname_value fqdn_value addresses_json architecture node_id deployment_id master_node_id
+  local management_listen management_host
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   hostname_value="$(hostname 2>/dev/null || printf 'unknown')"
   fqdn_value="$(hostname -f 2>/dev/null || printf '%s' "$hostname_value")"
-  addresses_json="$(hostname -I 2>/dev/null | awk '{$1=$1; print}' | jq -Rsc 'split(" ") | map(select(length > 0))')"
+  management_listen="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
+  management_host="${management_listen%:*}"
+  [[ "$management_host" =~ ^([0-9]{1,3}[.]){3}[0-9]{1,3}$ ]] ||
+    die "The configured Master management listener is missing a valid IPv4 address for the deployment manifest."
+  ip -o -4 address show | awk -v wanted="$management_host" '{split($4, pair, "/"); if (pair[1] == wanted) found=1} END {exit !found}' ||
+    die "The configured Master management IPv4 address is no longer assigned to a local interface."
+  # Build addresses from the kernel's assigned IPv4 interface inventory,
+  # then explicitly include the validated management bind address. This avoids
+  # hostname -I omissions for aliases while keeping the manifest tied to local
+  # interfaces and the Master listener selected by Setup.
+  addresses_json="$(
+    {
+      ip -o -4 address show |
+        awk '{split($4, pair, "/"); address=pair[1]; if (address ~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/ && address !~ /^127[.]/ && address !~ /^169[.]254[.]/) print address}'
+      printf '%s\n' "$management_host"
+    } | sort -u | jq -Rsc 'split("\n") | map(select(length > 0))'
+  )"
   architecture="$(uname -m)"
   case "$architecture" in
     x86_64|amd64) architecture="amd64" ;;
@@ -873,12 +1164,14 @@ stage_deployment_manifest() {
     master_node_id="$(jq -er '.master_node_id' "$MANIFEST_FILE")" || die "Could not read the master node identity from the deployment manifest."
     jq -e --arg master "$master_node_id" '.nodes | any(.[]; .id == $master)' "$MANIFEST_FILE" >/dev/null || die "The deployment manifest does not contain its declared master node."
     jq --arg master "$master_node_id" --arg now "$now" --arg version "$VERSION" \
+      --argjson addresses "$addresses_json" \
       --arg platform_family "$PLATFORM_FAMILY" --arg platform_distribution "$PLATFORM_ID" \
       --arg platform_version "$PLATFORM_VERSION" --arg platform_architecture "$architecture" '
       .updated_at = $now
       | .nodes |= map(
           if .id == $master then
-            .last_observed_at = $now
+            .addresses = $addresses
+            | .last_observed_at = $now
             | .platform = ((.platform // {}) + {
                 family:$platform_family,
                 distribution:$platform_distribution,
@@ -1017,7 +1310,7 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
     die "Could not parse the installed Go version: $GO_VERSION"
   fi
   if (( GO_MAJOR < 1 || (GO_MAJOR == 1 && GO_MINOR < 23) )); then
-    die "Source builds require Go 1.23 or later; found $GO_VERSION."
+    die "Source builds require Go 1.23 or later as a bootstrap toolchain; found $GO_VERSION."
   fi
 
   api_headers=(-H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
@@ -1049,12 +1342,20 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
     [[ -f "${SOURCE_DIR}/${required_source}" ]] || die "Source archive is missing ${required_source}."
   done
 
+  # Let the pinned module's go.mod toolchain directive select the compiler.
+  # GOTOOLCHAIN=local would incorrectly force the distribution bootstrap Go
+  # version and fail when it is older than the repository-required toolchain.
+  if ! BUILD_GO_VERSION="$(cd "$SOURCE_DIR" && GOTOOLCHAIN=auto GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" go env GOVERSION)"; then
+    die "Could not select the Go toolchain declared by the pinned source module."
+  fi
+  log "Using source module-selected Go toolchain $BUILD_GO_VERSION (bootstrap toolchain $GO_VERSION)."
+
   if ! (
     cd "$SOURCE_DIR"
-    GOTOOLCHAIN=local GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
+    GOTOOLCHAIN=auto GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
       CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
       go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-server" ./cmd/euryphos-server && \
-    GOTOOLCHAIN=local GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
+    GOTOOLCHAIN=auto GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
       CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
       go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-pki" ./cmd/euryphos-pki
   ); then
@@ -1225,7 +1526,12 @@ install_nats_runtime
 stage_deployment_manifest
 
 ui_section "4/5  Preserve data and activate service"
-OLD_TARGET="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
+OLD_TARGET=""
+if [[ -L "$CURRENT_LINK" ]]; then
+  OLD_TARGET="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
+  [[ -n "$OLD_TARGET" && -x "$OLD_TARGET/euryphos-server" ]] ||
+    die "The active release symlink is broken or does not contain a runnable Euryphos server."
+fi
 OLD_TARGET_ENFORCES_HTTPS=0
 if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]] &&
   grep -aFq "mandatory HTTPS application listener" "${OLD_TARGET}/euryphos-server"; then

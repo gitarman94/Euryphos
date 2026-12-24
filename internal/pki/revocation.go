@@ -29,11 +29,11 @@ type RevokedCertificate struct {
 }
 
 type RevocationListMetadata struct {
-	Issuer       string
-	Number       string
-	ThisUpdate   time.Time
-	NextUpdate   time.Time
-	RevokedCount int
+	Issuer       string    `json:"issuer"`
+	Number       string    `json:"number"`
+	ThisUpdate   time.Time `json:"this_update"`
+	NextUpdate   time.Time `json:"next_update"`
+	RevokedCount int       `json:"revoked_count"`
 }
 
 // CreateCertificateRevocationList creates a bounded CRL using the online

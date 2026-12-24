@@ -52,7 +52,7 @@ func main() {
 // run dispatches the requested PKI command.
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki ensure-layout|ensure-master-https-identity|export-master-certificate|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|activate-agent-mtls|recover-agent-mtls-activation|ensure-crl|inspect-crl|revoke-certificates|inspect-pki-inventory|revoke-identity")
+		return errors.New("usage: euryphos-pki ensure-layout|ensure-master-https-identity|export-master-certificate|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|activate-agent-mtls|recover-agent-mtls-activation|authorize-initial-setup-crl|ensure-crl|inspect-crl|revoke-certificates|inspect-pki-inventory|revoke-identity")
 	}
 	switch args[0] {
 	case "ensure-layout":
@@ -99,6 +99,8 @@ func run(args []string) error {
 		return runConfigureNATS(args[1:])
 	case "activate-nats":
 		return runActivateNATS(args[1:])
+	case "authorize-nats-start":
+		return runAuthorizeNATSStart(args[1:])
 	case "recover-nats-activation":
 		return runRecoverNATSActivation(args[1:])
 	case "activate-master-nats":
@@ -111,6 +113,8 @@ func run(args []string) error {
 		return runActivateAgentMTLS(args[1:])
 	case "recover-agent-mtls-activation":
 		return runRecoverAgentMTLSActivation(args[1:])
+	case "authorize-initial-setup-crl":
+		return runAuthorizeInitialSetupCRL(args[1:])
 	case "ensure-crl":
 		return runEnsureCRL(args[1:])
 	case "inspect-crl":
@@ -456,39 +460,20 @@ func runInstallIntermediate(args []string) error {
 	}
 	defer zero(key)
 	now := time.Now().UTC()
-	root, _, err := pki.ValidateIntermediateBundle(chain, key, now)
+	initialCRL, created, fingerprint, err := installIntermediateBundle(store, chain, key, now)
 	if err != nil {
 		return err
 	}
 
-	// Each public file is individually atomic/no-replace. If a low-disk or
-	// filesystem error interrupts the pair, a retry may fill only the missing
-	// matching file. A different existing chain or root is never overwritten.
-	existingChain, chainErr := store.ReadCAChain()
-	if chainErr != nil && !isPKIPathMissing(chainErr) {
-		return fmt.Errorf("inspect existing CA chain: %w", chainErr)
-	}
-	existingRoots, rootsErr := store.ReadTrustedRoots()
-	if rootsErr != nil && !isPKIPathMissing(rootsErr) {
-		return fmt.Errorf("inspect existing trust roots: %w", rootsErr)
-	}
-	if chainErr == nil && !bytes.Equal(existingChain, chain) {
-		return errors.New("a different CA chain is already installed; CA replacement is a separately approved operation")
-	}
-	if rootsErr == nil && !bytes.Equal(existingRoots, root) {
-		return errors.New("a different trust root is already installed; trust replacement is a separately approved operation")
-	}
-	if chainErr != nil {
-		if err := store.StoreCAChain(chain, key, now); err != nil {
-			return err
-		}
-	}
-	if rootsErr != nil {
-		if err := store.StoreTrustedRoots(root, now); err != nil {
-			return err
-		}
-	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]bool{"installed": true})
+	return json.NewEncoder(os.Stdout).Encode(struct {
+		Installed        bool                       `json:"installed"`
+		InitialCRL       pki.RevocationListMetadata `json:"initial_crl"`
+		InitialCRLCreated bool                     `json:"initial_crl_created"`
+		InitialCRLSHA256 string                     `json:"initial_crl_sha256"`
+	}{
+		Installed: true, InitialCRL: initialCRL,
+		InitialCRLCreated: created, InitialCRLSHA256: fingerprint,
+	})
 }
 
 // runCreateMasterCSR creates a certificate request for the Master identity.
@@ -1030,9 +1015,9 @@ func runConfigureNATS(args []string) error {
 	if err := identity.Validate(); err != nil {
 		return fmt.Errorf("validate NATS server identity: %w", err)
 	}
-	if identity.Purpose != pki.PurposeInternalServiceServer || identity.Service != "nats" ||
-		len(identity.DNSNames) != 0 || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
-		return errors.New("NATS configuration requires the nats server identity with exactly the 127.0.0.1 IP SAN")
+	websocketListenAddress, err := validateNATSIngressPlacement(identity)
+	if err != nil {
+		return fmt.Errorf("validate direct NATS Agent ingress placement: %w", err)
 	}
 
 	store, err := systemStore()
@@ -1098,8 +1083,8 @@ func runConfigureNATS(args []string) error {
 	if _, _, err := pki.ValidateIdentityCertificateWithCRL(authCertificate, authKey, trustBundle, crl, authIdentity, now); err != nil {
 		return fmt.Errorf("NATS auth-callout responder identity failed revocation-aware validation: %w", err)
 	}
-	config, err := natsconfig.RenderValidated(
-		identity.DeploymentID, identity.NodeID,
+	config, err := natsconfig.RenderValidatedForIngress(
+		identity,
 		serverCertificate, serverKey,
 		clientCertificate, clientKey,
 		authCertificate, authKey,
@@ -1115,8 +1100,9 @@ func runConfigureNATS(args []string) error {
 		"ready": true,
 		"config_path": natsConfigPath,
 		"listen": natsconfig.ListenAddress,
-		"websocket_listen": natsconfig.AgentWSSListenAddress,
-		"websocket_exposure": "loopback_only",
+		"websocket_listen": websocketListenAddress,
+		"websocket_url": "wss://" + identity.DNSNames[0],
+		"websocket_exposure": "direct_nats_tls",
 		"websocket_authentication": "mutual_tls_uri_san_mapping",
 		"authentication": "mutual_tls_uri_san_mapping",
 		"allowed_subjects": []string{natsconfig.HealthProbeSubject},

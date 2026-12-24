@@ -42,6 +42,7 @@ type pkiInventoryResult struct {
 	CRLNumber string `json:"crl_number,omitempty"`
 	CRLNextUpdate time.Time `json:"crl_next_update,omitempty"`
 	CRLRevokedCount int `json:"crl_revoked_count,omitempty"`
+	CRLSHA256 string `json:"crl_sha256,omitempty"`
 	Certificates []pkiInventoryCertificate `json:"certificates"`
 	PrivateKeysExposed bool `json:"private_keys_exposed"`
 }
@@ -128,6 +129,8 @@ func inspectPKIInventory(store *pki.ProtectedStore, now time.Time) (pkiInventory
 				result.CRLNumber=meta.Number
 				result.CRLNextUpdate=meta.NextUpdate
 				result.CRLRevokedCount=meta.RevokedCount
+				digest := sha256.Sum256(crl)
+				result.CRLSHA256 = hex.EncodeToString(digest[:])
 			}
 		} else if !isPKIPathMissing(readErr) { result.CRLStatus="invalid" }
 	}

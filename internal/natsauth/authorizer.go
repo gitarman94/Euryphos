@@ -45,6 +45,10 @@ type DeviceAuthenticator func(context.Context, []*x509.Certificate) (string, err
 type MasterAuthenticator func(context.Context, []*x509.Certificate) error
 
 type Config struct {
+	// MasterHealthProbeOnly restricts a verified Master to the health probe subject.
+	// Setup uses this for the brief responder needed during first broker activation.
+	MasterHealthProbeOnly bool
+
 	// Issuer is a dedicated NATS account key used only to sign callout responses.
 	Issuer nkeys.KeyPair
 	// ExpectedServerID pins authorization requests to the local NATS broker.
@@ -71,6 +75,7 @@ type Authorizer struct {
 	bootstrapAuthenticator BootstrapAuthenticator
 	deviceAuthenticator    DeviceAuthenticator
 	masterAuthenticator    MasterAuthenticator
+	masterHealthProbeOnly  bool
 	encryptionKey          nkeys.KeyPair
 	jwtLifetime         time.Duration
 	now                 func() time.Time
@@ -114,6 +119,7 @@ func New(config Config) (*Authorizer, error) {
 		bootstrapAuthenticator: config.BootstrapAuthenticator,
 		deviceAuthenticator: config.DeviceAuthenticator,
 		masterAuthenticator: config.MasterAuthenticator,
+		masterHealthProbeOnly: config.MasterHealthProbeOnly,
 		encryptionKey: config.EncryptionKey,
 		jwtLifetime: config.JWTLifetime,
 		now: now,
@@ -263,20 +269,27 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 				}
 				return a.signedDenial(request, now, encrypted, senderXKey)
 			}
-			// The Master has fleet-wide authority, but receives only the
-			// fixed operational ACL. It does not get the responder bypass.
-			permissions.Pub.Allow.Add(
-				"euryphos.v1.health.probe",
-				"$SYS._INBOX.>",
-				"_INBOX.EURY.>",
-				"euryphos.v1.devices.*.work.>",
-				"euryphos.v1.devices.*.control",
-			)
-			permissions.Sub.Allow.Add(
-				"euryphos.v1.health.probe",
-				BootstrapSubject,
-				"euryphos.v1.devices.*.results",
-			)
+			if a.masterHealthProbeOnly {
+				// Setup's temporary first-activation responder grants no operational
+				// subjects: it exists only to complete the authenticated health probe.
+				permissions.Pub.Allow.Add("euryphos.v1.health.probe")
+				permissions.Sub.Allow.Add("euryphos.v1.health.probe")
+			} else {
+				// The active Master receives the fixed operational ACL. It does
+				// not get the responder bypass or cross-device credentials.
+				permissions.Pub.Allow.Add(
+					"euryphos.v1.health.probe",
+					"$SYS._INBOX.>",
+					"_INBOX.EURY.>",
+					"euryphos.v1.devices.*.work.>",
+					"euryphos.v1.devices.*.control",
+				)
+				permissions.Sub.Allow.Add(
+					"euryphos.v1.health.probe",
+					BootstrapSubject,
+					"euryphos.v1.devices.*.results",
+				)
+			}
 		} else {
 			deviceID, authErr := a.deviceAuthenticator(ctx, chain)
 			if authErr != nil || !deviceIDPattern.MatchString(deviceID) {
@@ -313,7 +326,25 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 	}
 	userClaims := jwt.NewUserClaims(request.UserNkey)
 	userClaims.Audience = "$G"
-	userClaims.Expires = now.Add(a.jwtLifetime).Unix()
+	userJWTExpiry := now.Add(a.jwtLifetime).Unix()
+	if len(verifiedChain) > 0 {
+		// NATS enforces a user JWT's expiry on an established connection and
+		// closes the socket when it expires. Do not let a certificate-backed
+		// session outlive any certificate in the TLS-verified identity chain.
+		for _, certificate := range verifiedChain {
+			if certificate == nil {
+				return "", errors.New("verified client certificate chain contains a nil certificate")
+			}
+			certificateExpiry := certificate.NotAfter.UTC().Unix()
+			if certificateExpiry < userJWTExpiry {
+				userJWTExpiry = certificateExpiry
+			}
+		}
+		if userJWTExpiry <= now.Unix() {
+			return a.signedDenial(request, now, encrypted, senderXKey)
+		}
+	}
+	userClaims.Expires = userJWTExpiry
 	userClaims.Permissions = permissions
 	userValidation := jwt.CreateValidationResults()
 	userClaims.Validate(userValidation)

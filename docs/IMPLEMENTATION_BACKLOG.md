@@ -1,734 +1,538 @@
-# Euryphos — Implementation Backlog
+# Euryphos — Pending Work Queue
 
-**Purpose:** Consolidated inventory of work required to deliver Euryphos. This backlog is both the long-range work inventory and the source of truth for selecting the next dependency-ready milestone. Execution follows the milestone operating model below.
+**Status date:** 2026-12-23
 
-**Status date:** 2026-12-11
-**Server repository:** `gitarman94/Euryphos`
-**Agent repository:** `gitarman94/Euryphos-Agent`
+**Purpose:** This document contains only unfinished work. It is not a progress report, implementation inventory or CI diary. Completed tasks are removed from this queue; durable evidence belongs on the owning GitHub issue/PR. The current repository snapshot and the one next action belong in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).
 
-## Quick read
+**Required reading:** [AGENTS.md](../AGENTS.md), [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md), then the owning issue/PR and referenced architecture document. At the beginning of every session, verify GitHub's live branch and PR state before selecting the first pending task.
 
-| Area | Current status |
+## Execution rules
+
+Every task must state: **Next action**, **Missing**, **Dependencies/owner**, **Relevant locations**, **Validation**, **Acceptance evidence**, and **Next task**. Do not add completed/implemented lists, historical CI runs, past commit narratives or status tables. Remove a task once its acceptance criteria are met. Do not ask the owner to repeat documented requirements. Do not advance a dependent phase to work around a blocker.
+
+---
+
+## 0. First installer and Server product test — P0-A alpha
+
+**Next action:** Run the current source-pinned Workstation Setup candidate through the owner workstation check (W1), then install Euryphos on one disposable full Debian 13/systemd Server and complete issue #22. The exact-source candidate is available from [current-main push run #51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327), artifact [#17658446350](https://github.com/gitarman94/Euryphos/actions/runs/51321058327/artifacts/17658446350). It pins Setup to source `486fbd2bd96d8acdd409700833408a78cf036236`; GitHub's artifact ZIP SHA-256 is `0d455650bf98f935945bdbdcf84b68db9b37cccd8737054e613055a5ac06ad4d`. The candidate is unsigned and for disposable alpha only.
+
+**Missing:** Current-main Go/supply-chain, Setup browser-trust, hybrid/composite SSH, seven prerequisite-image and Debian 13/systemd container installer jobs passed in [run #51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327); paired NATS passed in [#51321058588](https://github.com/gitarman94/Euryphos/actions/runs/51321058588). These are CI/container results. No owner workstation trust lifecycle or full-system Debian 13 VM/bare-metal install, activation, failure recovery and actual reboot evidence has been recorded. The earlier artifact `17453811376` / source `fb829a5a` is superseded because main later corrected numeric NATS/Master listener-port validation.
+
+**Dependencies/owner:** Owner Linux amd64 workstation and disposable full Debian 13/systemd VM or bare-metal host with SELinux Enforcing, snapshot and console recovery. Use only the exact artifact above and its internal `SHA256SUMS`. Do not test on production. The Agent DEC-086 license disposition and independent source reviews are not prerequisites to the Server-only installer test; they apply at the later accepted-Agent-package and release/integration stages.
+
+**Relevant locations:** [Alpha Test Plan](ALPHA_TEST_PLAN.md), [Installer Operator Runbook](INSTALLER_OPERATOR_RUNBOOK.md), [Server #22](https://github.com/gitarman94/Euryphos/issues/22), and the artifact/run links above.
+
+**Validation:** Follow Alpha Test Plan order W1 → full Server #22. Verify the original ZIP digest and internal hashes, run Setup's Linux help, check temporary browser-root fingerprint/import/removal and Setup restart/reconnect; then perform the actual Master + local SQLite + co-located NATS install, activation/readiness, negative/failure/rollback/interruption, SSH-loss/read-only recovery, service restart and actual reboot matrix. Keep NATS native TCP loopback-only and Agent WSS on the selected local IPv4/TCP 443. Do not begin Agent #53 until #22 is accepted.
+
+**Acceptance evidence:** W1 records actual workstation/browser, source pin, trust import/removal and Setup restart/reconnect. #22 records exact VM/bare-metal image/source, SELinux Enforcing, complete install/activation/failure/recovery matrix and actual reboot. CI is not substituted for either host record.
+
+**Next:** After #22 passes, resolve the Agent DEC-086 package gate and execute one separate-host Agent, then five separate Agents, under #53. Independent reviews remain post-alpha/pre-production gates, not prerequisites to W1 or #22.
+
+---
+
+# 1. P0-A — Run and qualify the installer/product alpha
+
+The required sequence is owner workstation trust/restart (W1) → full Debian 13/systemd/SELinux-Enforcing Server #22 → one, then five separate Linux Agents #53 → independent source review → production runbook approval. The exact-main Setup candidate and CI evidence are recorded in Task 0. Do not put Agent license findings or independent reviews ahead of W1/#22; those gate an accepted Agent package, candidate-source integration and later production use. Do not start #53 before complete #22 acceptance. Direct WSS implementation is integrated; this queue requests actual installer/product qualification, not another broker. Follow [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md).
+
+## 1.1 Owner-workstation Setup trust and restart/reconnect
+
+**Next action:** Run Setup trust lifecycle on the actual owner Linux amd64 workstation/browser with the exact-main candidate in Task 0 / [Alpha Test Plan](ALPHA_TEST_PLAN.md).
+
+**Missing:** No owner-workstation record exists. Headless Chromium CI does not prove the real browser/OS trust manager, local PEM cleanup, SSH agent or restart behavior.
+
+**Validation:** Import only temporary public Setup root after matching DER SHA-256 fingerprint; verify TLS 1.3 hybrid/ML-DSA; verify loopback-only listener; test PEM cleanup on normal and forced exit; remove trust entry and verify it no longer validates; connect to disposable Debian 13 using approved hybrid/composite SSH and exact host fingerprint; interrupt/restart Setup in initial-CRL journal flow; verify fresh proof rotation, no bearer persistence, same-host/account/fingerprint reconnect, correct reconciliation and no blind install replay.
+
+**Dependencies/owner:** Merged PR #192 and exact-source Setup candidate; actual owner workstation/browser; disposable target for the restart/reconnect portion. Independent review and production runbook approval are not alpha prerequisites.
+
+**Acceptance evidence:** Redacted OS/browser versions, Setup binary/source SHA, fingerprints, trust import/removal, restart/reconnect logs and pass/fail record on owning issue.
+
+**Next:** Full-system Server qualification #22.
+
+**Relevant locations:** Server #22, `cmd/euryphos-setup/{main,ssh,initial_install_recovery}.go`, initial-CRL audit journal/workflow, runbook §4/owner-workstation acceptance and alpha rows W1/W2.
+
+## 1.2 Full-system Server qualification — issue #22
+
+**Next action:** Immediately after W1, execute the approved server-only runbook using the Task 0 source-pinned candidate on one disposable **full Debian 13 systemd VM or bare-metal host** with SELinux Enforcing. This is the first owner test target: Master + local SQLite + mandatory co-located NATS, without a separate Agent. Containers, Proxmox LXC and isolated systemd fixtures are not substitutes.
+
+**Missing:** No full-system target evidence for installed service accounts/permissions, SELinux labels/AVCs, real listener/network behavior, persistent state across reboot and full transaction recovery.
+
+**Dependencies/owner:** Owner-workstation alpha acceptance in Task 1.1; current owner-authorized runbook; disposable VM/bare metal with snapshot/console recovery and package/GitHub access. Independent review and production runbook approval remain release/production gates, not prerequisites to this alpha. Host executor must inspect SELinux, systemd, firewall, DNS and filesystem state.
+
+**Relevant locations:** Server #22, `scripts/install.sh`, `cmd/euryphos-setup`, `cmd/euryphos-pki`, `deploy`, runbook §§5–6.7 and alpha rows S1–S3.
+
+**Validation:** Execute every row below and the exact read-only preflight/evidence commands in [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md); dangerous injections only on the owner's disposable snapshot with console recovery.
+1. Record image, kernel, architecture, disk/resources, `getenforce`, package versions, systemd and OpenSSH. Require Enforcing; never use permissive mode.
+2. Validate TCP4 host addressing, Master HTTPS, local native NATS connectivity on loopback:4222, direct NATS WSS binding to the selected local ingress IPv4:443, and Master/NATS IP:port separation. This #22 stage proves the Server's install/activation path; separate-host Agent reachability, DNS/firewall and NATS-only enrollment are qualified next under #53. The direct WSS binding code is already implemented in PR #192; do not add another broker server or expose native TCP 4222.
+3. Run Setup over verified hybrid/composite SSH. Install Master + local SQLite + mandatory NATS. Verify source/installer digests, service accounts, protected files/keys, manifest, signed initial CRL #1 and SELinux contexts.
+4. Activate NATS/Master mTLS only after exact fingerprint confirmation. Verify real listener TLS 1.3 hybrid group, authorized mTLS/ACL probe, `/api/ready` and `messaging=nats-mtls`. First-admin creation must stay blocked until readiness.
+5. Inject unavailable broker, wrong fingerprints, failed mTLS/ACL, service restart failure and transaction interruption. Verify exact prior state restoration, protected pending journals, incomplete-rollback startup block and no early first administrator.
+6. Drop actual Setup-to-OpenSSH TCP session during install. Verify durable `needs_inspection`, no blind replay, active-installer inspection refusal, exact-host-key reconnect and read-only inspection before further action.
+7. Reboot with valid pending journal and separately malformed/insecure journal; verify recovery/fail-closed behavior. Perform actual reboot after successful install; verify services, NATS/Master readiness, SQLite integrity, certs/CRL, audit and primary admin.
+8. Preserve redacted commands/logs, journals, SELinux AVCs, listener/TLS probes, before/after service state, rollback and reboot evidence.
+
+**Acceptance evidence:** #22 records exact host/image/source SHA, completed matrix, SELinux Enforcing, all failure/recovery results and actual reboot/recovery. Independent maintainer reviews evidence. Container CI cannot close #22.
+
+**Next:** After #22 host acceptance, qualify the direct NATS WSS listener already implemented in PR #192 from a separate Agent host under #53. Use one Server with co-located Master/SQLite/NATS; validate one Agent, then five Agents against that same broker. Full distributed/HA work in #171 is not a prerequisite.
+
+## 1.3 Agent enrollment and public WSS qualification — issue #53
+
+**Next action:** After #22's Server activation/host gate passes, install one Agent on a separate disposable Linux host and prove direct outbound WSS to the NATS listener configured by the merged Setup implementation. Then expand the same Server/NATS deployment to five separate Agents.
+
+**Required topology:** Qualify the existing single co-located broker with exact DNS/loopback/ingress SANs, WSS on the selected locally assigned IPv4:443, no Master same-IP:443 collision and native NATS TLS on loopback only. Do not add a remote broker or bypass Setup.
+
+**Missing:** Real full-system Server install/activation, external DNS/firewall/routing and separate-host Agent package/enrollment qualification. Existing live Server/Agent CI uses a loopback WSS fixture and does not prove the production interface path.
+
+**Dependencies/owner:** #22 accepted full-system Server evidence; direct WSS code from PR #192; DNS A record and firewall/routing; separate Agent test host(s); Agent installer/operator access; an exact-source Agent package that passes the required DEC-086 license gate. Agent PR #97 corrects SBOM discovery but intentionally exposes 27 denied and four unlicensed modules; that disposition is required before accepting the Agent package for #53, not before Server W1/#22.
+
+**Validation:** Source-pinned standard install using current restricted shared bootstrap credential and hidden prompt; it is reusable, not an approved one-time design. Agent creates private key locally; Server assigns UUID/cert; outbound per-device NATS WSS/TLS TCP 443; per-device ACL; wrong bootstrap credential and copied/cross-device identity rejection; retry/duplicate/disconnect/restart/renewal/revocation recovery; no Agent SSH or HTTPS fallback. Proxmox LXC and AWS/Azure Debian VM results are separate target classes.
+
+**Acceptance evidence:** #53 includes package/host identity, exact Server/Agent SHAs, WSS/TLS negotiation, enrollment/audit records, negative/retry/recovery outcomes and connectivity from outside Server host.
+
+**Relevant locations:** Server #53/#22, Agent `scripts/{install,test-installer}.sh`, `cmd/euryphos-agent/{nats_enrollment,nats_transport}.go`; runbook §7 and alpha A1/A5. Select an exact-source policy-accepted Agent package before execution; no moving-main download or dirty #86 binary.
+
+**Following task:** Alpha feedback, then independent #190/#192 source review and production runbook approval; PQC gates remain separate.
+
+
+## 1.4 Independent maintainer review of PR #190 and PR #192
+
+**Next action:** Deferred until after the first alpha feedback cycle. Independently review the merged #190 security/transport changes and the merged #192 installer/PKI/recovery changes at their exact merge/source SHAs before any release or production use. This review is not a prerequisite for merging the CI-green development candidate or running the owner-authorized disposable alpha.
+
+**Missing:** No independent review is recorded. This does not block integration merge or owner-directed alpha. Complete it before release/production approval; do not self-approve or infer approval from green CI.
+
+**Review scope:** #190 TLS 1.3/hybrid PQC enforcement, TLS consumer inventory, OpenSSH hybrid KEX/composite host-user signature restrictions and downgrade rejection, plus direct NATS WSS ingress identity/bind validation and numeric Master/NATS IP:port collision checks. #192 installer lock/mutation, package bootstrap, SSH host-key verification, source/installer digest pinning, privileged PKI proof custody/redemption, initial-CRL journal, restart/replay/tamper behavior, bearer framing/tmpfs storage, activation/rollback, active-installer inspection/recovery and clean-source Setup build provenance.
+
+**Dependencies/owner:** Independent Server maintainer with repository access; owner must arrange review after the first alpha feedback cycle and before release/production use. This review does not block W1 or #22. Do not invent a reviewer.
+
+**Relevant locations:** Merged #190/#192 source; Agent [#90](https://github.com/gitarman94/Euryphos-Agent/pull/90), [#91](https://github.com/gitarman94/Euryphos-Agent/pull/91), [#97](https://github.com/gitarman94/Euryphos-Agent/pull/97); Server [#196](https://github.com/gitarman94/Euryphos/pull/196), [#197](https://github.com/gitarman94/Euryphos/pull/197); [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md), [INSTALLER_OPERATOR_RUNBOOK.md](INSTALLER_OPERATOR_RUNBOOK.md) and [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). The Task 0 / W1 → #22 → #53 sequence is now canonical on main; do not reopen #195 or move independent review ahead of initial alpha.
+
+**Validation:** Review exact merged source and retained tests/vet, builds, clean-source Setup, supply-chain, hybrid/composite SSH, installer locking, Debian 13/systemd install/readiness and SSH-loss/recovery evidence. Revalidate any changed source; hosted CI/container results cannot qualify the owner workstation or full-system host.
+
+**Acceptance evidence:** Independent GitHub reviews of the merged #190/#192 source SHAs, resolution of review findings, explicit release/production approval, and retained exact-head validation/candidate provenance.
+
+**Following task:** Independent production runbook approval after review findings are resolved; neither closes PQC or release gates.
+
+## 1.5 Independent approval of the installer operator runbook
+
+**Next action:** Deferred until after alpha. The runbook is now explicitly scoped for disposable alpha use; independent review and approval remain required before production operation.
+
+**Missing:** Independent runbook review/approval is still outstanding for production use. Alpha testing is limited by the disposable-host scope and stop conditions in docs/ALPHA_TEST_PLAN.md.
+
+**Dependencies/owner:** Independent maintainer and owner approval register, before release/production use. This review does not block integration merge or the documented disposable alpha.
+
+**Validation:** Check every command/path against exact source; ensure no trust bypass, SELinux relaxation, installer-lock bypass or recovery-journal deletion.
+
+**Acceptance evidence:** Before production, explicit approval must be recorded on PR #192 and the runbook approval register updated with reviewer/date/commit/scope. Do not call this alpha candidate production-approved.
+
+**Following task:** Complete remaining security/platform/release acceptance after explicit runbook approval; no production use inferred.
+
+**Relevant locations:** Server #192 and `docs/INSTALLER_OPERATOR_RUNBOOK.md` approval register; deferred until after alpha. Do not reset this task's position ahead of host work.
+
+
+---
+
+# 2. Security and transport work
+
+## 2.1 PQC Gate 0 — Server issue #183
+
+**Next action:** Complete cross-repository trust/TLS/SSH consumer inventory and resolve source-level gaps before installed-host Gate 0.
+
+**Missing:** Reviewed inventory of TLS consumers/termination points, trust stores/system roots, MITM behavior, providers/runtimes, classical dependencies and approved exceptions.
+
+**Dependencies/owner:** P0-A reviewed install candidate and host path; security/cryptographic reviewer; [CRYPTO_TRANSPORT_PROFILE.md](CRYPTO_TRANSPORT_PROFILE.md); Server #183 and Agent repository.
+
+**Work:** Inventory Server UI/API, Setup local browser TLS, Master-to-NATS, Agent-to-NATS WSS, private server links, Setup SSH, package/update signing, PKI/CRL/recovery. Define direct-connection trust so unapproved enterprise roots/proxies cannot impersonate Server/NATS. Add wrong-SAN, unknown/substituted/expired/revoked and unapproved-termination tests. Verify TLS 1.3 approved hybrid group on every Euryphos TLS leg, including private links; reject TLS 1.2/classical-only/downgrade/fallback. Verify SSH KEX `mlkem768x25519-sha256` and composite `ssh-mldsa44-ed25519` signatures on supported endpoints. Record classical identity/signature dependencies; no live CA/device/NKEY/JWT/XKey migration without reviewed interoperability/rollback. Keep optional enterprise inspection disabled unless two-leg hybrid TLS, upstream identity, device-mTLS binding, scope/revocation/audit are approved.
+
+**Relevant locations:** #183/#107; Server `docs/CRYPTO_TRANSPORT_PROFILE.md`, `internal/natsclient`, `cmd/euryphos-setup/ssh.go`, PKI/release paths and `scripts/qualify-pqc-gate0-debian13.sh`; Agent transport/identity/state and manifests.
+
+**Validation:** Both readonly suites/vet and existing TLS/SSH negatives; on the qualified disposable host execute the profile's collector with all four explicit deployment inputs and `--restart`, then separately record reboot, external reachability, extracted-binary provenance and owner dispositions. Collector read-only exit 2 is NOT QUALIFIED; CI/collector cannot replace missing host rows.
+
+**Acceptance evidence:** Reviewed inventory, negative source tests, runtime/provider results, workstation/host evidence and named/time-limited exception register. No FIPS/NIST/FedRAMP/CNSA 2.0 claims without separate validation/authorization.
+
+**Next:** Gate 1 installed NATS WSS proof.
+
+## 2.2 PQC Gate 1 — installed NATS WSS hybrid proof
+
+**Next action:** Review/port paired Server #185 / Agent #81 negotiated-state inspection and safe connect/reconnect diagnostics against current main and the separate runtime permission patch. Source work is independent; installed Gate 1 acceptance waits for its entry gates.
+
+**Missing:** Installed-host negotiation/downgrade, reconnect, restart, rotation/renewal/CRL and Windows/Linux performance evidence.
+
+**Dependencies/owner:** Server/Agent transport maintainers for paired source work; security reviewer and host owner for Gate 1 acceptance after Gate 0, #22 and #53. Do not declare Gate 1 entered from a source-only diagnostic patch.
+
+**Relevant locations:** Server `internal/natsclient/client{,_test}.go`, `.github/workflows/nats-agent-server-e2e.yml`; Agent `cmd/euryphos-agent/nats_transport{,_test}.go`. Replace old paired workflow pin only with a newly reviewed exact Agent SHA.
+
+**Validation:** Capture TLS version/group/peer/SAN/chain/auth; reject classical-only/TLS1.2; test reconnect, service restart, staged rotation, CRL update/revocation and reconnect-storm performance.
+
+**Acceptance evidence:** Reproducible records from exact installed binaries/platforms, with no downgrade or alternate HTTP transport.
+
+**Following task:** Reviewed PQ identity/key-store/signing design, not an automatic live identity migration.
+
+## 2.3 NATS-only transport cleanup — Server issue #173
+
+**Next action:** Continue the existing paired Server #194 / Agent #87 retirement scopes. Reconcile current main and the separate runtime/heartbeat/CRL-negative patches before removing only proven-unused HTTP code; do not create competing cleanup PRs.
+
+**Missing:** Legacy Agent `ServerURL`/`AgentAPIURL`, HTTP request/client compatibility, installer/config remnants; Server device-mTLS listener/routes pending shared-handler caller audit.
+
+**Dependencies/owner:** Server and Agent maintainers; paired source audit and separately authorized integration. NATS WSS remains sole Agent management transport. Reconcile Server #181 and Agent #78 tests before deleting their old fixtures.
+
+**Relevant locations:** Server #194 `cmd/euryphos-server/{main,device_mtls,device_revocation_material,nats_auth}.go`, `cmd/euryphos-pki/retire_legacy_agent_config.go`, Setup/deploy/workflows; Agent #87 `main.go`, `device_transport.go`, `cycle_test.go`, `state_journal_test.go`, `scripts/{install,check-nats-only-transport}.sh`. See [source reconciliation](LOCAL_SCOPE_RECONCILIATION.md) for retained/shared-handler boundaries.
+
+**Validation:** Search callers both repos; add route-absence/config-migration/no-HTTP-attempt/reconnect regressions; Go tests/vet, cross-builds, live pinned-NATS integration.
+
+**Acceptance evidence:** Paired PRs, caller audit, route/compatibility absence tests and live integration.
+
+**Following task:** Reconcile trust inventory #183 and qualify the accepted pair on hosts; #173 stays open until acceptance.
+
+## 2.4 CRL freshness and established-session enforcement — issue #107
+
+**Next action:** Obtain an independent external review of the merged Server #201 expiry change and corrective #202 follow-up. Exact-head CI for #202 is green; do not begin the registry/KICK implementation as though the review gate has passed.
+
+**Owner-confirmed behavior — do not re-ask or reinterpret:**
+- A valid, signature-verified CRL that lists a certificate serial confirms revocation: immediately terminate every active session authenticated by that certificate and deny new authentication/reconnection.
+- An expired certificate is immediately untrusted: terminate active sessions and deny reconnection, audited separately from CRL-confirmed revocation.
+- When the configured maximum age of successfully verified revocation information is exceeded, disconnect active sessions and deny new connections until current valid revocation information is obtained and verified.
+- CRL retrieval/validation failure is not proof of revocation. Emit structured warning/audit state; do not relabel the certificate as revoked.
+- The proposed 24-hour maximum / 15-minute refresh interval was not approved. The blanket 24-hour Agent-side cutoff was expressly rejected. Preserve the independent restricted recovery path required by #182.
+
+**Current source and review state:**
+- Server PR #196 and protected CRL publication integration PR #198 are merged to Server `main`; Agent PR #89 is merged and adds CRL negative tests only.
+- Server PR [#201](https://github.com/gitarman94/Euryphos/pull/201) is merged at `544120dda5b5cf016e8bf466fc78edffd498f5e1`. It caps certificate-backed NATS user-JWT expiry at the earliest verified-chain `NotAfter`; it does not terminate a session immediately after later CRL revocation.
+- Post-merge inspection of pinned NATS Server v2.15.3 found timer precision drift: JWT expiry is converted to a whole-second delay and started relative to the current instant. Corrective draft [#202](https://github.com/gitarman94/Euryphos/pull/202), implementation/test snapshot `5fdee48d62e8fd8770d1cf5157f50becb4d27038`, subtracts one second from the verified-chain certificate expiry and adds a unit boundary-denial regression plus a pinned-NATS live Master-session disconnect test by certificate `NotAfter`. The cleaned PR head `1e1cf577acd8684a8b7fb757ca9bb83850dd0a59` passed exact-head push Go validation [#51406004383](https://github.com/gitarman94/Euryphos/actions/runs/51406004383), PR Go validation [#51406019101](https://github.com/gitarman94/Euryphos/actions/runs/51406019101), and pinned-NATS Agent/certificate integration [#51406019106](https://github.com/gitarman94/Euryphos/actions/runs/51406019106). All three runs completed successfully. No local Go test run is claimed.
+- PR #201 was merged to `main` without a recorded review submission or inline review thread. PR #202 also has no submitted review or inline review threads. The connected GitHub account authored both; an independent external reviewer must review the merged #201 source and #202 correction and record findings before the registry milestone advances.
+- NATS v2.15.3 supports server-directed KICK using `$SYS.REQ.SERVER.<server-id>.KICK` and `{"cid": <uint64>}`; the pinned auth-callout schema provides `server_id.id` and `client_info.id`. See the exact [NATS KICK handler](https://github.com/nats-io/nats-server/blob/v2.15.3/server/events.go#L3239-L3261) and [jwt v2.8.3 schema](https://github.com/nats-io/jwt/blob/v2.8.3/v2/authorization_claims.go#L27-L48).
+
+**Missing:** Independent review; confirmed-CRL-revocation termination of already-established sessions; protected certificate-to-connection registry; separately privileged KICK path; auth/CRL races and stale-entry handling; process/broker restart and connection-ID reuse; coverage on every broker node; complete consumer-specific negative/active-session matrix; numeric Server freshness maximum and refresh cadence approval; disposable full-system Debian 13/systemd CRL lifecycle qualification.
+
+**Dependencies/owner:** An independent external reviewer is required for the #201/#202 source review. The owner is needed only for numeric Server freshness maximum age and refresh cadence. Those values must not be inferred. Implement confirmed-revocation and certificate-expiry behavior without inventing freshness settings. Disposable host qualification is post-implementation and must run on a disposable full-system host, never production.
+
+**Relevant locations:** Server `internal/natsauth/authorizer.go`, `internal/natsauth/certificate_expiry_test.go`, `cmd/euryphos-server/nats_auth.go`, `cmd/euryphos-server/nats_e2e_test.go`, `internal/pki/protected_crl_linux{,_test}.go`; Agent `cmd/euryphos-agent/nats_transport.go`, `device_revocation.go`, `nats_crl_test.go`; Server #107/#201/#202 and Agent #89.
+
+**Validation:** Exact-head push Go validation [#51406004383](https://github.com/gitarman94/Euryphos/actions/runs/51406004383), PR Go validation [#51406019101](https://github.com/gitarman94/Euryphos/actions/runs/51406019101), and pinned-NATS Agent/certificate integration [#51406019106](https://github.com/gitarman94/Euryphos/actions/runs/51406019106) all passed on `1e1cf577acd8684a8b7fb757ca9bb83850dd0a59`. Obtain independent external source review before the registry milestone. Retain the pinned-NATS Master-session expiry test and add corresponding live confirmed-revocation KICK/disconnect/reconnect coverage plus the consumer-specific negative matrix. Registry tests must cover successful/failed durable registration, unauthorized certificate/revocation race, CRL publication race, atomic replacement, bounds/cleanup, restart recovery, stale record rejection, broker restart/connection-ID reuse, and multi-node targeted KICK without granting KICK rights to `EURYPHOS_AUTH`. Use injected clocks for freshness-deadline boundaries only after numeric policy approval.
+
+**Acceptance evidence:** Independent review findings and resolution; exact-head push/PR CI results; protected registry security tests; active-session disconnect and new-session denial for each applicable consumer; restart and multi-node regressions; approved numeric freshness settings and corresponding tests; full disposable-host lifecycle/recovery evidence. A new-session rejection alone does not prove established-session termination.
+
+**Following task:** After independent review and integration of the expiry correction, implement the protected, durable, bounded certificate-to-connection registry and separate least-privilege broker KICK identity/path. Then add restart, broker-node restart/ID-reuse and multi-node session-termination regressions. Complete freshness-deadline enforcement only after owner approval, followed by disposable full-system CRL lifecycle qualification. No CRL age/session work blocks the separate W1/#22 installer alpha.
+
+## 2.5 Certificate Recovery Safe Mode — issue #182
+
+**Next action:** Complete the recovery protocol/threat-model before implementing the recovery channel. The high-level behavior below is already owner-approved; only the mechanism and detailed authorization contract remain open.
+
+**Approved behavior:** A revoked/expired Agent loses normal management authority but must not be permanently orphaned. It remains visible in inventory and enters persistent Recovery Mode; the recovery channel is separately authenticated and device-scoped; it permits only certificate replacement and narrowly scoped client recovery/update; it receives no policies, Jobs, general instructions or ordinary device work; normal authority resumes only after the replacement credential is installed/proved and the Agent successfully re-authenticates normally; operators can see/filter remediation status and audit failed recovery. Agent-to-Server transport remains NATS-only.
+
+**Missing mechanism decisions:** Independent recovery credential/proof; OS/hardware protection and non-TPM fallback; credential rotation/revocation/emergency recovery; exact fixed-purpose action allowlist; authorization/session isolation; disabled/quarantined behavior; stale-CRL reporting and coordination with #107 freshness enforcement. Do not design these by assumption and do not reuse the revoked device certificate as sole recovery proof.
+
+**Dependencies/owner:** Owner/security design and threat-model review. This is a separate later cross-repository feature, not a prerequisite to the first Server installer/product alpha or W1/#22.
+
+**Validation after decision:** Separate recovery authentication; persistent Normal → Safe Mode → Recovery Pending → replacement credential installed/proved → Normal; no ordinary Jobs/policies in Safe Mode; replay/duplicate/race/restart/long-offline tests; protected Linux root/Windows SYSTEM storage and audit/UI visibility.
+
+**Acceptance evidence:** Approved protocol and threat model, adversarial Server/Agent tests, native platform qualification and clear remediation visibility. No remote shell or policy/job bypass.
+
+**Relevant locations:** Server #182/#107/#183, `cmd/euryphos-server/nats_auth.go`, device/certificate APIs and UI; Agent device identity/rotation, encrypted state and NATS dispatch.
+
+**Following task:** Implement the first approved persistent-state/authorization slice only after the mechanism is approved.
+
+# 3. Agent and product work
+
+## 3.1 Agent software supply-chain license gate — Agent PR #86
+
+**Next action:** Obtain explicit owner license disposition or approval/review of an isolated complete metadata-scanning design preserving exact module/version coverage. Use the per-pattern failure artifacts linked by [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) to distinguish missing checksum metadata, readonly module updates and dependency-test imports absent from the selected root graph. Do not modify DEC-086, omit patterns or change selected dependencies to manufacture acceptance.
+
+**Missing:** Complete real license reports and compliant scanner/toolchain validation or explicit owner disposition. Readonly expansion cannot resolve dependency tests outside the selected root graph or missing checksum/module metadata. Agent PR #86 remains open/draft with failed authoritative supply-chain checks; diagnostic branches cannot replace the gate.
+
+**Unresolved license findings:** Both current scanner graphs contain ten MPL-2.0 dependencies and `howett.net/plist@v1.0.1` with BSD-2-Clause-Views. No new license allowance, package ignore or policy exception is approved. Keep diagnostic output outside the product source tree, scan the scanner dependencies as well as the Agent graph, and reject missing module/license results rather than counting partial reports as acceptance.
+
+**Dependencies/owner:** Agent PR #86; owner license disposition or an independently validated, checksum/provenance-verified compliant scanner/toolchain. This item is not a prerequisite to Server W1/#22; a DEC-086-accepted Agent package is required before Agent #53.
+
+**Execution constraint:** Use approved GitHub-hosted Ubuntu jobs with pinned Go/tools, fresh external output, explicit exits and retained failures. Do not install WSL or provision infrastructure. Preserve synchronized concurrent-output regressions and bounded timeouts. Tool-double results are not real scanner/license acceptance.
+
+**Relevant locations:** Agent #86 and separate diagnostic scanner/pattern branches linked in the handoff; `scripts/evaluate-go-licenses.sh`, reporting/isolation regressions, `scripts/diagnostics/diagnose-module-patterns.sh` and `.github/workflows/native-diagnostics.yml`. Use exact-source manifests and fresh external output for any changed scanner design; do not reuse prior reports as current acceptance.
+
+**Validation:** `python3 scripts/test-check-go-licenses-coverage.py`; `python3 scripts/test-go-licenses-module-patterns.py`; `bash scripts/test-ci-sbom.sh`; `bash scripts/test-evaluate-go-licenses-reporting.sh`; `bash scripts/test-evaluate-go-licenses-isolation.sh`; fresh evaluator and separate authoritative gate runs. Preserve exact Agent/per-scanner module/version parity; enforce unknown/unlicensed/denied packages failing closed; verify scanner checksums/provenance, vulnerability scans, builds and zero-package/incomplete-inventory rejection. Do not count `continue-on-error` diagnostics as policy acceptance.
+
+**Acceptance evidence:** Clean compliant scan of the Agent product and selected scanner-tool dependencies, exact Agent SHA and retained SBOM/license/vulnerability reports; or explicit owner disposition recorded with scope and rationale. Do not add package ignores or copy Server license allowances.
+
+**Following task:** Continue the first dependency-ready independent task; encrypted operational database work still requires schema/key and policy decisions and is not unblocked by scanner results alone.
+
+## 3.1a Agent broker-CA runtime permission hardening — Agent PR #90
+
+**Next action:** Obtain independent security review of [Agent PR #90](https://github.com/gitarman94/Euryphos-Agent/pull/90), covering Unix ownership and Windows owner/DACL trust boundaries, then reconcile its semantic overlap with #87 before separately authorized integration.
+
+**Missing:** No independent review or accepted #87 overlap resolution is recorded. Exact-head automation is green; this is not installed-host acceptance or Windows device-mTLS qualification.
+
+**Dependencies/owner:** Independent Agent security reviewer and explicit integration authorization. No policy/dependency changes. Preserve the broker-CA trust boundary and all platform permission files.
+
+**Relevant locations:** Agent PR #90; `cmd/euryphos-agent/broker_ca_permissions_{unix,windows}{,_test}.go`, `nats_transport{,_test}.go`, `state_journal_test.go`, and focused Windows job in `.github/workflows/go.yml`. #87 has adjacent test/workflow overlap; #86 scanner work is independent.
+
+**Validation:** Previous source-only head `eebe63c4cf4b148136888aaf69b114a12226a507` passed all 6/6 checks: Go tests, real pinned-NATS bootstrap, vet, Linux build, Windows/macOS cross-builds, release package, Windows broker trust DACL/missing-key regression, Windows process-tree and supply-chain checks [PR run 51134242063](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51134242063) / [push run 51134234356](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51134234356). The current documentation/workflow head `0239653895c11f421901c11c08808fcabdbb7b10` also passed fresh exact-head PR Go validation [51196476005](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51196476005), push Go validation [51196465992](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51196465992), and push/PR actionlint [51196465986](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51196465986) / [51196475897](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51196475897). Unix validation requires owner to be root or the effective Agent UID, rejects unverifiable owner metadata and retains group/world-writable rejection.
+
+**Acceptance evidence:** Independent review of Unix owner trust (root/effective service UID), Windows opened-handle identity, trusted reader/SYSTEM/Administrators owners, explicit/inherited ACE rejection, null/missing DACL behavior, and no state-key/database mutation; reviewed #87 overlap resolution; preserve exact-head green checks. CI is not installed-host acceptance.
+
+**Following task:** Integrate only after independent review and explicit authorization; retain #22/#53 host qualification and Gate 0 requirements unchanged.
+
+## 3.1b Agent NATS heartbeat test synchronization — Agent PR #91
+
+**Next action:** Obtain Agent test-maintainer review of [Agent PR #91](https://github.com/gitarman94/Euryphos-Agent/pull/91) and reconcile its `cycle_test.go` change with #87 before separately authorized integration. Keep this test-only and separate from PR #90.
+
+**Missing:** No independent test-maintainer review or accepted #87 overlap resolution is recorded. Exact-head CI is complete and green; no production runtime behavior is changed.
+
+**Dependencies/owner:** Agent test maintainer and explicit integration authorization. Preserve two delivered heartbeats, pending/claim identity, increasing sequence, NATS-only behavior, no HTTP, bounded timeout and worker join.
+
+**Relevant locations:** Agent PR #91; `cmd/euryphos-agent/cycle_test.go:TestJobHeartbeatRenewsDeviceAndRunningClaimOverNATSOnly` and `cmd/euryphos-agent/main.go:startJobHeartbeat`; #87 has overlapping test changes.
+
+**Validation:** Exact-head #91 passed all 6/6 checks on `2ca9699a8e3e366b83e9edf4344bf9473f26029b`: Go validation/tests, real pinned-NATS bootstrap, vet, Linux build, Windows/macOS cross-build, release-package checks, Windows process-tree and supply-chain. Runs [51132825992](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132825992) and [51132798072](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51132798072). Native Linux heartbeat x100/full-suite/vet also passed on heartbeat-only and combined diagnostic heads [51093184086](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093184086) and [51093203723](https://github.com/gitarman94/Euryphos-Agent/actions/runs/51093203723).
+
+**Acceptance evidence:** Independent test-maintainer review, documented #87 overlap resolution, exact-head green checks, and preserved assertions for two delivered heartbeats, claim/pending identity, sequence advancement and no HTTP fallback. No production behavior or host qualification is claimed.
+
+**Following task:** Integrate as a separate test-only change after review, then rerun the paired #87 cleanup regression without combining approval gates.
+
+## 3.2 Agent encrypted operational database
+
+**Next action:** Specify schema/persistence for operational data that must survive disconnect/restart, then implement a bounded slice.
+
+**Missing:** Normalized policy/evaluation tables, Question/query answers, command/task output, inventory changes, acknowledgements, pending transmissions and durable results in Agent encrypted local SQLite. Install XML config is separate; XML schema/migration from JSON remains undecided.
+
+**Dependencies/owner:** Encryption/key design, schema migration and approved policy semantics. Do not choose a policy runtime here.
+
+**Validation:** Atomic/crash-safe writes, corruption, restart/reboot, migration, key rotation/recovery, disk bounds, Linux/Windows key protection and no duplicate result delivery.
+
+**Acceptance evidence:** Cross-platform tests and disposable-host evidence; document root/SYSTEM trust boundary.
+
+**Relevant locations:** Agent `internal/agentstate/journal.go`, `cmd/euryphos-agent/{state_journal,state_key_unix,state_key_windows,policy_sync}.go`; Server policy/Question/Job contracts. New schema files follow the approved design.
+
+**Following task:** Inventory/result persistence and retry reconciliation, only after schema/key/semantics approval.
+
+## 3.3 Inventory and logical check-in
+
+**Next action:** Define default device-information payload and change-notification contract, then implement next NATS event/consumer slice.
+
+**Missing:** Broad OS-specific facts, core-field change events, certificate renewal status, queued-result reconciliation, event sources and durable result persistence.
+
+**Dependencies/owner:** Approved field/freshness definitions and Agent NATS contract. Keep installed software/performance outside core device row.
+
+**Validation:** Schema/privacy, bounded payloads, event dedupe/replay, reconnect delivery, Linux/Windows fact-source tests.
+
+**Acceptance evidence:** Real records and freshness/change timestamps; not mock-only.
+
+**Relevant locations:** Agent `cmd/euryphos-agent/{main,nats_inventory}.go`, OS fact collectors and journal; Server `cmd/euryphos-server/{inventory,nats_inventory}.go` and schema migrations.
+
+**Following task:** Approved typed Question/event increment and logical check-in integration.
+
+## 3.4 Policy language, evaluator and execution context
+
+**Next action:** Obtain owner decisions before implementing code execution or policy enforcement.
+
+**Missing decisions:** Language/runtime, signer/publisher trust, trigger catalogue, service-start skip, event scheduling, service vs logged-in-user context, no-user/multiple-session behavior, conflict/precedence, validate-only vs remediate, rollback/withdrawal and resource limits.
+
+**Dependencies/owner:** Explicit owner approval and security review. Snapshots may be stored/synchronized but must not be executed.
+
+**Acceptance evidence:** Approved versioned policy contract/threat model and Linux/Windows tests for signing, authorization, execution context, resources, restart, conflicts and rollback.
+
+**Relevant locations:** Server policy definitions/assignments/sync, `cmd/euryphos-server/{policy_sync,questions_dispatch,question_deployment_execution}.go`; Agent `policy_sync.go` and execution journal. Snapshot storage is not authorization to execute.
+
+**Validation:** Before code, owner approves a decision matrix including no-user/multi-session cases, validate/remediate/withdrawal, signer/replay/resource boundaries; then both readonly suites and native Linux/Windows scenarios against that versioned contract.
+
+**Following task:** Implement one signed, bounded evaluator/handler only after explicit approval.
+
+## 3.5 Job/action safety and patch lifecycle
+
+**Next action:** Define per-operation idempotency/retry classes and first approved patch workflow.
+
+**Missing:** Uncertain side-effect handling, staged rings, maintenance windows, approval, pause/stop, platform verification and rollback.
+
+**Dependencies/owner:** Owner/security approval of per-action RBAC/idempotency and package signatures; Server/Agent Job maintainers and native platform hosts.
+
+**Validation:** Duplicate delivery, stale claim, crash/restart, reconnect, cancellation, rate/concurrency, maintenance windows and per-device outcomes.
+
+**Acceptance evidence:** Live NATS workflows and supported Linux/Windows host runs.
+
+**Relevant locations:** Server `cmd/euryphos-server/{job_acceptance,job_results,nats_job_claim,nats_delivery}.go` and audit; Agent managed-process/Force Cancel/patch handlers and `internal/agentstate`. Preserve SQL authority and durable receipts.
+
+**Following task:** First approved patch ring workflow, then platform failure/rollback qualification.
+
+---
+
+# 4. Deployment, persistence and scale
+
+## 4.1 Linux distribution and Windows qualification
+
+**Next action:** Qualify each declared platform/release/architecture as its own install, update, repair, rollback, uninstall and recovery target.
+
+**Missing:** Full Debian 13 first; RHEL 9 SELinux Enforcing; then RHEL 10, Rocky 9/10, AlmaLinux 9/10. Agent Windows 10+/Server 2016+ native service, key protection, WSS and update lifecycle. Arch/Fedora families require declared release matrix.
+
+**Dependencies/owner:** #22 primary Server acceptance; owner supplies native platform machines and declared release/architecture matrix; platform maintainers execute.
+
+**Validation:** Install, silent deployment, boot, upgrade, interrupted update, rollback, uninstall, AVC review, cert/NATS health and data preservation. LXC/cloud runs are separate classes.
+
+**Acceptance evidence:** Per-image report with OS, architecture, policy, SHA, commands, logs and results.
+
+**Relevant locations:** Both `scripts/install.sh`, package/deploy adapters, `deploy` and workflows; Server #22/#53/#171; Agent Windows service/state key/process-tree runtime.
+
+**Following task:** Accepted platform support declaration, then release-specific upgrade/recovery gates.
+
+## 4.2 Backup, restore and retention
+
+**Next action:** Implement WAL-safe SQLite backup/verified restore and a documented restore drill.
+
+**Missing:** Config/certificate references, encryption/key custody, schedule/retention/destination and restore evidence.
+
+**Dependencies/owner:** Server at-rest/backup policy; Maintenance API/UI.
+
+**Validation:** Restore known deployment; validate schema, admins, devices, jobs, certs, CRL references and audit; interrupted restore/rollback; preserve current state under historical retention.
+
+**Acceptance evidence:** Repeatable restore report on disposable Debian 13.
+
+**Relevant locations:** Server `cmd/euryphos-setup/{existing_backup,existing_backup_offhost,existing_operation_final_backup}.go`, `cmd/euryphos-server/maintenance.go`, SQLite schema/audit. Reuse reviewed existing-backup boundaries; do not assume no backup code exists.
+
+**Following task:** Retention/archive integration and repeatable recovery drill.
+
+## 4.3 Database maintenance and archival
+
+**Next action:** Decide retention categories and implement bounded SQLite maintenance.
+
+**Missing:** Retention exceptions/default, archive format/checksum/verification, integrity/WAL monitoring, maintenance ownership and audit.
+
+**Dependencies/owner:** Retention/archive decisions; DB safety design.
+
+**Validation:** Bounded batches, disconnected device retention, active jobs, restart, integrity and disk pressure.
+
+**Acceptance evidence:** Deterministic tests and restore-verified archive samples.
+
+**Relevant locations:** Server `cmd/euryphos-server/maintenance.go`, migrations, SQLite WAL/backup helpers and audit; preserve current device/active-job references.
+
+**Following task:** Approved bounded maintenance increment, then disk-pressure/restore qualification.
+
+## 4.4 JetStream and package content
+
+**Next action:** Design migration from transient Core NATS notifications to approved durable messaging.
+
+**Missing:** JetStream business streams/consumers for durable instruction/ack/result, and Object Store/chunking for immutable packages.
+
+**Dependencies/owner:** Stream/retention/replication decisions; preserve SQL transaction authority and encrypted Agent journal.
+
+**Validation:** Lost ack, duplicate, expiry, restart, redelivery, consumer reconfiguration, broker loss, storage limit and package integrity.
+
+**Acceptance evidence:** Live Server+Agent+JetStream integration and recovery/resource measurements.
+
+**Relevant locations:** Server `cmd/euryphos-server/nats_delivery.go`, `internal/natsconfig`, SQL outbox; Agent `nats_delivery.go` and `internal/agentstate`. New stream/Object Store contracts require approved retention/ack design.
+
+**Following task:** One durable instruction/ack/result slice, then immutable package delivery; no HA claim.
+
+## 4.5 Remote component placement and HA — issue #171
+
+**Next action:** Finish the bounded, read-only topology validator in draft #187 on current `main`: verify the supported one-node profile (Master + local SQLite + co-located NATS), direct NATS-terminated Agent WSS on an assigned IPv4/TCP 443, loopback-only Master-to-NATS TLS and collision-free Master HTTPS. Ensure split roles, remote SQLite/NATS, multiple or clustered brokers, multi-Master, independent ingress, NATS routes and Layer-4 SNI/TLS-passthrough are rejected as unsupported before mutation.
+
+**Missing:** PR #187 is only a read-only validator; Setup does not yet consume its schema. Discovery/preflight, immutable deployment plan/action DAG, multi-node execution, activation verification, coordinated rollback and the remote SQL/NATS/cluster runtime layers are not integrated. No multi-node profile is currently executable.
+
+**Dependencies/owner:** Backend/topology decisions; identity/health/upgrade/rollback/recovery per role.
+
+**Validation:** Placement matrix, DNS/SAN/port, TLS trust, partial failure, upgrade ordering, node loss, split brain and recovery.
+
+**Acceptance evidence:** End-to-end install/upgrade/rollback per selectable topology. Current selectable profile remains one host with SQLite+NATS until then.
+
+**Relevant locations:** Server PR #187 `internal/deployment/topology{,_test}.go`, `cmd/euryphos-setup`, `internal/natsconfig`, Setup plans and Server/Agent issue #171 contracts. Do not start a competing topology model or expose future roles as selectable.
+
+**Following task:** After the validator is current-main and exact-head checks pass, add discovery/preflight for the supported all-in-one target only. Do not implement or expose distributed/HA execution until a complete per-role trust, install, health, upgrade, rollback and recovery path is approved.
+
+## 4.6 Performance and capacity
+
+**Next action:** Define repeatable baseline workload and SLOs before tuning.
+
+**Missing:** Endpoint targets beyond >1M objective, host sizing, event/telemetry rates, latency/availability goals, NATS/storage model and measurements.
+
+**Dependencies/owner:** SLO/platform/topology decisions; supported profile and observability.
+
+**Validation:** Stepwise 10k, 50k, 100k, 300k, 500k and 1M+ loads where possible; measure CPU, memory, FDs, TLS/WSS, throughput, reconnect storms, p50/p95/p99, DB contention, NATS queues and recovery.
+
+**Acceptance evidence:** Reproducible manifests/raw data/bottleneck analysis and rerun regression. >1M is not a capacity claim.
+
+**Relevant locations:** #108/#171, Server SQLite/SQL outbox/NATS/API paths, Agent runtime/journal and exact-source integration workflows. New load harness follows approved workload/SLOs.
+
+**Following task:** Measure supported single-node baseline, then prioritize measured bottlenecks before scale-out.
+
+## 4.7 Cross-repository regression/readiness inventory — #108
+
+**Next action:** Maintain the compact requirement → source/test/workflow → evidence-maturity map in issue #108 as PR/source heads change. A current cross-repository matrix was posted on 2026-12-23; refresh its CRL row to record Server #196/#198 and Agent #89 as merged main-branch source/test state. Do not create another architecture document.
+
+**Missing:** Owner W1 and full Server #22 host acceptance; a DEC-086-accepted Agent package before #53; independent reviews of Agent #90/#91; numeric Server CRL freshness maximum/cadence approval and consumer-level active-session termination implementation/tests under #107. The CRL session semantics themselves are owner-confirmed. Agent #87/#90/#91 integration review still records 30 Windows overlap skips; these are not passes. CI is not installed-host acceptance.
+
+**Dependencies/owner:** Server/Agent maintainers own the source/test mapping; independent reviewers provide the remaining Agent source-review evidence; owner supplies numeric Server CRL freshness settings, workstation and host records. Maintain W1 → #22 → accepted Agent package → #53 order.
+
+**Relevant locations:** #108; Agent PRs #87, #89–#91 and #86/#93/#96/#97; Server PRs #196/#198 and issues #22/#53/#107/#173/#182/#183/#195; [LOCAL_SCOPE_RECONCILIATION.md](LOCAL_SCOPE_RECONCILIATION.md); alpha W1/W2/S1–S3/A1/A5.
+
+**Validation:** Issue #108's 2026-12-23 matrix links exact PR/source heads, exact-head push/PR/native runs, artifacts/digests and result maturity for current CRL and Agent security/supply-chain surfaces. It explicitly distinguishes unit/native, live pinned-NATS, hosted CI, disposable-target and owner-host evidence. The merged CRL stack includes protected CRL write serialization, production-path Master CRL validation, new-session revoked-Master denial and Agent broker CRL negatives; it does not include active-session termination. Keep negative/auth/replay/restart/boundary cases visible; never relabel compile-only or skipped cases as passes.
+
+**Acceptance evidence:** Current #108 matrix retained and refreshed as source heads change; named review/owner gaps remain open. No maturity inflation or automatic issue closure.
+
+**Following task:** Continue W1 → #22 using the current-main Setup candidate. The later Agent package gate is #97/DEC-086; independent reviews cover #90/#91; #107 still needs numeric Server freshness approval and implementation/test evidence for already-approved active-session semantics. Then #53. Preserve the 30 Windows overlap skips as skips.
+
+## Pending-work classification
+
+This is a decision/dependency map, not acceptance history. Each numbered task above supplies owner, paths, action, validation, evidence and successor.
+
+| Tasks | Classification / execution constraint |
 |---|---|
-| **Product** | Early development; not production-ready |
-| **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations; PQC-first architecture is owner-approved and tracked as P0/#183 |
-| **HTTPS** | Mandatory HTTPS-only ingress and first-run TLS are committed to `main`; all Server CI checks passed in run [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Debian 13 clean-install/upgrade and recovery qualification remain |
-| **Agent messaging** | Bootstrap/enrollment, device presence, claims, acceptance/start, inventory upload/history, Policy snapshot/wake, work receipts, Force Cancel, progress/results/lease heartbeats, claim resolution and endpoint certificate renewal/activation/rollback/finalization use authenticated per-device NATS. Signed Server CRL bootstrap/refresh is also migrated to authenticated NATS in paired Server #180 / Agent #77; the HTTPS CRL route/client are removed. The rotation lifecycle uses detached ECDSA P-256 proof-of-possession with the staged, previous and active keys; the Agent keeps protected local identity backups and reconciles interrupted activation/rollback/finalization. Server PR-head Go/supply-chain and live NATS checks passed, and post-merge Server main Go + live NATS passed in #48858009069 / #48858009193. Agent merged PR main passed in #48857199785. Agent main `14013ebe` subsequently removed the AgentAPIURL gate around rotation, changed normal certificate verification to local protected-file validation with fail-closed missing-certificate behavior, and added `TestAgentCycleReconcilesCertificateRotationWithoutAgentAPIURL`; its latest validation #48859869708 passed Go/vet, Linux/Windows/macOS builds, supply-chain and Windows process-tree. Remaining #173 work is legacy ServerURL/AgentAPIURL/HTTP client/request configuration cleanup, retirement of old device-mTLS Server listener/routes after shared handler dependencies are removed, installer/config cleanup and final source audit. There is no accepted Agent HTTPS fallback; browser/admin/Setup HTTPS remains. |
-| **Device identity** | Reusable shared package bootstrap is owner-approved; Server-issued per-device certificates, staged renewal and operator-approved retirement of finalized endpoint certificates are implemented. Bootstrap credential scope and abuse controls, plus CRL freshness/session policy and host qualification, remain open under their respective work items |
-| **Agent synchronization** | Versioned per-device Policy assignment snapshots are fetched over NATS during routine cycles after cancellation and persisted-job recovery. The Agent validates the bounded envelope and SHA-256 digest, stores the opaque revision-pinned snapshot in its encrypted SQLite journal and retains the last good snapshot on failure. Assignment/withdrawal wake notifications are merged in Server PR #162 (`b0530599`) and Agent PR #67 (`bcbec41`). A durable Server outbox wakes each frozen assignment target on assignment/withdrawal; the Agent validates and stores the event in its encrypted inbox before acknowledging and waking the existing Policy snapshot sync cycle. The authoritative revision-pinned snapshot remains the existing NATS request/reply. Broader typed Question/query evaluators remain P0.4 work on the shared instruction/Job/NATS lifecycle; there is no separate information-request transport. Staggering and rollout pacing remain part of the design.
-| **Policy engine** | Owner-approved requirement: server-authored code policies can target individual devices or optional groups and enforce desired state through periodic/event-triggered evaluation; runtime and signing are open |
-| **Administrator access** | Fine-grained per-capability RBAC for individuals and groups is required; Active Directory compatibility is required; exact integration is open |
-| **Setup** | Must manage certificates, services, settings, upgrades and reboots across the Server stack; first-run completion requires verified NATS mTLS activation before primary-admin creation; Debian 13 host qualification remains open |
-| **Agent privilege and data** | Linux root / Windows SYSTEM service without user prompts; collected/exchanged Agent data stored in encrypted local database file(s) |
-| **Endpoint platforms** | Windows 10+, Windows Server 2016+, Debian/Arch/Fedora families and derivatives; macOS deferred |
-| **Scale** | Small co-located deployments through more than one million endpoints; measurable capacity and latency targets still require testing |
-| **Deployment topology** | Master, SQL and NATS are independent components and may be co-located or separated in any supported combination; optional external SNI-aware L4 load balancing uses NATS TLS passthrough. Current Setup supports the Master + local SQLite + co-located NATS reference profile; controlled broker/Master-mTLS activation is required before a deployment is Ready, while remote broker/database placement remains unsupported |
-| **Next major engineering outcome** | Complete the remaining legacy Agent HTTPS/config and device-mTLS listener retirement under #173, then finish the paired source audit. All Agent management operations currently implemented—including renewal staging, activation/rollback/finalization and signed CRL bootstrap/refresh—have authenticated NATS contracts; the CRL HTTPS endpoint/client are removed. The remaining compatibility code is not an approved data plane. Then finish Debian 13 systemd VM/bare-metal Setup/enrollment/CRL qualification under #22/#53/#107. Proxmox LXC remains a separately qualified compact profile. Question/query expansion belongs to P0.4 on the shared instruction lifecycle. Merged Server PR #165 (`83a47b52`, schema v38) adds the immutable per-device execution registry and shared admin Results API across generic Instructions, direct Questions, Action/Question Deployments, Task steps and legacy direct Job invocations classified as Action instructions. It backfills historical work idempotently and preserves original-device plus canonical-device identity through merge. The current execution/status/result source remains Jobs/job_targets. Go tests/vet, Linux packaging/deployment guards, NATS mTLS/subject authorization, Server/PKI/Setup builds/cross-builds and SBOM/license/vulnerability scans passed in [PR validation #48627310789](https://github.com/gitarman94/Euryphos/actions/runs/48627310789) and [push validation #48627292876](https://github.com/gitarman94/Euryphos/actions/runs/48627292876); live pinned-NATS Agent enrollment passed in [#48627310669](https://github.com/gitarman94/Euryphos/actions/runs/48627310669). Jobs/job_targets still own current execution status/results. Merged Server PR #166 (`ddae9aa1`) centralizes transactional Job, target, provenance and common execution-index materialization across every currently implemented entry point; typed authoring/validation normalization and independent durable Results remain follow-on P0.4 work. Assignment/withdrawal Policy-update wakes are merged on both mains (Server #162 / Agent #67) and covered by live pinned-NATS integration. Inventory upload/history is merged on both mains (Server PR #161 `6438235`; Agent PR #66 `f227688`). Durable Job acceptance is complete on both mains (Server #158 / Agent #61); execution-start acknowledgement is merged on both mains (Server PR #159, commit `bbd4069`; Agent PR #64, commit `d71da83`); PR-head Go/vet/build/supply-chain and pinned-NATS tests passed, while post-merge checks are being finalized; presence check-in (#151/#59/#60) and Policy snapshot sync (#155/#63) are complete. Keep #107 CRL freshness/session policy and host qualification open. P0.4 lifecycle breadth and the #108 regression inventory remain active. Optional FOSS inventory-collector evaluation #137 was closed as not planned. Deployment Force Cancel/replay/retry (#148/#149/#150), P7.4 membership/recovery/authorization (#156), and shared group targeting (#54) are complete. Agent #47/#48 are closed and implemented; the existing certificate activation/rollback/finalize API lifecycle is implemented; its Agent transport was migrated to NATS in merged paired PRs #178/#75. Product remains early development, not production-ready; performance/scale and platform-host evidence are separate release gates. |
-
-**How to use this backlog:** the checkpoint and P-sections define status, scope, dependencies and acceptance. GitHub PRs/commits hold implementation history; the [Project Handoff](PROJECT_HANDOFF.md) holds only current source-level boundaries and continuation notes.
-
-**Backlog authority:** the quick read, P-sections and Current Work Queue define active work. Completed implementation detail belongs in GitHub history, not this file. Never treat a historical status snapshot as a current task.
-
-## Change accounting — required on every increment
-
-This backlog is the canonical active to-do list across the Server and Agent repositories. Keep it synchronized with code and GitHub as work proceeds.
-
-1. Every implementation PR updates the quick read, its owning P-section and the current active work queue in the same change. For cross-repository work, update both repositories' handoff documentation and link the paired PRs.
-2. Keep only unfinished acceptance criteria in the active queue. Once a feature is merged and its required tests pass, remove it from the active to-do list and record it in the concise implemented baseline/current checkpoint with the merge PR, commit and evidence level. Do not leave completed items labelled remaining or current.
-3. A PR being open, draft, or CI-in-progress is not completion. State exactly what has passed, what is still running, and what evidence is still required. Merge-dependent items remain active until all paired changes are on main.
-4. Distinguish CI evidence from disposable Debian 13/systemd/Proxmox and native Windows host qualification. Never move a host-qualification item to completed based on hosted CI alone.
-5. Before ending each work increment, update the related GitHub issue with changed scope, PR/commit links, validation results, open gaps and the next concrete task. Update the regression inventory (#108) when a new regression boundary is added.
-6. Keep docs/PROJECT_HANDOFF.md limited to current architecture boundaries, actual main/PR state and the next work order. The backlog owns the long-running to-do list; do not create competing TODO documents.
-
-## Current execution checkpoint — 2026-12-11
-
-- **P0.3.1 / #95 — complete.** TTL expiry boundaries and pinned-NATS lost-receipt, restart and replay acceptance are merged.
-- **Reference-host qualification remains:** Debian 13 device identity, instruction code-signing trust and Server-side TTL/acceptance paths are qualified under #22/#53. This is separate from the retired delivery-expiry signer lifecycle.
-- **P0.3.2 / #96 — removed by owner decision.** The separate ML-DSA delivery-expiry signing key, signer registry, Agent trust snapshot and Setup lifecycle have been removed. No offline signer-age policy or signer-host qualification remains; instruction TTL stays a Server-owned timestamp enforced by the Server clock.
-- **#22 / #53 — host qualification open.** NATS-only Linux enrollment and Setup-controlled Master mTLS activation are on main. Merged Server PR #168 (`f58f9f69`) adds injected-effect transaction regressions for successful activation ordering, exact rollback after restart/readiness/probe/environment-verification failures, and fail-closed journal retention on incomplete rollback. PR-head Go/vet, packaging/deployment guards and SBOM/license/vulnerability checks passed in [#48655754114](https://github.com/gitarman94/Euryphos/actions/runs/48655754114); post-merge main Go/supply-chain validation [#48656373615](https://github.com/gitarman94/Euryphos/actions/runs/48656373615) and live pinned-NATS integration [#48656373095](https://github.com/gitarman94/Euryphos/actions/runs/48656373095) are tracked separately. These tests do not access systemd, protected host files or a live broker. Disposable Debian 13 install, activation, interruption, rollback and recovery qualification remain open.
-- **#107 — broker-side Master certificate CRL enforcement implemented and CI-qualified; policy/host gates open.** Protected CRL storage/distribution, Server/Agent enforcement and Agent authorization-callout validation against the installed direct issuer/current CRL are implemented. Merged PR #128 adds Setup typed approval and root-only CRL mutation for finalized retired endpoint identities. Pinned-NATS Server+Agent integration rejects CRL-revoked Agents on new sessions; PR #129 adds focused callback regressions. Merged PR #130 validates the Master client certificate and broker leaf against the current protected CRL on each Master TLS handshake/reconnect. Merged PR #135 adds the purpose-bound client-only `nats-auth` identity and role-specific TLS validation. **Merged PR #136** moves the auth-callout responder to a dedicated `EURYPHOS_AUTH` account and separate mTLS connection, protects an immutable responder XKey, encrypts callback requests/responses, removes the operational Master from the `auth_users` bypass, validates the Master against its exact active identity/direct issuer/current CRL, keeps device authorization on its own UUID/current-CRL path, and gates readiness on both NATS connections and subscriptions. Pinned NATS Server 2.15.3 integration, Go tests/vet, Linux packaging, config/security guards, builds/cross-builds and supply-chain CI passed in [run #5188](https://github.com/gitarman94/Euryphos/actions/runs/48351670553). Post-merge main verification also passed in [Go validation #5193](https://github.com/gitarman94/Euryphos/actions/runs/48352902605) and [NATS Agent bootstrap integration #397](https://github.com/gitarman94/Euryphos/actions/runs/48352902831) on main commit `fa25b5910ebce9f18ba262f52bdcafaa7ea4cb5f`. **Remaining:** owner decisions on stale-CRL freshness and already-established-session behavior, complete Server/Agent TLS and NATS client-auth consumer inventory, and disposable Debian 13/systemd CRL replacement/distribution/restart/reboot/recovery qualification. Issue #107 remains open until these independent policy and host-qualification gates pass.
-- **P0.4 — in progress; Task, read-only Action, inventory Question Deployment activation, Deployment-level Force Cancel, broker-outage Force Cancel replay and indeterminate-target retry are merged.** First-class Instructions, Actions catalog, immutable Question/Policy/Task revisions and planned revision-pinned Deployments remain on main. PR #141 adds non-enforcing Policy assignment plans (schema v30); PR #142 adds bounded inventory Question dispatch and immutable answers (schema v31); PR #144 adds durable per-device Task runs and Task Deployment activation (schema v32); PR #145 adds immutable Task Action payloads including `service.control` on Task steps (schema v33); PR #146 adds Action Deployment activation for parameter-free read-only `inventory.refresh` and `patch.scan` (schema v34); PR #147 adds inventory Question Deployment activation (schema v35). **PR #148** adds Deployment-level Force Cancel; **PR #149** proves its durable NATS control replay through broker outage; **PR #150** adds administrator-authorized retry for one known-stopped indeterminate Job target and the exact interrupted Task step. **PR #151 (Server) plus Agent PRs #59/#60 move routine device presence check-in to the authenticated NATS request/reply path.** The Agent requires its device NATS session to be ready before entering the routine cycle and fails closed without HTTPS heartbeat fallback. A real pinned-NATS Server/Agent test confirms `last_seen`, `first_connected_at` and `last_connected_at` update in SQLite while the HTTPS heartbeat route is not registered. This migration adds no schema. Job claim acquisition is merged on both mains (Server PR #160 `2d44a851`; Agent PR #65 `cab86f5`); inventory upload/history is merged on both mains (Server PR #161 `6438235`; Agent PR #66 `f227688`): bounded gzip+base64 NATS request/reply, encrypted Agent snapshot journal, stable message IDs, digest/correlation validation, atomic Server receipt/history updates, stale-snapshot rejection and 1,000-row history/receipt retention; execution-start acknowledgement is merged on both mains (Server PR #159, commit `bbd4069`; Agent PR #64, commit `d71da83`). Durable acceptance is now merged on both mains by Server PR #158 (`ba12b124`) and Agent PR #61 (`93d81db`); paired post-merge live-NATS, Go, vet, build and supply-chain workflows passed. PR #151 Go tests/vet, Linux release packaging, installer/platform checks, Server/PKI/Setup builds/cross-compilation, SBOM/license/vulnerability scans and the final paired NATS integration passed. Question kinds other than bounded inventory remain unsupported; `service.control` remains blocked in Action Deployments pending typed plan payloads; `patch.install` remains blocked pending per-Action approval policy. **Merged PR #153 (schema v36)** adds immutable Policy assignment records on top of Policy assignment plans, with idempotent assignment, a frozen per-device target/provenance snapshot, an audited one-way withdrawal, and list/detail APIs. It creates no Jobs and does not evaluate or enforce Policy definitions. **Merged PR #154** adds administrator-only read-only recovery inspection for Task, Action and Question Deployments. It reports offline queued work waiting for existing NATS outbox delivery, active execution, terminal outcomes, safe indeterminate targets that can use the existing exact-claim/stopped-confirmation retry endpoint, Force Cancel conflicts, and manual-review outcomes. It does not automatically replay or create work and adds no schema. **Merged PR #156 (issue #54 closed):** freezes active Policy assignment membership, extends recovery inspection to every original Deployment target and merged identities, assigns stable manual-review codes, and adds authorization, membership-change and device merge/removal regressions. **Still outstanding as separate P0.4 work:** Policy language/evaluator and execution semantics remain owner-deferred; migrate remaining PKI/renewal control paths to NATS; finish normalization of typed authoring and revision-validation contracts across distinct Question, Action and Task objects. Merged Server PR #165 (`83a47b52`, schema v38) adds the immutable per-device execution registry and shared admin Results API across generic Instructions, direct Questions, Action/Question Deployments, Task steps and legacy direct Job invocations classified as Action instructions. It backfills historical work idempotently and preserves original-device plus canonical-device identity through merge. The current execution/status/result source remains Jobs/job_targets. Go tests/vet, Linux packaging/deployment guards, NATS mTLS/subject authorization, Server/PKI/Setup builds/cross-builds and SBOM/license/vulnerability scans passed in [PR validation #48627310789](https://github.com/gitarman94/Euryphos/actions/runs/48627310789) and [push validation #48627292876](https://github.com/gitarman94/Euryphos/actions/runs/48627292876); live pinned-NATS Agent enrollment passed in [#48627310669](https://github.com/gitarman94/Euryphos/actions/runs/48627310669). It does not replace Jobs/job_targets or normalize every authoring/materialization endpoint. Merged Server PR #166 (`ddae9aa1`) extracts the shared transactional Job/target/provenance/common-index materializer across generic Instruction, direct Question, Action/Question Deployment, Task-step and legacy direct Job paths. Typed revision validation, authoring links, Question answer capture, Task progression, audit and NATS outbox insertion remain at the owning callers. Exact-head PR Go validation [#48632824381](https://github.com/gitarman94/Euryphos/actions/runs/48632824381), push validation [#48632813890](https://github.com/gitarman94/Euryphos/actions/runs/48632813890), and live pinned-NATS enrollment [#48632824356](https://github.com/gitarman94/Euryphos/actions/runs/48632824356) passed. The revision-pinned Policy snapshot sync remains authoritative; immediate assignment/withdrawal events only wake its existing sync cycle. Broaden typed Question evaluators and Console authoring/results; further Action payload/approval contracts; independent durable per-device Results/history; package/signing delivery and custom Action authoring/approval remain follow-on work. Jobs remain the current execution substrate.
-- **P7.4 — complete; Server issue #54 closed.** The shared direct/group resolver and immutable inclusion provenance cover generic Jobs and supported Question, Task and Action Deployments. PR #141 applies the same resolution to Policy assignment plans, pinning exact Policy revisions and snapshotting deduplicated device targets, inclusion sources and group names. Server PR #153 adds idempotent revision-pinned Policy assignments and audited one-way withdrawal (schema v36); Server PR #155 and Agent PR #63 add versioned per-device NATS snapshot sync with strict identity/digest checks and encrypted Agent caching. Merged PR #156 defines active assignment membership semantics: targets remain frozen; group membership changes affect future plans only; changing an active target set requires audited withdrawal and a newly resolved plan. PR #156 also completes plan-level recovery inspection across original/canonical device identities and the focused authorization, membership-change, device merge/removal and cross-device regression coverage. AD/LDAP and Linux-compatible directory-derived attributes are implemented by Server PR #152 and Agent PR #62. Policy language/evaluation/execution remains owner-deferred and is separate from the completed group-targeting contract.
-- **Readiness:** early development, not production-ready. Implementation history and CI logs belong in GitHub, not this checkpoint.
-
-## Active work queue — 2026-12-11
-
-Use this as the short, ordered to-do list. Detailed acceptance criteria and subsystem requirements remain in their owning P-sections; closed issues and merged implementations are not active tasks.
-
-1. **P0.0 / PQC mandatory foundation — Server #183.** PQC is a required development prerequisite, not merely a future production gate. Complete Gate 0 crypto inventory/profile, then make downgrade-resistant hybrid ML-KEM TLS 1.3 required and fail-closed on Agent-to-NATS WSS/TCP 443 (Gate 1) before expanding transport/NATS security. Implement PQ identity/signatures and lifecycle (Gate 2) before expanding PKI, recovery, trust or signing features; complete full qualification before production (Gate 3). Independent non-cryptographic product work may continue only without deepening classical-only dependencies. Follow the mandatory sequence and acceptance criteria in [#183](https://github.com/gitarman94/Euryphos/issues/183).
-2. **#22 → #53: disposable Debian 13 qualification.** Merged PR #168 adds deterministic injected-effect tests for Master activation success ordering, verified rollback on restart/readiness/probe/readback failures, and journal retention when rollback is incomplete. Now qualify the full installed all-in-one Master/NATS activation, mTLS/ACL readiness, failure/rollback, Setup/SSH interruption, reboot/pre-start recovery, and the NATS-only Linux installer/package first-install/retry/interruption/no-HTTPS-fallback on a disposable full Debian 13 systemd VM/bare-metal host. Qualify Proxmox LXC separately as an optional compact profile; it cannot substitute for the full-system result. Keep #22 open until host evidence is recorded; #53 depends on it.
-3. **P3.1.1e / Server #173: final Agent HTTPS compatibility retirement — RELEASE BLOCKER.** Owner direction is NATS 100% or nothing. Paired Server #175 / Agent #72 move Force Cancel, work receipts, progress/results, running-claim heartbeat and claim/tombstone resolution to authenticated NATS; Server #177 / Agent #74 move renewal staging to NATS; Server #178 / Agent #75 move activation/rollback/finalization to NATS with detached P-256 proof-of-possession; Server #180 / Agent #77 move signed CRL bootstrap and refresh to NATS. The CRL HTTPS endpoint/client are removed. Server main Go validation/supply-chain and pinned-NATS integration on post-merge/doc-updated main passed (#48858009069 / #48858009193). Agent merged-main PR validation passed (#48857199785); follow-on Agent main `14013ebe` removes the stale AgentAPIURL rotation gate and HTTP certificate-issuance fallback, and exact-current-main Go/vet/Linux+Windows+macOS build/supply-chain/Windows process-tree checks passed (#48859869708). Remaining work is remove Agent ServerURL/AgentAPIURL and the now-unused HTTP request/client compatibility code, retire the Server device-mTLS listener/routes once their shared handler dependencies are removed, align installer/config/README, then complete the final source audit. No Agent HTTPS primary or fallback is approved; browser/admin/Setup HTTPS stays unchanged.
-4. **#107: CRL lifecycle policy and qualification.** Obtain owner decisions for stale-CRL freshness and already-established-session behavior, complete the Server/Agent TLS/NATS auth-consumer inventory, and qualify CRL replacement/distribution/restart/reboot/recovery on disposable Debian 13.
-5. **P0.4 lifecycle breadth.** Broaden typed Question evaluators and Console authoring/results; add further Action payloads only with approved parameters and per-operation safety policy. Policy language/evaluator/execution remains owner-deferred.
-6. **#108.** Maintain the single cross-repository regression/readiness inventory as increments merge.
-7. **Release evidence.** Complete native Windows installer/service/DPAPI qualification, Debian/Arch/Fedora derivative runtime qualification and repeatable fleet-load/failure baselines. Cross-compilation and hosted CI do not close host-level gates.
-
-
-
-## P0 — Continuous source/spec audit and safe corrections (parallel workstream)
-
-**Purpose:** Reconcile the Server and Agent repositories with current owner-approved requirements one subsystem at a time. Preserve sound tested foundations and correct specific mismatches with focused regression tests.
-
-This is not a full-rewrite authorization and is no longer a hard gate in front of dependency-ready feature work. Keep the audit moving in small slices (one subsystem or boundary per change); do not block the NATS enrollment dependency chain on an exhaustive inventory of unrelated UI, installer or worker code.
-
-### P0.0 — Mandatory PQC foundation (owner requirement; Server #183)
-
-**Status: GATE 0 IN PROGRESS — initial source inventory recorded; Gate 0 is NOT closed.** The cross-repository findings and exact remaining closure items are in the [Server continuation handoff](PROJECT_HANDOFF.md#gate-0-initial-cross-repository-inventory-2026-12-11). PQC remains an immediate development prerequisite, not a future enhancement. Follow the ordered gates in [Server issue #183](https://github.com/gitarman94/Euryphos/issues/183).
-
-- **Gate 0 — inventory/profile (IN PROGRESS):** source inventory and endpoint trust/downgrade negative tests are merged in Server #184 and Agent #79. The direct-listener *logical topology* is selected: explicit management IP:443 for Master HTTPS and a different Agent-ingress IP:443 for NATS WSS; a single-IP host needs a second address or a different HTTPS port/host. No TLS-terminating proxy is the default. The current wildcard HTTPS/loopback WSS defaults, loopback-only NATS certificate validator, lack of NATS low-port capability and SELinux 4222/4223-only policy still need a controlled implementation. The installer design must model NICs, component placement, broker nodes, private NATS service/cluster links and explicit independent-NATS assignments; current runtime is not yet multi-NATS capable. The pinned-NATS v2.15.3 happy path does not yet report the negotiated group, reject a classical-only peer against the real broker or qualify public TCP 443. Also record: Server SQLite has filesystem permissions but no SQLCipher/application encryption; at-rest volume/backup controls remain a deployment requirement/owner decision. Windows DPAPI protects Agent local state only; device-certificate NATS mTLS remains Linux-only. Verify the installed broker on a disposable host and complete the exception register/trust profile before closing Gate 0.
-- **Gate 1 — transport baseline:** after Gate 0 approves the non-overlapping public WSS layout and broker identity, prove and, where required, activate hybrid ML-KEM TLS 1.3 on Agent-to-NATS WSS and every deployed Server/NATS leg. The current generated single-node broker has no cluster/leaf-node/gateway routes. Use endpoint-specific groups: SecP384r1MLKEM1024 on Agent↔NATS WSS and Server↔NATS TCP, and X25519MLKEM768 on browser HTTPS unless profile review approves otherwise. Capture actual negotiated TLS version/group and authenticated peer identity with secret-safe diagnostics; reject classical-only peers against the real pinned broker. Verify reconnect, broker restart/rotation and performance. A TLS handshake on Windows can be tested independently, but production certificate-authenticated Windows Agent sessions remain blocked until Gate 2 defines and implements PQ-ready device key storage and identity support; do not add a new ECDSA-only Windows identity path.
-- **Gate 2 — signatures and identity:** implement/evaluate ML-DSA certificates and signatures for device/Server/recovery PKI, CRL, updates/packages and recovery artifacts; resolve NATS NKEY/JWT Ed25519 compatibility through a supported ecosystem design. This gate precedes expanding identity, PKI, recovery, trust and signing features.
-- **Gate 3 — qualification:** complete end-to-end lifecycle, downgrade/replay/rollback, recovery, performance, supported-platform and applicable FIPS 140-3/government-profile evidence before production.
-- No silent downgrade, automatic classical-only fallback, proprietary cryptography or unowned indefinite classical exception. Do not rotate existing live hierarchies until the corresponding proof and rollback are complete.
-- Independent product work may continue only where it does not deepen classical-only assumptions. New cryptographic interfaces must be crypto-agile and align with the approved profile.
-
-### P0.1 — Full source and specification audit
-**Status: IN PROGRESS.** Initial repository/source map and major requirement mismatches are identified; the file-level audit and dependency/test matrix are not yet complete.
-- Inventory every source package, executable, API route, database table/index, background worker, NATS integration, UI view, installer, test, build workflow and documentation file in both repositories.
-- Cross-check each against the Owner Decision Register, Owner Working Agreement, Product Manual, this backlog and the latest owner discussions.
-- Produce a file-level matrix: aligned/preserve, modify, replace, remove, missing, security concern, test gap, documentation mismatch.
-- Record dependencies and migration/compatibility risks before changing persistent data or public contracts.
-
-### P0.2 — Correct existing architecture and boundaries
-
-**Implemented foundations:** HTTPS-only Server ingress; protected Master/NATS identity and controlled activation/recovery; restricted NATS enrollment; UUID-bound device certificates; outbound device-mTLS WSS and per-device ACLs; durable SQL outbox/encrypted Agent inbox; acceptance, Server-enforced TTL, results/progress and Force Cancel.
-
-**Remaining:** NATS-only Agent transport migration (#173); full Debian 13 VM/bare-metal Setup and installer qualification (#22/#53); qualify public WSS only after Setup provisions DNS/SAN, trust and ingress; complete supported Windows and Linux distribution qualification. Durable acceptance, device presence and Policy snapshot synchronization are on both mains. The supported reference profile remains Master + local SQLite + local NATS.
-
-### P0.3 — Plain Server-owned instruction TTL and durable acceptance
-
-**Implemented:** durable claim acceptance; optional `jobs.delivery_ttl_seconds`; persisted Server-owned claim deadlines; Server-clock enforcement at first acceptance; encrypted Agent persistence; and idempotent retry after a lost acceptance acknowledgement. A first acceptance after the deadline is rejected. An acceptance already recorded before expiry remains valid after the deadline.
-
-**P0.3.1 / #95 — COMPLETE:** deterministic TTL-boundary tests and paired pinned-NATS lost-acknowledgement, restart and replay qualification passed; #95 is closed.
-
-**P0.3.2 / #96 — removed by owner decision:** do not add a separate ML-DSA-87 key, signer registry, signed TTL manifest, Agent trust snapshot or Setup signer lifecycle. Those mechanisms were unnecessary for a time-based TTL and have been removed from the implementation. No offline signer-age policy or Debian signer-host qualification is required. Instruction code-signing certificates remain a separate P0.4 requirement.
-
-The Server remains authoritative for TTL. The Agent persists received work before requesting acceptance and clears an unaccepted local claim only after the Server returns `410 delivery_expired`. Force Cancel host/race qualification remains separate.
-
-### P0.4 — Rework existing data model and operator interface
-
-- Keep `jobs/job_targets/job_alerts` as the transitional execution substrate. First-class objects must link to it until a tested replacement preserves delivery expiry, acceptance, results/progress and Force Cancel.
-- **Implemented:** first-class Instructions with numbered revisions, explicit dispatch, immutable target provenance, audit history and a Console workspace. PR #131 adds the built-in Actions catalog: eight operation descriptors, current Agent executor/platform coverage, immutable metadata revisions and exact Action revision links on Instruction revisions. PR #132 validates both Instruction and legacy generic Job dispatch using the pinned/current Action revision and refuses unimplemented operations or targets whose recorded OS family is unsupported/unknown, before creating execution jobs. Historical `darwin` metadata is normalized to the Agent's `macos` enrollment value without rewriting prior revisions. Existing generic Jobs remain the execution substrate.
-- **Partially advanced:** Per-device execution results are exposed over the existing `job_targets` records. Merged Server PR #165 (schema v38) adds immutable per-device source/revision execution records and a common administrator-only paginated Results API across Instructions, Questions, Actions, Task steps and direct Job invocations, with migration backfill. Merged Server PR #166 centralizes creation of the underlying Job, target/provenance and common execution-index records in the caller's SQLite transaction. The Job target remains the current result/status source; this is a common index/materializer, not yet an independent durable Results lifecycle or a replacement for Jobs/job_targets.
-- **Implemented by merged PR #139:** first-class Question definitions with immutable revisions; persistent Policy definitions with immutable revisions and no delivery TTL; Task workflows with immutable ordered revisions that pin exact Question/Action revisions and store the owner-approved failure mode; and planned Deployments for exact Question/Task/Action revisions. Deployment creation applies the shared direct/group target resolver and stores immutable deduplicated device targets, all inclusion-source provenance and group-name snapshots. Task/Action plans reuse fail-closed Action implementation/platform checks. Administrator APIs and additive SQLite schema v29 are on main. Planned Deployments do **not** enqueue or execute work; they expose the next integration boundary without duplicating Jobs.
-- **Implemented by merged PR #142:** a bounded `kind=inventory` Question evaluator pins the selected immutable Question revision, resolves direct/group targets and creates the existing `inventory.refresh` Job per target. Successful Job results atomically snapshot only allow-listed device inventory fields into immutable per-device Question answers; failed/expired/cancelled targets receive no answer. The implementation reuses existing Job delivery expiry, acceptance, progress, cancellation, NATS outbox and result handling. Unsupported Question kinds/fields fail closed. Additive SQLite schema v31 records dispatch/Job/Question/Action-revision pins and immutable answers. All Go tests/vet, Linux packaging, pinned-NATS integration, installer provenance, Server/PKI/Setup builds/cross-compilation, and SBOM/license/vulnerability checks passed in PR CI. Post-merge main validation remains separate.
-- **Implemented by merged PR #144 (2026-12-09; squash commit `f4324bd054bb871d4f79e6d0cdcb955ea0c880c6`):** adds schema v32 for durable Task runs, per-device targets and ordered step history; activates planned Task Deployments; queues one existing Job per device per step through the durable NATS outbox; captures Question steps through the existing inventory Question dispatch; and advances each device through exact pinned steps from Job result/expiry/Force Cancel/administrator-indeterminate outcomes. The stored `stop_on_error` / `continue_on_failure` mode is applied per device. Activation validates all pinned steps and target eligibility before creating work. Task-run list/detail APIs expose per-device progress, step pins, linked Question dispatches and target provenance. Regression tests cover sequential execution, idempotency, both failure modes, expiry, indeterminate resolution, and Deployment execution-state visibility. Go tests/vet, platform/installer checks, Linux release packaging, server/PKI/Setup builds and cross-compilation, SBOM/license/vulnerability scanning, and live Agent-to-Server NATS mTLS enrollment passed in PR CI. PR and post-merge main validation passed.
-- **Implemented by merged PR #145 (2026-12-09; squash commit `55af6c3c921582de90e8638fbb4abf4df96f3eba`):** adds additive SQLite schema v33 with immutable `action_payload_json` on Task revision steps. Task Action authoring accepts a typed `payload`; `service.control` uses the existing Job contract (`service_name`, `operation`) with strict unknown-field rejection and the existing service-name/operation validation. The immutable payload is visible in Task revision and run detail APIs and is forwarded into the existing Job payload for Agent execution. Existing revisions upgrade with `{}`; Question steps cannot carry Action payloads, and Actions without a defined payload contract reject non-empty parameters. Regression tests cover invalid/missing/unknown parameters, revision immutability, Task-to-Job-to-Agent delivery, and v32-to-v33 additive migration. Go tests/vet, platform/installer checks, Linux release packaging, Server/PKI/Setup builds and cross-compilation, SBOM/license/vulnerability scanning, and live Agent-to-Server NATS mTLS enrollment passed in PR CI. Post-merge main validation remains separate.
-- **Implemented by merged PR #146 (2026-12-09; squash commit `8d63ace5527724307b906f035db6b07680f7875a`):** activates planned Action Deployments for the parameter-free, read-only built-ins `inventory.refresh` and `patch.scan`. Schema v34 adds an immutable dispatch record pinned to the exact Action revision and Job. The generic Deployment activation route now dispatches Task and Action plans; Action activation validates revision/platform eligibility and any explicit `approval_required` metadata, creates one multi-target Job, copies immutable direct/group target provenance, and queues the existing NATS outbox in the same transaction. Repeated activation returns the same dispatch/Job, and Deployment list/detail expose execution state. `service.control` remains blocked in Action Deployments until a typed Deployment payload exists; `patch.install` remains blocked pending the owner-approved per-Action approval policy. Question Deployment activation and cancellation/retry/recovery are not implemented by this slice. PR CI passed: Go tests/vet, Linux packaging, NATS mTLS/subject-authorization integration, Server/PKI/Setup builds/cross-compilation, installer/platform checks and SBOM/license/vulnerability scan. Post-merge main validation is running separately.
-- **Implemented by merged PR #147 (2026-12-09; squash commit `2a914b8c957479380dd84e503e7ef745117c7c9f`):** activates planned Question Deployments for the existing bounded `kind=inventory` evaluator. Additive SQLite schema v35 adds an immutable link from the Deployment to its normal Question dispatch. Activation uses the Deployment's frozen device/group/provenance snapshot rather than re-resolving membership, validates the current `inventory.refresh` Action revision against every target, creates a multi-target Job, and enqueues the existing NATS outbox in the same transaction. The normal `question_dispatches` record is created, so successful Job results reuse the existing atomic immutable-answer capture and dispatch/results APIs. Deployment list/detail expose Question dispatch and Job state; repeated activation is idempotent. Unsupported Question kinds fail closed. PR CI passed Go tests/vet, Linux packaging, NATS enrollment, platform/installer guards, Server/PKI/Setup builds and cross-compilation, and SBOM/license/vulnerability scanning. Post-merge main validation passed.
-- **Implemented by merged PR #150 (2026-12-10; squash commit `3c6c252df2b3c1262c0317b7aad45688adeba401`):** adds `POST /api/v1/jobs/{job}/targets/{device}/retry` for one Job target in `indeterminate` state. The administrator must provide the exact previous claim ID, a reason and explicit confirmation that the previous execution stopped. It reuses the existing `safeJobRetry` allowlist (read-only `inventory.refresh` and repeatable `service.control` desired-state operations), blocks any existing Force Cancel target record, clears the old claim and acceptance state, recalculates the Job aggregate and inserts a targeted device-scoped NATS work-available outbox message in one transaction. The retry audit record is also used by claim resolution to authorize retirement of that exact old Agent journal; late results from that claim are rejected. For Task Jobs, only the matching indeterminate step/target is reopened; no later step or successful peer is replayed, and the existing Task progression resumes only after the retried step succeeds. Regression tests cover mixed peer outcomes, per-device outbox delivery, old-claim retirement/fresh claim/late-result rejection, Task step recovery, unsafe-action rejection, missing stopped confirmation and Force Cancel conflict. No schema or Agent protocol change. PR push/pull Go validation #5389/#5390, supply-chain scans and pinned-NATS integration #471 passed. Post-merge main validation remains separate.
-- **Merged PR #156:** adds plan-level recovery inspection for partial Deployments and offline, unstarted or unavailable targets, carries Task step history through merged device identities, and exposes manual-review outcomes without automatic replay. **Remaining:** durable Job acceptance (#61/#158), execution-start acknowledgement (#64/#159), Job claim acquisition (#65/#160) and inventory upload/history (#161/#66) are merged on both mains. Broaden the typed Question/query evaluator catalog beyond bounded inventory, and add the Console authoring/results workspace on the same instruction lifecycle; define typed payload contracts for additional Actions only as their parameters are approved; custom Action/script package authoring and manifest/signing contract; authoring subsequent Action revisions; owner-defined per-Action approval policy and enforcement; owner-defined Policy language/evaluation/execution semantics; independent durable per-device Results and history; revision restoration/rollback; broader Console restructuring. Policy language/runtime remains owner-deferred.
-- Server schema initialization remains in Go. PR #139 adds first-class object and Deployment tables (schema v29); PR #141 adds immutable Policy assignment plans (schema v30); PR #142 adds immutable Question dispatch/answer tables and triggers (schema v31); merged PR #144 adds Task run lifecycle tables (schema v32); merged PR #145 adds Task Action payload storage (schema v33); merged PR #146 adds Action Deployment dispatch records (schema v34); merged PR #147 adds Question Deployment dispatch links (schema v35); merged PR #153 adds Policy assignment lifecycle tables and one-way withdrawal triggers (schema v36); PR #162 adds the durable per-device Policy wake outbox and indexes (schema v37). Merged PR #155 adds the versioned Policy snapshot NATS contract without a schema change; paired Agent PR #63 stores snapshots in the encrypted local journal. PRs #148, #149, #150 and #154 reuse existing Force Cancel, audit, Job target and NATS outbox infrastructure; none adds a schema version. Preserve the additive upgrade path and existing data; no separate migration SQL file.
-
-### P0.5 — Correct PKI and certificate lifecycle defaults
-
-**Implemented:** purpose-bound certificate validation, protected CA/key custody, Setup issuance and staged endpoint renewal. Endpoint leaves default to 365 days with a configurable 90-day renewal window; internal service leaf defaults remain separate.
-
-**Implemented:** staged-key proof-of-possession activation, persisted 30-minute previous-identity overlap, Server rollback/finalize transitions, protected Agent key backups, local cutover, replacement-identity NATS reauthentication and interrupted-operation recovery. The Agent does not finalize until the replacement NATS session is ready.
-
-**Server groundwork implemented:** an administrator-only, paginated `GET /api/v1/maintenance/retired-device-certificates` inventory exposes the previous public certificate chain and bound serial/fingerprint only for finalized rotations; staged and rolled-back rotations are excluded. The Maintenance Certificates view exposes the same read-only inventory. No CRL mutation occurs in the Server.
-
-**Implemented in merged PR #128:** Setup consumes the separate short-lived read-only retired-device inventory capability, pages finalized rotation records, and creates a typed approval bound to the device UUID, rotation UUID and exact public chain digest. The root-only PKI helper independently verifies the exact certificate against the installed intermediate and Master SQLite rotation record, rejects current/rolled-back/changed identities, and appends the approved serial to the protected signed CRL. Setup verifies the newer CRL and supports interrupted/uncertain-result reconciliation. The Server application does not receive CA private-key access.
-
-**Remaining:** obtain the CRL freshness and already-established-session policy decisions; complete the Server/Agent TLS/NATS client-auth consumer inventory; qualify CRL replacement, distribution, restart/reboot and Agent recovery on disposable Debian 13 (#107); complete Windows-native DPAPI key protection and mTLS qualification. Broker-side Master CRL authorization through the isolated NATS callout is implemented and CI-qualified by PR #136.
-
-Staging must never replace or revoke the active endpoint identity. Keep endpoint, browser and internal-service certificate profiles separate.
-
-### P0.6 — Correct enrollment, authorization, grouping and transport security
-
-**Implemented foundations:** restricted NATS enrollment, UUID-bound device identity, outbound device-mTLS WSS/ACLs, mandatory HTTPS ingress, optional static/dynamic groups and shared direct/group resolution for generic Jobs. Installed-software inventory remains separate from OS patch management.
-
-**Remaining:** Question/Task/Action planned targeting is on main, and the revision-pinned Policy assignment/one-way withdrawal lifecycle is implemented by Server PR #153; versioned per-device Policy snapshot sync is implemented by Server PR #155 and Agent PR #63. Policy language/evaluation/execution remains owner-deferred; active Policy assignment membership semantics are defined by the frozen-target contract (changes apply to future plans; existing targets change through withdrawal/new assignment). Focused operation-level authorization, cross-device credential denial and device merge/removal coverage are merged by PR #156; granular operator RBAC remains. AD/LDAP and Linux directory attributes have implementation coverage (Server PR #152 / Agent PR #62); Debian 13 NATS installer/Setup qualification (#22/#53), NATS-only Agent transport migration (#173), and public WSS after Setup trust/recovery qualification remain.
-
-**Acceptance:** prove direct targeting without group membership, overlapping/empty groups, membership changes, RBAC denial, cross-device denial, installer bootstrap and disconnect/restart recovery.
-
-### P0.7 — Documentation and sequencing — COMPLETE FOR THIS PASS
-
-Active status and remaining work are kept here. Merged implementation and CI history stays in GitHub; current source boundaries and continuation notes stay in Project Handoff. Owner-approved requirements below remain normative and are not removed as completed work.
-
-### P0.8 — FOSS SBOM and software supply-chain gates — BASELINE COMPLETE
-
-**Implemented on both repositories' main branches:** pinned Syft generates SPDX and CycloneDX SBOMs; Grant enforces the explicit FOSS license policy; govulncheck scans Go dependencies; release/CI artifacts retain reports. Tool downloads and versions are pinned/verified and unknown or disallowed license findings fail the gate. The Agent and Server workflows run these checks as required CI jobs.
-
-**Maintenance and release follow-up:** review dependency/tool updates regularly, keep transitive-license evidence current, review vulnerability findings, and verify signed provenance against actual tagged release artifacts. Grype remains conditional on owner-approved/commercially compatible vulnerability feeds. Do not install scanner tools on managed endpoints or transmit private customer inventory to third-party scanners.
-
-This baseline is complete; routine maintenance belongs in P8 release qualification, not as an unstarted P0 implementation task.
-
-## Owner-confirmed product requirements — 2026-12-03
-
-These requirements define the intended product; they do not describe capabilities already implemented. The detailed decision register and unresolved questions remain in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).
-
-- **Fleet-wide management:** Euryphos is an overarching corporate endpoint-management platform for low-latency querying, insight, issue remediation and controlled fleet-wide changes. It must be able to retrieve broad OS-specific facts, not only a fixed short inventory list.
-- **Device records and optional groups:** every successfully enrolled device is a connected fleet record in its own right. Groups are optional collections—static or rule-based—that make it easier to target policies, information queries/questions and tasks/actions. A device can also be targeted directly. Group membership does not determine connection state or grant permissions; RBAC and per-device authorization remain separate.
-- **Continuous policy enforcement:** administrators author and maintain code-based policies on the Server, target individual devices or optional device groups, and deliver them to Agents. Policies persist in encrypted Agent database file(s), evaluate periodically and on relevant system events, and continually enforce desired state. Runtime/language, signing, publishing rights, resource limits, offline rules and conflict handling remain open.
-- **Privileged Agent:** Linux service runs as root and Windows service as SYSTEM, without interactive user prompts. It must perform the authorized management work with very low system and user-visible impact.
-- **Administrator authorization:** every management capability/sub-capability has its own RBAC permission, assignable to individuals and groups. Active Directory compatibility is required; exact directory/federation integration remains open.
-- **Setup stack operations:** Setup manages server-to-server certificates, service lifecycle, shared settings, coordinated version updates and server reboots across the Euryphos Server stack. Topology, HA, rolling order and partial-failure recovery remain open.
-- **Inventory boundaries:** the devices table holds core current system/hardware/OS/network identity facts. Installed software and performance data are separate data domains. The detailed field list already captured in the handoff must become explicit collection and freshness criteria.
-- **Endpoint platforms:** Windows 10 and later, Windows Server 2016 and later, and Debian-, Arch- and Fedora-family Linux distributions and derivatives. macOS is deferred. Exact release and architecture qualification is still required.
-- **Scale:** support a small home-lab deployment of roughly a dozen endpoints with Master, database and NATS co-located, while designing for organizations with more than one million endpoints. “Unlimited instantly” is an ambition for responsiveness and avoiding arbitrary fixed caps, not an infinite-capacity or zero-latency guarantee.
-- **Data handling:** Agent-collected and Agent-exchanged data must be stored locally in encrypted database file(s). Server retention, encryption/key management, backup, export and deletion policy remain open.
-- **Device certificates:** installation provisions public trust material; after authorized bootstrap, Server issues a unique device certificate associated with the endpoint serial number. Subsequent Agent communications use that identity. Certificate lifetime and renewal window are configurable on the Server; Agent checks daily and on a new Server connection. Initial bootstrap proof and serial/VM collision handling remain open.
-- **Agent configuration and check-in:** installation supplies an XML configuration file containing the Server/broker address, check-in interval and other runtime variables. The XML schema and migration from current JSON implementation remain open. Logical check-in uses NATS, not HTTP polling. The client XML also needs a configurable stagger window and startup/reconnect jitter so a large fleet does not synchronize its traffic.
-- **Check-in synchronization:** core device facts and queued results are reconciled on check-in. The versioned Policy snapshot contract (Server PR #155 / Agent PR #63) fetches the device's active, exact-revision assignment set over NATS, uses a SHA-256 digest for unchanged responses, validates before replacing the encrypted local snapshot, and never evaluates or executes definitions. Routine-cycle sync is implemented, and assignment/withdrawal changes now trigger an immediate device-scoped wake (Server PR #162 / Agent PR #67). Administrator Questions/queries are typed one-time instructions on the shared Job/NATS execution path, not a separate request contract. Do not activate or execute Policies until the owner approves the language, evaluator, triggers and execution-context semantics.
-- **Policy triggers and context:** policies have service-start and/or system-event triggers, may skip service-start execution, and can run as the Agent service identity or logged-in user. Exact context selection and event catalogue remain open.
-- **Local storage:** encrypted local SQLite holds Agent execution state. The current PendingJob journal uses AES-256-GCM; Unix key files are owner-only and Windows key material uses DPAPI. Extending this protection and schema to policy, result and collected/exchanged data remains open.
-
-**Important:** the backlog still contains implementation and qualification work for much of this scope. Owner approval of a requirement must never be reported as implementation, test completion or production qualification.
-
-- **Component-independent deployment (DEC-087):** Master, SQL database and NATS are independently deployable roles. Any supported combination of co-location and separation is valid; all three may run together, each may run separately, or two may share a host while the third is remote. The deployment environment determines placement. This is one product architecture, not separate small/enterprise editions. The current embedded SQLite implementation remains local-only; remote SQL requires a supported client/server backend and is not yet implemented. An external SNI-aware L4 load balancer is optional and can distribute new Agent TLS connections across a NATS pool using TLS passthrough.
-
-## Authority and product workflow
-
-Owner decisions and unresolved questions are recorded once in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). Do not duplicate the decision register here.
-
-The operator workflow is install, secure, connect, manage and maintain:
-- **Setup:** install, repair and upgrade the supported deployment.
-- **Maintenance:** accounts, certificates, service health, settings, database operations, backups and audit.
-- **Main Console:** fleet inventory, groups, Questions, Actions, Tasks, Policies, Deployments and Results.
-- Browser, administrator API and Setup use HTTPS. Agent management uses outbound NATS over WSS/TLS on TCP 443; private broker links use NATS/TLS.
-- No plaintext fallback or second manual approval after valid authorized enrollment.
-
-## Milestone operating model
-
-- Deliver one small, independently verifiable outcome per PR; avoid unrelated refactoring and file-by-file fragmentation.
-- Keep production changes, focused success/failure tests, required CI and necessary documentation together.
-- Separate automated/CI evidence from disposable-host qualification. Never substitute mocks or CI builds for real-host evidence.
-- Record unavailable environments or owner decisions explicitly. Continue dependency-ready work without claiming the missing qualification.
-- Validate the final PR head, fix failures, then update the backlog and Project Handoff with current status, evidence and the next dependency-ready task.
-- Distinguish implemented, tested, CI-passed, host-qualified and production-ready.
-- Preserve project constraints: Go-first, SQLite, Debian 13 Proxmox reference deployment, separate Agent repository, no required Docker Compose/PostgreSQL, no unapproved live/destructive changes and explicit recovery.
-
-## Implemented baseline — concise reference
-
-Server and Agent main branches already contain the following foundations; do not recreate them:
-- HTTPS-only Server UI/API/Setup ingress; PKI identities, protected key storage and staged certificate operations.
-- Hardened NATS service, restricted bootstrap, outbound device-certificate WSS, per-device ACLs and pinned-broker tests.
-- Fleet inventory/history, static/dynamic groups, administrator/session safeguards, audit and Maintenance.
-- SQL outbox, encrypted Agent inbox/journal, durable acceptance, Server-enforced TTL, results/progress/leases and Force Cancel.
-- Linux packaging and patch-management foundations; Windows/Linux Agent inventory and service foundations.
-- FOSS SBOM/license/vulnerability gates in both CI pipelines.
-
-**Not qualified for production:** disposable Debian 13/Proxmox install/upgrade/recovery, public WSS ingress, complete Windows end-to-end service/transport workflow, all supported distribution/release combinations and measured fleet capacity. See P0–P9 and the live issue queue.
-
-## Product boundaries
-
-| Experience | Responsibility | Lifetime |
-| --- | --- | --- |
-| **Setup** | Install, reinstall/repair, expand, reconfigure and upgrade the Euryphos Server deployment and its managed components. | Invoked on demand for a lifecycle operation; exits afterward. |
-| **Main Server → Maintenance** | Ongoing server administration: accounts/recovery, certificates, service health/controls, database operations, backups, settings, audit and launching Setup. | Persistent part of the always-running Main Server. |
-| **Main Console** | Endpoint/fleet inventory, groups, device facts/history, policy assignments, information questions, instructions/actions, results, status, performance and reporting. | Persistent part of the Main Server. |
-
-Setup handles deployment operations; Maintenance handles ongoing server administration; Main Console handles fleet operations.
-
-**In scope:** broad endpoint inventory and history; optional static/dynamic groups; individual or group targeting; information gathering; controlled OS/service/configuration actions; OS patch inventory and patching where implemented; server-authored persistent policies; per-device instruction execution; audited per-device outcomes; secure enrollment, identity and recovery; self-hosted deployment and operations.
-
-**Out of scope unless separately approved:** general application/software distribution and removal (Euryphos is not an SCCM replacement); Agent-to-Agent communication; endpoint inbound management listeners; arbitrary remote shell/relay/proxy; required group membership for enrollment; separate product editions for small/large customers; automatic certificate cutover without proof-of-possession; claims of million-device capacity or formal compliance without evidence.
-
-## Current implementation boundaries
-
-Current source-level boundaries and code navigation are maintained in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) to avoid duplicating the live architecture summary here.
-
-## P1 — Separate Setup, Maintenance and fleet management
-
-### P1.2 Additional topology and deployment-profile support
-- Current executable profile: one Master with embedded SQLite and co-located NATS. Controlled broker/Master-mTLS activation is required before a deployment is Ready; dedicated remote SQL/NATS placement is not yet supported and must not be advertised as selectable in Setup.
-- Keep Custom and all unimplemented component-placement choices disabled. Enable a choice only after its installer, runtime integration, certificate/trust handling, health checks, update path and rollback behavior are implemented and tested together.
-- With local NATS runtime already implemented, add dedicated remote broker placement and a supported external database backend only after their identities, trust, installers, health checks and recovery paths exist.
-- Complete multi-node validation for DNS, package-repository and inter-node connectivity, resource capacity, certificate trust and component/version compatibility before any host is mutated.
-- Do not silently SSH to remote hosts, copy their private keys or provision them without a separately approved remote-host workflow.
-- Acceptance: every selectable deployment profile and component placement has an end-to-end installation, verification and rollback test; unsupported combinations remain disabled or are rejected before mutation.
-
-**Installer orchestrator implementation sequence (active):**
-1. **Topology contract and planner (in progress, PR #187):** add a versioned, read-only desired-state validator for the currently supported one-node profile: Master, local single-writer SQLite and co-located NATS. Validate assigned interface addresses, direct NATS-terminated Agent WSS on IPv4/TCP 443, Master HTTPS listener separation, and native Master-to-NATS TLS restricted to `127.0.0.1:4222`. Reject split roles, remote SQLite, remote or additional NATS brokers, multi-Master, extra ingress components, NATS routes and Layer-4 SNI/TLS-passthrough dispatch as unsupported before any mutation.
-2. **Discovery and preflight:** collect OS/package/systemd facts, interfaces, addresses, routes, DNS results, firewall reachability, storage/filesystem facts, resource capacity and existing Euryphos state for the supported target. Add per-node observations only with an approved executable multi-node profile; store observations with timestamps and provenance, and invalidate approval when observations are stale.
-3. **Immutable deployment plan:** resolve the validated component graph and action DAG; pin release artifacts/checksums, config inputs, endpoint/certificate identities and dependency versions; produce a deterministic digest, explicit blockers and human-readable diff.
-4. **Execution engine:** extend the existing verified-host workflow only after a role-placement profile is approved. Stage signed artifacts, run bounded idempotent actions with durable journals, concurrency limits, cancellation and resumable state. Never copy private keys or accept implicit host trust.
-5. **Activation and verification:** apply network/service/PKI changes in dependency order; verify endpoint reachability, TLS 1.3 hybrid-PQC, peer identities, NATS health, SQLite integrity and service readiness. Add cluster-specific checks only with an approved, implemented cluster profile; fail closed and retain diagnostics.
-6. **Rollback and maintenance:** capture rollback inputs, coordinate activation, restore exact prior configuration on failure, verify rollback, and reuse the manifest/plan model for upgrades and reconfiguration.
-
-Do not enable remote SQLite, split Master/NATS placement, multiple or clustered NATS brokers, multi-Master, independent ingress/dispatcher roles, or SNI passthrough until the complete identity, installation, health, upgrade, rollback and recovery lifecycle is implemented and qualified. Preserve those as future design constraints, not selectable installer options.
-
-### P1.4 Main Server → Maintenance
-
-**Remaining:** constrained host service controls with authorization/rollback; scheduled database maintenance, retention and archive/offload; automated restore drills; stronger tamper-evident/off-host audit; and the certificate/CRL qualification gates tracked under P0.5/#107.
-
-**Acceptance:** Maintenance APIs are authorized and CSRF-protected as appropriate; backup/restore preserves integrity and a recovery copy; host recovery does not rely on an unauthenticated browser reset; Setup actions require the single-use handoff and verified SSH host key.
-
-### P1.5 Manifest-driven reconfiguration and update orchestration
-
-**Remaining:** disposable Debian 13 product-update/rollback/backup-restore/reboot/uninstall drill; publish and consume an approved tagged release; complete RHEL-family/SELinux host qualification; add multi-node orchestration only after each role has a tested installer, identity, health, upgrade, rollback and recovery contract.
-
-**Guardrails:** no OS package upgrade or host reboot as part of an Euryphos app update; use verified SSH host keys; keep private credentials out of manifests/journals; reject unsupported platforms/topologies before mutation.
-
-## P2 — Certificate and service trust infrastructure
-
-The P1.6 implementation sequence advances this platform-independent PKI/TLS workstream. Certificate purposes and validation rules must not depend on Debian paths, APT packages or a particular service manager.
-
-### P1.6.1 Purpose-bound X.509 identity validation — IMPLEMENTED
-
-Purpose-specific validation covers browser HTTPS, internal service and endpoint/device identities. Keep identity validation independent of OS paths and service-manager behavior.
-
-### P1.6.2–P1.6.4 — CA custody, Setup issuance and runtime trust
-
-**Implemented:** offline-root/online-intermediate custody, host-generated service keys, protected role-separated storage, Setup issuance/import, staged certificate operations, NATS identities and controlled service activation/recovery.
-
-**Invariants:** private keys stay on destination hosts; the offline root never resides on the Master; the Server process cannot read CA signing keys; mismatched existing identity material is never overwritten; replacement requires explicit approval and health-checked activation.
-
-**Remaining qualification:** Debian 13 filesystem/service ownership, SELinux/RHEL enforcement, interrupted writes, root/intermediate backup recovery, real listener handshakes, endpoint rotation recovery/cutover/rollback on real hosts and CRL policy/host qualification.
-
-## P1.7 — Cross-distribution Linux server deployment
-
-**Implemented:** Debian APT and RHEL-family DNF/RPM packaging, OS support gating, signed artifact/provenance checks and SELinux policy packaging.
-
-**Remaining:** qualify Debian 13 install/upgrade/rollback/backup-restore/reboot/recovery/uninstall; qualify RHEL 9 with enforcing SELinux; then qualify RHEL 10, Rocky 9/10 and AlmaLinux 9/10 separately. Record exact image, architecture, policy version and AVC evidence. Never use permissive mode or broad host upgrades to pass.
-
-## P3 — Modular server deployment and persistent messaging
-
-### P3.1 Internal NATS messaging and broker placement
-
-- **Implemented:** NATS service/packaging, protected Master identity, auth-callout, restricted bootstrap, device mTLS/ACLs, outbox/inbox and live Agent messaging.
-- **Remaining:** public WSS/DNS/SAN and external routing; Debian 13 installer/Setup qualification (#22/#53); migrate remaining certificate control paths to NATS; later broker placement and cluster lifecycle. Job claim acquisition (#160/#65), execution-start acknowledgement (#159/#64), durable acceptance (#61/#158), inventory upload/history (#161/#66) and assignment/withdrawal Policy wake (#162/#67) are merged on both mains. Device presence and Policy snapshot sync are already NATS-based.
-- SQLite remains the current durable business source of truth. Broker delivery is not proof of receipt or completion; Agents remain outbound-only with unique revocable identities.
-- **Messaging maturity gap:** current implemented work delivery uses a Server SQL outbox with Core NATS and the Agent encrypted local journal. The approved target assigns transient events to Core NATS, durable instruction/acknowledgement/result streams to JetStream, and immutable package content to JetStream Object Store. JetStream business consumers/streams and Object Store package delivery are not implemented; do not describe the current Core NATS path as completing that target. Preserve SQL transaction authority and Agent crash/restart recovery while designing and qualifying the JetStream path.
-- Agent edge transport is WSS/TLS on TCP 443; private links use NATS/TLS. Complete trust, health, upgrade, rollback and recovery before enabling remote broker placement.
-
-### P3.1.1 — Agent bootstrap, device certificates, NATS push and check-in
-
-**Implemented on main:** restricted NATS enrollment, Server-assigned UUID/device certificates, outbound device-mTLS WSS and ACLs, SQL outbox/Core NATS notifications, encrypted Agent inbox, durable results/progress/job heartbeats/Force Cancel, versioned device-presence heartbeat request/reply, and revision-pinned per-device Policy snapshot sync. Agent PR #59/#60 and Server PR #151 make routine presence NATS-only with no HTTPS heartbeat fallback; Server PR #155 and Agent PR #63 implement Policy snapshot request/reply and encrypted Agent cache. Pinned-NATS integration proves both paths against real Server/Agent processes.
-
-**Completed — durable Job acceptance transport:** Server [PR #158](https://github.com/gitarman94/Euryphos/pull/158) is on main as `ba12b124`; Agent [PR #61](https://github.com/gitarman94/Euryphos-Agent/pull/61) is on main as `93d81db`. The versioned job_acceptance / job_acceptance_ack request/reply contract uses the authenticated per-device .results subject. Server reuses the existing transactional acceptJob handler, preserving Server-clock expiry, exact claim binding, stable acceptance ID/timestamp, idempotent retry and the existing audit record. Agent persists the receipt before sending and production has no HTTPS acceptance fallback. The paired pinned-NATS integration passed before merge and again on Server main; post-merge Server Go validation/supply-chain and Agent Go/vet/build/supply-chain/Windows checks passed.
-
-**P3.1.1e / Server #173 — NATS-only Agent data plane: no Agent HTTPS or fallback**
-
-**Merged paired NATS-only transport increment (Server PR #175 / Agent PR #72):** Force Cancel delivery, encrypted tombstone replay and correlated outcomes; durable work-notification receipt ACK/retry; ordinary Job progress and terminal result delivery; running-claim heartbeat renewal; and old-claim/tombstone retirement/reconciliation now use authenticated per-device NATS without HTTPS fallback. The Server retains authority for `retain`, `retire` and `retire_if_not_started` claim decisions. The Agent persists pending work/progress/results/tombstones in encrypted local state and retires them only after correlated positive NATS acknowledgements. The Agent-facing Force Cancel queue/outcome and old-claim-resolution HTTPS routes are absent with 404 regressions. Exact-head Agent Go/Windows/supply-chain checks and Server Go/supply-chain/live pinned-NATS checks passed before merge. Renewal staging is also merged in paired Server PR [#177](https://github.com/gitarman94/Euryphos/pull/177) / Agent PR [#74](https://github.com/gitarman94/Euryphos-Agent/pull/74), using the existing Server SQL transaction/idempotency and protected Agent key/CSR persistence. Merged paired Server PR [#178](https://github.com/gitarman94/Euryphos/pull/178) / Agent PR [#75](https://github.com/gitarman94/Euryphos-Agent/pull/75) migrate activation/rollback/finalization with P-256 proof-of-possession. Current exact-head Server Go/supply-chain and pinned-NATS checks and Agent Go/platform/Windows/supply-chain checks passed. Paired Server PR #180 (`b9befb01`) / Agent PR #77 (`f0d11547`) are merged. Signed Server CRL bootstrap and correlated refresh now use authenticated per-device NATS; the HTTPS device CRL route and Agent HTTPS CRL client are removed. Exact-head Server Go/vet/build/packaging/supply-chain and live pinned-NATS checks passed; Agent Go/vet/Linux+Windows+macOS builds/supply-chain and pinned-NATS checks passed. #173 now remains for removal of Agent ServerURL/AgentAPIURL and the device-mTLS API after their callers are migrated, followed by the final source audit.
-
-1. **Job claim acquisition — complete.** Server PR #160 (`2d44a851`) and Agent PR #65 (`cab86f5`) move authoritative acquisition to versioned, correlated per-device NATS request/reply. The Server commits the request-ID-to-claim ledger in the same transaction as SQL claim allocation; retries return the original claim while its lease is live; stale/expired request IDs are retired; a delayed replay after Job deletion cannot claim a different Job; and the Agent has no HTTPS fallback. Unit, restart, CI and live pinned-NATS coverage passed. Execution-start acknowledgement is also merged in paired PRs #159/#64.
-2. **Inventory upload/history — complete.** Server PR #161 (`6438235`) and Agent PR #66 (`f227688`) move all five current inventory categories to bounded gzip+base64 NATS request/reply. The Agent persists exact snapshots and stable message IDs in encrypted SQLite before publish and retries after restart. The Server commits receipts atomically with inventory/history, deduplicates requests, rejects stale snapshots, and retains 1,000 recent history rows per device/category and 1,000 receipt IDs per device. PR-head Go/vet/build, supply-chain, Windows and live pinned-NATS integration checks passed; post-merge main checks are being verified.
-3. **Policy assignment-change wake — complete on both mains.** Server PR #162 (`b0530599`) and Agent PR #67 (`bcbec41`) add a durable per-device outbox event committed in the same SQL transaction as assignment/withdrawal, strict device-scoped validation, encrypted Agent inbox persistence before receipt, replay-safe acknowledgement and immediate wake of the existing Policy snapshot sync cycle. Server schema v37 adds the outbox and indexes. Go/vet/build, supply-chain and real pinned-NATS Agent E2E checks passed; post-merge Server main runs [#48598156841](https://github.com/gitarman94/Euryphos/actions/runs/48598156841) and [#48598157052](https://github.com/gitarman94/Euryphos/actions/runs/48598157052), plus Agent main run [#48597311787](https://github.com/gitarman94/Euryphos-Agent/actions/runs/48597311787), passed. The authoritative revision-pinned snapshot remains the existing NATS request/reply; this feature does not evaluate or enforce Policies.
-4. **Certificate renewal staging — complete on both mains.** Server PR [#177](https://github.com/gitarman94/Euryphos/pull/177) and Agent PR [#74](https://github.com/gitarman94/Euryphos-Agent/pull/74) add bounded, correlated NATS request/reply staging on the authenticated device `.results` subject and reuse the existing Server SQL renewal transaction/idempotency. The Agent persists the staged key/CSR and does not use HTTPS for this stage. Exact-head Server Go/supply-chain and live pinned-NATS checks and Agent Go/Windows/supply-chain checks passed before merge. **Certificate activation/rollback/finalization are complete on both mains** in paired Server PR [#178](https://github.com/gitarman94/Euryphos/pull/178) / Agent PR [#75](https://github.com/gitarman94/Euryphos-Agent/pull/75), with strict bounded request/ack contracts and detached P-256 proof-of-possession for staged, previous and active identities. Current exact-head Server Go/vet/package/deployment/build/cross-build/supply-chain and live pinned-NATS checks passed; Agent Go/vet/Linux build/Windows+macOS cross-build/Windows process-tree/installer+transport-guard/supply-chain checks passed. These paired PRs are merged. Paired Server PR #180 / Agent PR #77 now move signed CRL bootstrap and refresh to authenticated per-device NATS while preserving issuer/signature/freshness/monotonic enforcement; the transitional HTTPS CRL endpoint/client are removed. Remaining #173 work is the final Agent HTTPS dependency/source audit. Administrator-initiated Questions/queries remain typed instructions on the shared Job/NATS lifecycle.
-6. Define/approve Policy signature/trust and activation behavior before implementing it. The current transport validates device scope, revision identity, bounded JSON object shape and digest, but does not define a signing, evaluator or execution model. Policy language/runtime and execution context remain owner decisions; do not invent semantics.
-7. Finalize XML Agent configuration and safe migration from JSON: broker/trust, bootstrap, intervals/jitter, privacy controls and credential handling. Bound downloads, retries, concurrency and queue pressure; pace non-urgent fleet rollouts.
-8. Implement and qualify the approved JetStream durability layer for durable instruction, acknowledgement and result streams. Define stream/consumer ownership, per-device isolation, acknowledgement/replay and deduplication, retention, backpressure, restart recovery, upgrade and failure behavior; preserve the existing SQL transactional authority and encrypted Agent journal until the replacement is proven. JetStream Object Store package-content delivery remains tied to the P0.4 package/manifest/signature contract and must include bounded chunking, resumability, digest/signature verification and download backpressure.
-
-**P3.1.1f — scale and failure qualification**
-- Measure session count, reconnect waves, event/result throughput, inventory ingestion, queue pressure, resource use and p50/p95/p99 latency.
-- Inject Agent, Master, NATS and SQLite restart/loss, duplicate/stale events, lost acknowledgements, offline Agents and slow subscribers.
-- Test representative fleet sizes and report recovery time and measured capacity. The >1M objective is not a current capacity claim.
-
-**Topology:** current supported setup remains Master + local SQLite + local NATS. Remote SQL, remote brokers, cluster/gateway/leaf topology and HA require full Setup trust, health, upgrade, rollback and recovery.
-
-### P3.2 Database abstraction and external backend
-- Keep SQLite as the zero-setup all-in-one default.
-- Introduce a deliberate dialect-aware data-access/schema layer; the current SQLite-specific schema/query implementation cannot be switched to another driver by changing a DSN.
-- No external SQL vendor/backend has been selected. Evaluate candidate backends only after an explicit owner decision; define supported versions, Go driver, licensing/provenance, dialect/schema strategy, query semantics, transaction behavior, locking and backup/restore before implementation.
-- Customer installs, secures, operates and licenses its database engine; Euryphos provides connection/configuration and schema operations only.
-- Keep DB endpoint, credentials and TLS trust in protected bootstrap configuration/secret storage.
-- Add integration tests against actual supported SQL Server versions and ensure SQLite remains covered.
-- Acceptance: the same application workflows pass the backend conformance suite against SQLite and the supported external backend; unsupported engines are rejected before deployment mutation.
-
-### P3.3 Distributed Master and high availability
-- Define shared state/session requirements, leader/lease ownership for scheduler and maintenance tasks, distributed locks, idempotency and split-brain prevention.
-- Support multiple Master instances only with an external shared database and tested coordination.
-- Define NATS cluster membership, routing, client reconnect, load-balancer behavior and failure domains.
-- Add deployment health and recovery procedures; distinguish broker availability from Master/database availability.
-- Acceptance: documented and tested failure scenarios demonstrate which operations continue, pause or recover; no zero-downtime claim without evidence.
-
-## P4 — Durable data, retention and database operations
-
-### P4.1 Automated database maintenance
-- Implement a bounded background scheduler that consumes validated settings from the central configuration service.
-- SQLite: PRAGMA optimize, WAL/checkpoint monitoring, quick_check, scheduled integrity_check, foreign-key checks, cleanup batches, and conditional VACUUM/space reclamation.
-- Record last-run time, duration, result, rows/pages affected, errors and database size/write-contention metrics.
-- Ensure only one maintenance owner executes each task; distributed deployments require lease/lock ownership.
-- Acceptance: tasks survive restart, do not block normal fleet work, are auditable and can be disabled/configured safely.
-
-### P4.2 Historical retention and archive/offload
-- Implement configurable retention (default 90 days) for historical/event data only.
-- Preserve current device identities, current inventory/state, active accounts, groups, policies, open alerts and queued/running/retryable jobs.
-- Add optional customer-configured archive/offload jobs with manifest/checksum and post-write verification; never purge archived records before verification.
-- Without archive configured, purge expired eligible history in bounded indexed batches.
-- Add preview/estimate, audit and recovery handling.
-- Acceptance: tests prove a disconnected device and its current state are retained beyond 90 days while eligible historical rows are purged correctly.
-
-### P4.3 Backup and restore
-- Implement consistent SQLite backup and verified restore, including WAL handling and configuration/certificate metadata references.
-- Define external database backup integration as customer-operated or explicitly supported integration; do not imply Euryphos can safely back up every remote engine generically.
-- Provide backup schedule, retention, destination, encryption, status and restore testing in Maintenance.
-- Acceptance: documented restore drills recover a known test deployment and validate schema, device identities, admin access, jobs and audit records.
-
-## P5 — Endpoint agent reliability, security and capabilities
-
-### P5.1 Agent identity, shared bootstrap and certificate lifecycle
-
-**Approved model:** one install path for manual, Configuration Manager and non-domain deployment; reusable bootstrap credential is bootstrap-only; Server allocates the UUID; Agent creates its private key locally; normal traffic uses a unique device certificate and per-device NATS permissions. Hardware serial is an attribute, not the cryptographic identity.
-
-**Remaining:** Debian 13 installer/Setup qualification (#22/#53); broker-side rejection of a copied Master auth-callout certificate; complete TLS/NATS revocation-consumer inventory; CRL freshness/session policy and host qualification (#107); Windows DPAPI key protection/mTLS and platform qualification. Staged renewal and proof-of-possession activation/rollback are implemented; never replace the active identity during staging. macOS remains deferred.
-
-### P5.2 Encrypted local SQLite state
-- Implement the owner-required local encrypted SQLite database file(s) for Agent policy tables/state and persisted data collected from or exchanged with the Server.
-- **Implemented increment:** Agent PR #63 persists the latest validated opaque per-device Policy assignment snapshot in the existing encrypted SQLite journal. The full normalized policy/evaluation tables, Question/query answer state, command/task output, inventory changes, acknowledgements, pending transmissions and durable results remain to be implemented.
-- Provide queryable local tables for eventual policy code to read. Do not select or implement the policy language/runtime in this milestone; the owner explicitly deferred that decision.
-- Keep the install-provisioned XML configuration file separate from the encrypted operational data database. The exact XML schema and migration from current JSON settings remain open.
-- Choose and validate encryption, integrity, OS key protection, atomic/crash-safe writes, database migration, key rotation/recovery, backup/restore and local access controls. Do not assume flat-file segments or server-public-key wrapping; those were prior proposals, not approved requirements.
-- Document the trust boundary: encryption at rest does not prevent a privileged root/SYSTEM administrator from inspecting a running service or process-accessible keys.
-- Acceptance: crash/reboot recovery, corruption handling, upgrade migration, key rotation and bounded disk use are tested on required Linux and Windows platforms.
-
-### P5.3 Privileged Agent services and platform lifecycle
-- Preserve the owner-required Linux root and Windows SYSTEM service identities; do not reduce the Agent to an unprivileged service as the product model.
-- Harden the privileged service, IPC, installers, configuration, encrypted database/key access, release validation and update/rollback paths without removing required endpoint access.
-- Implement and qualify the Windows 10+ and Windows Server 2016+ native service lifecycle and installer/updater.
-- Qualify Linux service/install/update behavior across Debian, Arch and Fedora families and their derivatives, including relevant Ubuntu/Mint, CachyOS, Nobara and Bazzite/Atomic variants.
-- Keep macOS deferred until the owner reopens that platform scope.
-- Acceptance: platform support matrix is backed by automated and real-machine install, silent deployment, boot, restart, update, repair, rollback, uninstall and recovery tests.
-
-### P5.4 Broad inventory, check-in and policy enforcement
-- Expand collection beyond the current inventory categories to broad OS-specific facts, including the required core device detail fields; keep installed software and performance information outside the core devices row.
-- Implement the owner-defined default device-information payload on logical check-in and report relevant core-field changes without waiting for the next scheduled check-in.
-- **Partial:** NATS device-presence check-in and routine Policy snapshot fetch are implemented. The check-in fetches the requesting device's active, exact-revision Policy assignment snapshot (Server PR #155 / Agent PR #63). Certificate-renewal status, device-originated fact-change events, default facts and queued result reconciliation remain separate NATS contracts/work. Administrator Questions/queries use the shared typed instruction/Job lifecycle, not a separate request transport.
-- Assignment/withdrawal NATS wake notifications are merged in Server PR #162 / Agent PR #67 and passed live pinned-NATS qualification. The wake only triggers the authoritative snapshot request/reply; it does not evaluate or enforce Policies. Administrator Questions/queries must execute as typed one-time instructions through the common Job/NATS lifecycle; urgent device-originated events use their own typed NATS event contracts. Periodic snapshot reconciliation remains the fallback for Policy assignment state.
-- **Partial:** Agent validates the Policy sync envelope, device/message correlation, assignment/revision identities, bounded JSON object definitions and SHA-256 digest, then stores the opaque full snapshot in the encrypted journal. No policy language validation, signature trust, transactional activation, evaluation or execution is implemented; those require owner-approved semantics.
-- Preserve the owner-defined triggers: each policy has service-start, system-event or both; allow the explicit skip-on-service-start behavior. The remaining decision is whether the unchanged-policy loop executes every policy on every check-in or only policies whose trigger conditions are due.
-- Implement system-level event monitoring and efficient policy scheduling. Define initial Windows/Linux event sources, filtering, debouncing, deduplication and bounded resource use.
-- Support execution under the privileged Agent service identity or logged-in user as appropriate; exact per-policy selector, no-user/multiple-session behavior and security boundary remain open.
-- Keep policy language/runtime deferred. Define message/storage/trigger/execution contracts without selecting a coding language or runtime until the owner approves it.
-- Persist policies, local evaluation state, collected/requested information, action output and pending results in encrypted local SQLite. Deliver results through NATS when connected; preserve and retry them after disconnect/restart without duplicate application.
-- Acceptance: cross-repository tests prove immediate policy notification, changed-policy download and activation, first execution, unchanged-policy evaluation, event/service-start triggers, desired-state re-enforcement, durable local results and reconnect delivery without duplicate application.
-
-## P6 — Performance telemetry and fleet experience
-
-### P6.1 Telemetry pipeline
-- Add timestamped CPU utilization, memory/swap, load/pressure, disk I/O and network throughput metrics where supported.
-- Handle counter deltas, resets, suspend/resume, missing permissions and interface/disk identity changes.
-- Batch ingestion separately from heartbeat/inventory; bound payloads and sampling.
-- Store time-series data with indexed retention and multi-tier rollups (live/current, second, minute, hour, day, month as justified).
-- Preserve count/min/max/avg/first/last/sum where meaningful; do not hide spikes with averages alone.
-- Acceptance: sampling overhead, storage growth, ingestion load and data correctness are measured on representative Linux and Windows systems.
-
-### P6.2 Performance and fleet UI
-- Add fleet performance overview, device time-series charts, stale/unsupported/error states and bounded filters.
-- Complete comprehensive device details and searchable fleet inventory.
-- Add policy drift, patch compliance, software deployment status and fleet reporting when underlying data is real.
-- Acceptance: all charts and status claims derive from actual timestamped backend data and remain responsive at tested fleet sizes.
-
-## P7 — Job safety, patching and configuration management
-
-### P7.1 Job lifecycle contract
-- Complete delivery/claim/lease/acknowledgement/result/verification semantics.
-- Define action-specific idempotency and retry classification; never blindly retry uncertain side effects.
-- Support cancellation, bounded concurrency, rate limits, maintenance windows, staged rings and approvals.
-- Recover safely after server/agent restart, disconnect, late result and ambiguous completion.
-- Acceptance: failure-injection tests cover duplicate delivery, stale claim, agent crash, server restart, reconnect and uncertain side effects.
-
-### P7.2 Patch lifecycle
-- Discover available updates from native package/update mechanisms.
-- Normalize update identity, severity, reboot requirement, supersedence and applicability.
-- Support approval, maintenance windows, staged rollout, concurrency caps, pause/stop, verification and rollback where native platform supports it.
-- Acceptance: end-to-end Linux and Windows patch workflows with truthful per-device outcomes and recovery evidence.
-
-### P7.3 Software and configuration lifecycle
-- Implement software install/update/remove from approved sources and package manifests.
-- Implement Server-authored code-based policies targeted directly to devices or to optional device groups; deliver policy revisions to the Agent's encrypted local SQLite store over NATS.
-- Each policy must support service-start trigger, system-event trigger, or both; support an explicit skip-on-service-start setting; continuously evaluate/enforce desired state.
-- Add a Windows/Linux system-event monitoring and policy scheduling contract. Event catalogue, throttling, debouncing and resource ceilings require design.
-- Support policy/action execution as the privileged Agent service identity or logged-in user where selected. The per-policy selector and multiple/no-session behavior remain open.
-- **Deferred by owner:** do not select or implement a policy language/runtime yet. Keep the language and code execution model as an explicit design decision for a later phase.
-- Include policy signing/trust, author/publisher RBAC, versioning, activation/rollback, conflicts, offline authorization, audit, execution limits and verification.
-- Include preflight, package signature validation, source allowlists, rollback limits and audit.
-- Acceptance: repeat application is safe/idempotent where possible and reports partial/failed state accurately.
-
-### P7.4 Common group targeting for policies, information questions and tasks/actions
-
-**Tracking:** [Server issue #54](https://github.com/gitarman94/Euryphos/issues/54) — closed as completed on 2026-12-10 by merged PR #156.
-
-- Devices exist as fleet records independently of group membership. Groups are optional target collections, not enrollment states, device status or permission boundaries.
-- Operators can target individual devices or groups for policy assignments, information Questions and Tasks/Actions.
-- **Group model:** static membership is explicit. Dynamic groups use 1–20 rules over an allowlisted set of device fields: hostname/FQDN, OS family/version/distribution/architecture, directory type/domain/OU/site, manufacturer/model/serial/chassis, Agent version, timezone and CPU model/vendor. Operators are case-insensitive `eq`, `ne`, `contains`, `starts_with` and `ends_with`; `match_operator` is `all` or `any`. Rule values are 1–512 characters. Empty/NULL inventory fields never match, including `ne`. Membership is reconciled after relevant inventory changes, group edits and device merges.
-- **Implemented:** shared target resolution deduplicates direct/group selections for generic Jobs and Question/Task/Action Deployments and stores immutable target and inclusion-source history. Policy assignment plans pin exact Policy revisions and snapshots; merged Server PR #153 (schema v36) adds idempotent assignment and one-way withdrawal over that frozen target/provenance snapshot. Server PR #155 and Agent PR #63 add versioned per-device snapshot synchronization on routine cycles, strict identity/digest checks and encrypted Agent caching. A later plan resolves current membership; existing assignments are not silently rewritten when groups or names change. Merged PR #156 makes the rule explicit: active assignments remain bound to their frozen device set; change the set through audited withdrawal and a newly resolved plan. Agent PR #62 and Server PR #152 add Linux/Windows AD/LDAP directory facts and dynamic-group `directory_site` predicate coverage.
-- **Explicitly non-enforcing:** assignment state does not evaluate Policy definitions, enqueue Jobs or change device permissions/presence. The versioned snapshot transport synchronizes opaque definitions only; it does not validate policy-language semantics, activate revisions or execute them. Policy language/runtime is owner-deferred.
-- **Deployment recovery foundation:** merged PR #154 adds read-only recovery inspection across Task/Action/Question executions. Offline queued targets wait for the existing NATS outbox/reconnect path; safe indeterminate outcomes may use the existing administrator-confirmed retry only when the exact old claim exists and no Force Cancel conflicts; unsafe, failed, expired and otherwise non-retryable outcomes require manual review. No automatic replay or group re-resolution occurs. Merged PR #156 extends the report to every original plan target, including pre-execution targets, carries Task step history through merged device aliases, and assigns stable manual-review reason codes.
-- **Post-P7.4 follow-on work:** define/approve Policy language, evaluation, trigger, execution-context, signature/trust and activation semantics; implement broader typed Question/query execution and Console authoring/results on the common instruction lifecycle; extend recovery beyond read-only classification and the existing explicitly authorized per-target retry only where operation semantics permit it. These are separate P0.4/transport work and do not reopen the completed target-selection issue.
-- Group membership never grants RBAC permissions or expands Agent identity. The Agent receives device-scoped work and never expands groups.
-- **Acceptance:** ungrouped enrolled devices remain visible and directly targetable; membership changes do not alter presence; each operation resolves the intended unique set; cross-device authorization remains denied.
-
-## P8 — Enterprise security and release qualification
-
-- Implement fine-grained RBAC and authorization tests; add MFA and SSO only with a defined identity architecture.
-- Review session management, CSRF, API authentication, enrollment, secrets, certificate handling, uploads, privilege boundaries and audit integrity.
-- Add dependency and release provenance checks, FOSS SBOM generation and license/Go-vulnerability gates (Syft, Grant, govulncheck), SPDX/CycloneDX artifacts, signed artifacts and supported upgrade paths. Add Grype only after its enabled vulnerability-feed licenses are approved for commercial use.
-- Conduct threat modeling and independent security review before production claims.
-- Load test incrementally (for example 10k, 50k, 100k, 300k, 500k and 1M+ simulated connected Agents where test infrastructure permits) and measure memory/client, file descriptors, TLS/WSS CPU and overhead, throughput, reconnect storms, p95/p99 dispatch latency, SQLite and Server write/worker contention, JetStream storage/consumer load and failover.
-- Validate backups, restores, certificate rotation, CA loss, broker loss, Master loss, DB loss and disaster recovery.
-- Acceptance: documented security, reliability, scale and recovery gates pass on the exact supported release topology.
-
-## P9 — Regression testing and product tuning readiness
-
-**Start now; do not wait for feature completion.** Track requirements, source, tests, workflows and qualification evidence in [Server issue #108](https://github.com/gitarman94/Euryphos).
-
-- Classify coverage as unit, SQLite/API, UI, actual Server+Agent+pinned-NATS, platform/package, disposable-host or load/failure. State the evidence level; a mock or CI build is not host qualification.
-- Every fix adds a test that fails on old behavior. Feature tests include rejection/authorization, duplicate/retry, restart/recovery and boundaries. Use injected clocks, not sleeps.
-- Core regression workflow: install/admin bootstrap; enrollment/identity/revocation; inventory/history/groups/targeting; Questions/Actions/Tasks/Policies; patching; results/audit/RBAC; expiry/replay/cancellation; restart, backup/restore and upgrade/rollback.
-- Qualify the Server first on a full Debian 13 systemd VM/bare-metal host; qualify Proxmox LXC separately as an optional compact profile. Qualify each Windows/Linux Agent distribution release and architecture separately. macOS remains deferred.
-- Before tuning, establish repeatable small, medium and larger topology baselines. Measure CPU, memory, SQLite, network, NATS/queue behavior, throughput and p50/p95/p99. Optimize only measured bottlenecks and rerun regression.
-- Exit requires traceable in-scope requirements, passing critical workflows on CI and reference hosts, no known cross-device/data-loss/unsigned-execution/plaintext-fallback/double-execution defect, qualified recovery and reproducible performance baselines.
-
-This is a readiness path, not a claim that the product is production-ready or capable of >1M endpoints.
-
-## Owner decisions
-
-The authoritative decision register is in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). Do not duplicate it here. P1.6.5.1 still requires owner review of the bootstrap CA/server-leaf trust experience and the ephemeral local Setup certificate UX; implementation is on `main` and the superseded PR #51 is closed.
-
-## Suggested implementation sequencing
-
-This is a dependency-oriented order, not a final sprint plan:
-
-1. **Contracts first:** deployment manifest, lifecycle journal, role/privilege boundaries, security threat model and explicit supported topology matrix.
-2. **Safe setup foundation:** temporary Setup invocation, host helper, Basic profile using only currently supported components, initial admin bootstrap and lifecycle preview.
-3. **Persistent Maintenance foundation:** distinct navigation/API authorization, account lifecycle/recovery and operational audit.
-4. **PKI foundation:** local key/CSR generation, CA import/generation, certificate validation and atomic activation; then runtime TLS enforcement and renewal.
-5. **Reliability foundations:** job safety, agent durable state and real end-to-end Linux/Windows qualification.
-6. **Messaging and database scale:** NATS integration and external database adapter, each with conformance/failure tests.
-7. **Lifecycle automation:** supported reinstall/repair, expansion, topology changes and component upgrades after each managed component has a reliable installer/health contract.
-8. **Operations and product depth:** database maintenance/retention/archive, telemetry, patching, software/configuration management and richer fleet UX.
-9. **Enterprise release gates:** RBAC/MFA/SSO, security review, scale, HA and disaster recovery.
-
-The exact order may change when implementation exposes dependencies. A feature must not be exposed as selectable in Setup until the underlying component, installer, health checks, upgrade/rollback path and tests exist.
-
-## Cross-cutting acceptance rules
-
-Every implementation phase must include:
-
-- Scope limited to a coherent, testable set of changes.
-- Source changes in the correct repository (server vs agent).
-- Unit and integration tests for success, invalid input, permission failure and interrupted operation.
-- Installer/configuration validation where affected (`bash -n`, platform checks, service lifecycle).
-- CI results from the changed commit; do not cite stale CI as validation.
-- Upgrade compatibility and preservation tests for existing data/configuration.
-- Security review of new trust boundaries, secrets and privileged operations.
-- Documentation updates to README, Project Handoff and this backlog only where needed.
-- Explicit list of what remains unimplemented and any operational limitations.
-- No claims of production readiness, capacity, zero downtime or full platform support without measured evidence.
-
-## Not in scope unless explicitly approved
-
-- Python or Rust runtime/dependencies.
-- Docker Compose as a required deployment method.
-- PostgreSQL or MariaDB as a database direction.
-- SQLite on NFS/shared network storage.
-- Reusing or sharing the Server's SQLite database from the Agent. The Agent has its own encrypted local SQLite database.
-- A permanent separate Setup daemon.
-- Arbitrary remote shell execution through either UI.
-- Unattended remote access that bypasses operator-configured identities and host-key verification, or copying private keys between nodes/workstations.
-- Automatically upgrading customer-managed database engines.
-- Treating a 300,000-agent target as achieved capacity before testing.
-
-
-## Owner-approved scalability objective — no fixed endpoint ceiling
-
-**OWNER-APPROVED OBJECTIVE:** Design Euryphos for effectively unbounded horizontal growth; the eventual deployment may exceed one million managed endpoints. The previously mentioned 300,000 figure was an arbitrary example, not a ceiling, target or capacity claim.
-
-Literal infinite capacity cannot be guaranteed. The architecture must avoid arbitrary fixed ceilings and provide a credible path to horizontal partitioning, service scaling and capacity expansion. Actual capacity must be established by load tests and operational qualification at progressively larger scales.
-
-**Current state:** single-node Debian 13 + local SQLite reference deployment; not qualified for million-device or horizontally scaled production operation.
-
-**Approved:** NATS Agent transport and an independently scalable broker tier under DEC-053. **Not selected:** replacing SQLite, remote database vendor, database partitioning, exact broker cluster sizes/gateway layout, multi-region/HA topology, or a fixed endpoint capacity. These require engineering design and qualification; SQLite remains single-host only.
-
-Required future design/validation:
-- Define endpoint-count and growth scenarios, including >1 million.
-- Model per-device state, inventory volume, telemetry, jobs, audit and certificate lifecycle at scale.
-- Identify partition keys and cross-partition operations without committing to a design prematurely.
-- Define service boundaries, statelessness, queueing/backpressure and failure isolation.
-- Benchmark enrollment, heartbeat, inventory ingestion, job dispatch/results, certificate renewal and audit throughput.
-- Test noisy-neighbor isolation, reconnect storms, server/broker/database failures, rolling upgrades and recovery.
-- Publish measured limits and tested topology; never describe a target as achieved capacity without evidence.
-
-
-## Standing owner working instructions
-
-Follow [PROJECT_HANDOFF.md#consolidated-owner-working-agreement](PROJECT_HANDOFF.md#consolidated-owner-working-agreement) in the server repository. Owner approval labels are mandatory. Do not treat existing code or assistant proposals as approval. Keep routine progress reports concise and include completed, not completed, approval needed, validation and exact documentation links.
-
+| 1.1–1.3 | Approved disposable alpha; owner-operated, in strict workstation → #22 → #53 order. No host accessible to this session. |
+| 1.4–1.5 | Independent post-alpha source review and production runbook approval; external reviewers/owner, not self-approval or pre-alpha circular gates. |
+| 2.1 | Approved Gate 0 inventory/defensive implementation verification; owner dispositions and host evidence still required. |
+| 2.2 | Existing paired telemetry source work may be reviewed independently; installed Gate 1 acceptance blocked on Gate 0/#22/#53. |
+| 2.3 | Approved NATS-only cleanup; continue #194/#87, preserve shared handlers and resolve overlap. Separate authorization before publication/merge. |
+| 2.4 | CRL consumer validation and protected-write serialization are merged; implement and test termination of already-established sessions at each consumer. Only numeric Server-side maximum age/refresh cadence remains an owner decision. |
+| 2.5 | High-level recovery behavior is owner-approved; independent credential, protection/fallback, action allowlist and protocol/threat model still require explicit design. |
+| 2.6 | Existing alternate activation protocol requires security disposition against main; no duplicate/replacement protocol assumed. |
+| 3.1 | Compliant authoritative license evidence/owner disposition and complete alternative-scanner design missing. Approved native CI is available; no policy relaxation. |
+| 3.1a–3.1b | Agent PRs #90/#91 exact-head checks 6/6 each pass; independent reviews and #87 semantic overlap resolution remain required before authorized integration. |
+| 3.2–3.3 | Product direction approved; schema/key, field/freshness/privacy/contract decisions precede the next bounded code slice. |
+| 3.4–3.5 | Owner language/execution/signing/RBAC/idempotency/patch decisions before dependent implementation. |
+| 4.1 | Approved platform qualification work, gated by #22 and actual per-image hosts/support matrix. |
+| 4.2–4.3 | Backup/retention goal approved; data-at-rest/key/retention custody decisions and restore safety precede new implementation. |
+| 4.4 | Approved durable-messaging target, not implemented capability; stream/retention/replication contract must be approved first. |
+| 4.5 | Future architecture #171/#187; no selectable remote SQL/Storage API, multi-NATS/Master, SNI dispatcher or HA support. |
+| 4.6 | Future measured capacity work; owner workload/SLO/resource decisions first, no >1M endpoint claim. |
+| 4.7 | Approved regression evidence maintenance; update issue #108 with merged CRL source/test state and keep host/review maturity distinct. |
 
 ---
 
-# Owner-approved policy, instruction and authoring requirements — scope reference, not a status checklist (2026-12-03)
+# 5. Owner decisions required before dependent implementation
 
-This section records owner-approved product scope and deferred choices. It is normative, not a progress checklist: these items define the intended product, but are not all scheduled or implemented. Current status and work order live in P0–P9 and the Current Work Queue. The full decision record is in the Project Handoff. The full numbered decision record and open questions are in [PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions](PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions).
+These are decisions to obtain, not engineering assumptions to invent:
 
-## Confirmed requirements
+| Decision | Required resolution | Blocks |
+|---|---|---|
+| CRL freshness settings | Numeric Server-side maximum age and refresh cadence. Confirmed-revocation, certificate-expiry and freshness-deadline session termination semantics are already owner-confirmed. | #107 implementation/qualification |
+| Recovery protocol | Independent credential/proof, OS/hardware protection/fallback, rotation/revocation, emergency recovery, fixed actions and authorization isolation | #182 |
+| Policy engine | Language/runtime, signing, triggers, execution identity, conflicts, validation/remediation and rollback | Policy evaluation/execution |
+| Instruction signing | Key custody, issuance approval, rotation/recovery and offline verification | Signed instruction/update lifecycle |
+| Bootstrap credential | Reuse/scope, rotation/overlap, rate limits, abuse controls and quotas | Enrollment hardening |
+| Action approval/RBAC/identity | Per-capability permissions, second-person approval, MFA step-up, waiver, SSO/directory integration | Privileged action/admin |
+| Data at rest | Server SQLite/backup encryption, key custody, volume/database encryption and restore | Sensitive deployment |
+| Configuration format | Agent XML schema/versioning/migration from JSON | Installer/config compatibility |
+| External database | Vendor/version, driver/license, dialect/schema/transaction/backup | Remote SQL/#171 |
+| Group reconciliation | Default refresh, retry, stale/unknown semantics | Group refresh |
+| Location/GPS | Default collection, consent/privacy and local-vs-remote precedence | Location feature |
+| Assurance/SLOs | Formal assurance profile, module validation, numeric availability/performance SLOs | Release assurance/capacity |
 
-- Define distinct product objects for Questions, Actions, Tasks and persistent Policies; keep Deployments and Results as separate concepts.
-- **Unified instruction execution (owner clarification, 2026-12-10):** every one-time UI-originated endpoint request—whether a Question/query, Action or Task step—must be represented as a typed, revision-pinned, device-scoped instruction and use one execution lifecycle. Product objects remain distinct authoring types: Question collects/evaluates information; Action performs an operation; Task orchestrates ordered Questions/Actions; Policy is a persistent desired-state definition. Deployments pin object revisions and frozen targets; Results capture outputs. The shared lifecycle covers authorization, targeting, delivery/TTL, durable acceptance/start, progress, results, cancellation, audit, retry and recovery. The Agent maps validated action/type identifiers and parameters to registered code handlers; do not accept arbitrary UI-supplied executable code or create a separate information-request transport. Policy assignment/snapshot synchronization remains persistent configuration sync; policy-generated work must use the same instruction lifecycle once Policy semantics are approved.
-- **Implementation status:** Merged Server PR #165 (`83a47b52`, schema v38) adds the immutable per-device execution registry and shared admin Results API across generic Instructions, direct Questions, Action/Question Deployments, Task steps and legacy direct Job invocations classified as Action instructions. Merged Server PR #166 (`ddae9aa1`) centralizes transactional Job/target/provenance/execution-index materialization across those paths while retaining typed links, Question answer capture, Task progression, audit and NATS outbox at caller-owned sites. Exact-head PR Go/vet/package/build/supply-chain and live pinned-NATS checks passed (#48632824381, #48632813890, #48632824356). Historical dispatches are backfilled without creating Jobs or NATS messages, and device-merge reporting preserves original plus canonical device identity. Current status/results remain Job-backed. The next step is typed authoring/revision-validation normalization, broader Question evaluators and independent durable Results, not another request protocol.
-- Define a common versioned revision model for Questions, Actions, Tasks and Policies; preserve revisions and support restoration/rollback. Each deployment must pin the exact revision.
-- Define a common package/manifest contract that can represent native PowerShell, CMD, Linux and macOS components. Whether a higher-level Euryphos language is needed remains open.
-- Design the integrated administrative-UI authoring/editor experience. A VS Code extension is later work.
-- Use JSON for metadata/manifests and evaluate binary streaming for package content; do not Base64-encode ordinary binary packages. This is a technical recommendation, not a finalized transfer protocol.
-- Reconcile package delivery with the owner-approved outbound Agent-to-NATS/WSS/TLS architecture before implementation. JetStream Object Store is the selected package-content path; validate chunking, resumability, integrity/signature checks, bounded download concurrency and backpressure.
-- Require complete Agent-side package download, digest validation and digital-signature verification before execution. Agent automatically retries failed/incomplete downloads. Unsigned instructions are rejected.
-- Design certificate/key issuance, custody, signing, revocation and rotation.
-- Implement temporary instruction delivery TTL and separate result-retention TTL for Questions, Actions and Tasks: configurable 5 minutes to 10 days, units minutes/hours/days.
-- Keep persistent Policies installed and evaluating/enforcing/reporting until explicitly withdrawn; do not apply temporary instruction TTL to installed policies.
-- Support static/manual and dynamic/rule-based groups, plus external group sources LDAP, Active Directory and SCCM collections. A device can belong to multiple groups.
-- Keep one-time commands/instructions separate from persistent policies.
-- Provide device-level policy health and targeted-instruction views; aggregate policy health and instruction executions in separate Console sections.
-- Define clear pass/fail outcomes for checks and fixes; finalize status names and transitions.
-- Detect and warn about potential policy conflicts; define severity and any deployment-blocking classes.
-- Keep Euryphos out of general software distribution; do not build an SCCM replacement.
-- Implement granular RBAC for distinct administrative operations; administrators retain full access.
-- Upload policy results and state changes; maintain central Server audit logging and comprehensive rolling Agent logs.
-- Provide deployment pause, resume, cancel, rollback and policy withdrawal controls, with granular RBAC.
-
-## Deferred or not yet approved
-
-- Scheduled deployment and staged rollout (future expansion; immediate deployment is the initial workflow).
-- Final policy language/orchestration model.
-- Final package/archive format, manifest schema, compression, size limits and resumable transfer.
-- Final policy conflict-resolution/blocking behavior.
-- Exact status vocabulary and state transitions.
-- Final editor testing/sandbox architecture and production signing approval workflow.
-
-## Dependency order before implementation
-
-1. Define Question/Action/Task/Policy/Deployment/Result object relationships.
-2. Define the package and manifest contract.
-3. Define signing, trust, key custody and revocation.
-4. Implement the selected Agent delivery path using NATS over WSS/TLS on TCP 443, with JetStream durable work and Object Store chunked packages.
-5. Define execution, privilege, retries, idempotency and result contracts.
-6. Define group targeting snapshots and external synchronization.
-7. Define policy lifecycle, checks, remediation, removal and scheduling.
-8. Build UI sections and integrated editor against the agreed contracts.
-
-Do not start editor implementation or a new package-delivery protocol before the object model, package contract, trust model and Agent transport design are reviewed.
-
+Do not turn an unresolved row into a default without owner approval.
 
 ---
 
-# Supplemental owner-approved requirements — execution, trust and group reconciliation (2026-12-03)
+# 6. Non-negotiable constraints
 
-These are approved requirements and design constraints, not a status checklist or implementation claim. Current status and execution order are maintained in active P0–P9 sections and Current Work Queue. Detailed decisions and open issues: [PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions](PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions), section F.
+- Current selectable Server profile is one host: Master + local SQLite + mandatory NATS. Unsupported separated roles, multi-NATS, multi-Master, clustering and HA stay disabled in Setup.
+- Agent management is outbound per-device NATS WSS/TLS on TCP 443. No Agent HTTPS enrollment/management fallback. Agents never use SSH.
+- SSH is only workstation Setup → Server infrastructure installation/maintenance. Require hybrid ML-KEM/X25519 KEX and composite ML-DSA/Ed25519 host/user signatures; reject classical-only fallback.
+- Require TLS 1.3 with approved standardized hybrid key establishment on every Euryphos TLS leg, including private/inter-server links. No downgrade, silent fallback or unapproved termination.
+- TCP4 preferred. NATS WSS uses dedicated ingress IPv4/TCP 443. Master and NATS share TCP 443 only on distinct local IPs; one-NIC layouts use distinct IP aliases or a distinct Master port.
+- Private keys stay on destination hosts. Never copy private keys between workstations/server nodes.
+- No live CA/device/NKEY/JWT/XKey identity migration without reviewed interoperability and rollback.
+- Agent Linux service identity is root; Windows is SYSTEM. Agent operational data is encrypted locally; encryption does not protect against a privileged local administrator.
+- Do not execute Policy definitions until policy semantics and execution security are approved.
+- No general remote shell, arbitrary relay/proxy or broad software distribution without explicit approval.
+- No FIPS, FedRAMP, NIST, CNSA 2.0, zero-downtime or endpoint-capacity claim without the corresponding independent evidence.
+- macOS Agent support remains deferred.
 
-## Confirmed requirements to implement
+## Supporting records
 
-- Adopt the object model: Question = collect/evaluate; Action = operation; Task = workflow combining Questions and Actions; Policy = persistent validation/remediation definition.
-- Add per-Action/script approval metadata. Some actions require no approval; sensitive actions can require approval. The approval workflow and override permissions remain open.
-- Policy code controls validate-only versus validate-and-fix behavior and can define preconditions before remediation.
-- Manage instruction code-signing certificates in Server Settings > Certificates and persist their public verification material on Agents for offline instruction verification. Each uploaded developer certificate is additive; multiple certificates may remain trusted concurrently. Trust each certificate only within its NotBefore/NotAfter interval. Distribute new certificates promptly to connected Agents without replacing older certificates; explicit revocation overrides validity after an authenticated update. An offline Agent may use a cached certificate only until its own NotAfter.
-- Agent service defaults to root on Linux/macOS and SYSTEM on Windows; user-context execution must be explicitly requested.
-- Support stop-on-error and continue-on-failure instruction execution. Preserve step-level failure results in either mode.
-- Default Agent logging records lifecycle and error metadata without dumping all command output. Add an Agent-configurable verbose mode for expanded output capture.
-- Policy withdrawal removes policy-owned local artifacts/state and records the removal action.
-- Group synchronization is scheduled/configurable and has a manual Sync now action.
-- Maintain persistent policy-to-group assignments and run background reconciliation so newly matching devices automatically receive the active assigned policy revision without a manual redeployment.
-
-## Open gates; do not guess
-
-- [x] Agent transport: persistent outbound NATS over WSS/TLS on TCP 443 is the approved architecture (DEC-053/DEC-088); NATS remains the broker/message switch. Private Server-to-broker and broker-cluster links use native NATS/TLS. Browser/admin/Setup surfaces use HTTPS under DEC-052. DEC-088 supersedes the earlier DEC-085 no-DNS-match exception: standard PKIX/DNS SAN plus exact SPIFFE URI verification is required with `InsecureSkipVerify=false`.
-- [ ] Define approval requirements, second-person approval, MFA step-up, notification, waiver authority and per-action/task propagation.
-- [ ] Define behavior when devices leave a policy-target group.
-- [ ] Define whether policy withdrawal reverses system changes or only removes policy-owned files/state.
-- [ ] Define the exact user-context execution selection and behavior when no user is logged on.
-- [ ] Define continue/stop error behavior scope/default and verbose output retention/upload.
-- [ ] Define signing private-key custody, rotation, revocation and offline Agent trust updates.
-- [ ] Confirm group sync default interval; one hour is a suggestion, not approved.
-
-
----
-
-# Messaging architecture and capacity gate
-
-NATS is the approved messaging platform. Agent edge transport is WSS/TLS on TCP 443; private service and broker links use native NATS/TLS. Use Core NATS for transient events, JetStream for durable instructions/acknowledgements/results, and JetStream Object Store for immutable chunked policy/instruction content. Implement durable semantics, per-Agent ACLs, deduplication, backpressure and reconnect recovery before claiming offline delivery. Benchmark realistic steady-state traffic, fan-out, object transfer, reconnect storms and failure recovery; report CPU, memory, throughput, queue growth and p95/p99. Do not benchmark alternatives or claim capacity without measured evidence.
-
-# Cross-cutting implementation constraints
-
-Classify work as **FIX**, **COMPLETE**, **VALIDATE**, **DEVELOP** or **DECISION**. Preserve sound foundations; trace dependencies, data compatibility, security and tests before replacing them. Complete corrections and required qualification before expanding scope.
-
-- Agent check-in intervals are configurable in seconds. Random-stagger default: **600 seconds**; recommend **900 seconds or more** for larger fleets.
-- Independently randomize startup, routine check-in and reconnect schedules; use bounded jittered backoff. Keep liveness, inventory and policy sync cadences distinct.
-- Urgent work uses the persistent NATS connection and must not wait for periodic check-in.
-- Test fleet-wide reconnect distribution and recovery; do not infer scale from broker vendor connection claims.
-
-## P0 — Certificate Recovery Safe Mode (owner-approved requirement; implementation pending)
-
-**Objective:** revoke normal authority immediately when a device certificate is expired or confirmed revoked, while preserving a secure, restricted path for legitimate enrolled devices to recover without onsite reinstallation or permanent orphaning.
-
-### Required behavior
-
-1. The Agent detects certificate expiry, confirmed revocation, or a trust/revocation-status condition that prevents normal authentication and enters a persistent, fail-closed Safe Mode.
-2. Normal management authority is disabled: no normal Policy delivery/evaluation, Instructions/Jobs, arbitrary scripts or shell, general-purpose command execution, ordinary device NATS subjects, or cross-device access.
-3. The Agent may connect only to a dedicated, narrowly scoped recovery service/subject set. Recovery authentication must be independent of the failed/revoked device certificate (for example, a protected device recovery key or hardware-backed identity); do not assume TPM availability across the supported platform matrix.
-4. Recovery permits authenticated device/recovery identity and health reporting, certificate/client diagnostics, replacement certificate delivery, protected persistence, proof-of-possession and a fixed allowlist of recovery actions. Every operation is Server-authorized, bounded, replay-resistant and audited.
-5. The Server exposes Safe Mode as a first-class device state, including reason (expired, confirmed revoked, stale/unknown revocation status, invalid identity, recovery/client fault), certificate serial/fingerprint/issuer, Agent version/health, last check-in and certificate update, attempts, last error, automatic remediation status and administrator action required.
-6. A revoked certificate is never reinstated. Normal mode resumes only after a valid replacement identity is installed and proven, the Server validates it, and a new normal authenticated session is established.
-7. Recovery must not be a general-purpose remote shell or policy/job bypass. Full OS/root compromise is outside the guarantee of Agent-local enforcement; the Server must not grant the failed identity normal authority.
-8. Offline duration alone must not orphan an Agent. Do not impose a blanket 24-hour Agent-side cache cutoff. Keep CRL freshness policy, signed nextUpdate, Server local maximum age, and recovery eligibility distinct. CRL retrieval/validation failure is not equivalent to confirmed revocation.
-
-### Implementation sequence
-
-- **A. Protocol and threat model:** define independent recovery credential provisioning, storage/protection per OS, rotation/revocation, bootstrap/recovery subject permissions, replay protection, device-merge/re-enrollment behavior and rate limits. Document fallback when hardware-backed identity is unavailable.
-- **B. Server authorization:** add dedicated recovery NATS account/subjects or equivalent isolated endpoint; accept only versioned typed recovery messages; bind credential to canonical device identity; enforce disabled/quarantined device status; authorize fixed operation identifiers and certificate issuance. No ordinary NATS permissions during recovery.
-- **C. Agent state machine:** persistent Normal → Safe Mode → Recovery Pending → Certificate Installed/Proof Verified → Normal transitions; fail closed on ambiguous outcomes; prevent normal policy/job handlers from running while Safe Mode is active; journal/retry recovery messages safely.
-- **D. Certificate lifecycle:** integrate with existing staged renewal/activation/rollback/finalization and signed CRL distribution. Ensure revoked credentials cannot activate or roll back into normal trust. Define safe handling of server certificate rotation and recovery trust-anchor replacement.
-- **E. Fleet visibility/remediation:** expose reason, identity, version, health, last contact, recovery attempts/results, automated remediation and manual intervention flags in device APIs/Console; support filtering and targeting Safe Mode devices.
-- **F. Verification:** cross-repository unit, integration and adversarial tests for expired/revoked/stale/unknown states; existing-session termination; recovery authentication independence; prohibited normal commands/policies; certificate issuance and proof-of-possession; replay, duplicate, race, restart and offline-week scenarios; disabled device rejection; credential theft/compromise boundaries; audit completeness; Linux and Windows protected storage/service behavior.
-
-**Dependencies / owner decisions still open:** exact recovery credential and hardware-backed fallback; credential rotation/revocation and emergency recovery; permitted fixed recovery action catalog; whether safe-mode reporting is permitted under stale CRL while Server trust is otherwise unavailable; server-side freshness policy and session termination semantics under #107. These are design gates before implementation of the security-sensitive protocol. The owner has approved the Safe Mode behavior and recovery objective, not these mechanism-level choices. No blanket 24-hour Agent cutoff is approved.
-
-## P0 — Government-grade cryptographic architecture and PQC readiness
-
-**Status: mandatory blueprint; design and implementation not yet complete.** This work is a release/security qualification gate, not a claim that Euryphos is FIPS validated or government authorized.
-
-1. Produce a formal threat model and cryptographic architecture covering normal device PKI, recovery PKI, broker/Server identities, code/package signing, data-at-rest encryption, administrator authentication, Protective Mode and Safe Mode. Include normal intermediate compromise, recovery CA/root compromise, Server/broker compromise, endpoint root compromise, malicious insiders, offline endpoints, supply-chain attacks and quantum threat scenarios.
-2. Preserve unique Agent-generated device keys and per-device certificates. Design a separate recovery trust hierarchy independent of the normal issuing intermediate and compromise domain. Specify offline trust-anchor custody, HSM/module validation requirements, dual control/quorum, key ceremonies, issuance constraints, rotation, revocation, emergency replacement, out-of-band trust distribution and recovery if the recovery hierarchy is compromised.
-3. Establish NIST/FIPS-aligned algorithm profiles: FIPS 203 ML-KEM for PQ key establishment; FIPS 204 ML-DSA and FIPS 205 SLH-DSA for PQ signatures where supported and appropriate; current NIST key-management/TLS/algorithm-transition guidance; explicit security strengths and deprecation schedule. Add a separate CNSA 2.0 profile only for deployments requiring it.
-4. Design crypto-agile hybrid migration for TLS/NATS, PKI, signing, update, enrollment, renewal, CRL, recovery and stored data. Prevent downgrade; no silent classical fallback when PQ is mandatory. Validate protocol and certificate ecosystem support rather than assuming algorithm standardization equals protocol support.
-5. Build a complete cryptographic asset inventory and versioned algorithm policy; identify quantum-vulnerable key establishment and long-lived sensitive data. Track migration owners, deadlines, compatibility, evidence and exceptions.
-6. Specify FIPS 140-3 validated module boundaries and exact validation evidence where the selected profile requires them. CA keys must remain outside the ordinary Server process. Separate key roles and enforce least privilege, dual control, auditable ceremonies and lifecycle management.
-7. Map applicable controls to a deployment-specific NIST SP 800-53 baseline/agency overlay. Define control-to-test-to-evidence requirements. Do not claim FIPS module validation, FedRAMP authorization, NIST 800-53 compliance or CNSA 2.0 compliance from algorithm selection or CI alone.
-8. Add acceptance gates: independent cryptographic review; protocol downgrade/interoperability tests; PQ/hybrid negotiation; certificate issuance/renewal/revocation/session tests; normal and recovery hierarchy compromise drills; key storage tests across Windows/Linux and hardware/software paths; signed update anti-rollback; disaster recovery; external assessment and deployment-specific evidence package.
-
-**Acceptance:** architecture and threat model reviewed; current standards register recorded; crypto inventory complete; normal/recovery trust domains and compromise recovery documented; selected compliance profile identified; algorithm negotiation/downgrade behavior tested; platform/module validation evidence captured; no unsupported compliance claim in product documentation.
-
-## P0 — Device Protective Mode
-
-Implement a separate administrator-directed state for lost, stolen or compromised endpoints. It is not Certificate Recovery Safe Mode and must not be triggered merely by certificate expiry/revocation. Design restricted, network-containment and full-lockdown levels; allow only explicitly configured Euryphos endpoints where network containment is enabled; persist containment across restart/reboot; require separately authorized release; audit actor, reason, scope and result. Preserve a restricted recovery channel by default unless an authorized operator explicitly disables it. OS firewall, user-session and firmware/BIOS controls are platform-qualified capabilities, not universal guarantees; define safe rollback and recovery before enabling them.
-
-## P0 — PQC-first implementation gate (owner decision)
-
-PQC is the default architectural target for all new Euryphos cryptographic capabilities. Do not defer PQC to a later modernization phase. Implement standardized FIPS 203 ML-KEM for key establishment and FIPS 204 ML-DSA / FIPS 205 SLH-DSA signatures where the actual protocol, certificate ecosystem, implementation and platform support them. Design all TLS/NATS, device/recovery PKI, enrollment, renewal, revocation, signing, updates and data-key interfaces for PQC from the outset.
-
-Classical RSA/ECC use is an explicit, time-bounded compatibility exception only. Every exception must identify the dependency, risk owner, compensating controls and retirement milestone. No silent downgrade or classical-only fallback. Use standards-based hybrid key establishment only as a downgrade-resistant migration bridge. PQ signature deployment blockers must be tracked individually; do not claim support merely because an algorithm exists as a standard.
-
-Acceptance requires supported-platform interoperability, protocol downgrade rejection, key/certificate lifecycle and emergency rotation tests, signed update verification, measured performance, validated cryptographic module evidence where required, and a complete exception register. The release profile must separately identify NIST/FIPS requirements and CNSA 2.0 requirements where applicable. PQC-first does not itself establish FIPS validation or government authorization.
-
-
-
-## Owner-approved MITM / enterprise TLS inspection requirements — 2026-12-11
-
-**Security objective:** Protect Euryphos communications against unauthorized interception, impersonation, certificate substitution, downgrade and covert TLS termination, while allowing a deliberately authorized enterprise inspection deployment only through an explicit, constrained and auditable policy. PQC hybrid key exchange is required but is not, by itself, MITM protection; strict peer identity and trust validation are mandatory.
-
-### Default behavior: reject unapproved interception
-- Agent and Server must authenticate the intended Euryphos peer using the configured Euryphos trust policy, validate certificate chain, validity, revocation status and expected service identity/SAN, and enforce the endpoint's approved TLS 1.3 hybrid ML-KEM profile.
-- Do not silently inherit every operating-system/browser enterprise root CA as authority to impersonate Euryphos NATS or Server endpoints. Define a dedicated, controlled Euryphos trust policy for managed communications; document any platform trust integration explicitly.
-- Browser HTTPS caveat: the user's browser/OS may trust an enterprise inspection CA; Server-side TLS cannot prevent that local trust decision from enabling browser TLS interception. A managed-browser trust control or another explicit browser-side identity mechanism is separately required for a strict no-inspection guarantee. Agent-to-NATS uses a dedicated CA bundle and exact broker identity validation.
-- A certificate issued by an otherwise trusted corporate CA must not automatically authorize TLS inspection of Euryphos traffic. Unknown, substituted, wrong-name, expired, revoked or unapproved certificates must fail closed.
-- No classical-only negotiation, downgrade, unapproved TLS termination or fallback transport is permitted.
-
-### Explicit enterprise inspection mode (optional; disabled by default)
-- Provide a future, policy-controlled way for an organization to authorize a specific TLS inspection deployment for legitimate compliance/security monitoring. This is an explicit trust exception, not a general weakening of certificate validation.
-- Authorization must require administrator-controlled enrollment/approval of the inspection CA or proxy identity, scoped to named endpoints and devices/groups, with policy version, owner, reason, activation/expiry, revocation and audit records.
-- The Agent must expose the active inspection state and peer identity in diagnostics/audit so inspection cannot be covert or mistaken for direct Euryphos TLS.
-- Any inspection proxy that terminates TLS creates two independent TLS sessions. Both legs must use TLS 1.3 and the approved hybrid PQC profile; the proxy must validate the real upstream Euryphos identity and must not downgrade either leg. The proxy becomes a trusted plaintext exposure point.
-- Agent device authentication must not be weakened or silently converted to unauthenticated proxy trust. The design must explicitly preserve/bind device identity across the inspected connection, including the NATS WSS client-certificate/mTLS behavior, before this mode can be supported.
-- If the enterprise proxy cannot meet these requirements, Euryphos must fail closed or require an explicitly approved alternative deployment; it must not silently accept interception.
-- Inspection mode must be independently disableable and immediately revocable. Removing/revoking the inspection authorization must restore direct Euryphos peer validation and reject the proxy certificate.
-- Record exactly which data becomes visible to the proxy. Transport TLS inspection exposes message plaintext on that inspected leg; it does not provide end-to-end confidentiality from the proxy.
-
-### Required Gate 0 / Gate 1 work
-1. Inventory current Agent, Server and Setup trust-store behavior, custom roots, system-root use, certificate pinning/identity checks, mTLS client-certificate handling and all TLS termination points.
-2. Define the default direct-connection trust model and test that an enterprise CA not explicitly enrolled for Euryphos cannot impersonate NATS or Server.
-3. Add negative tests for wrong SAN/hostname, untrusted CA, substituted certificate, expired/revoked certificate, classical-only TLS, hybrid downgrade and unexpected TLS terminator.
-4. Specify the optional enterprise inspection policy and identity-preservation architecture; do not implement it until the security model and mTLS implications are reviewed.
-5. If inspection mode is implemented, test both TLS legs for negotiated hybrid group, upstream identity validation, device identity binding, scope enforcement, audit visibility, expiry/revocation and fail-closed behavior.
-6. Document that PQC protects hybrid key establishment against relevant cryptanalytic threats, while authenticated TLS trust and endpoint identity checks protect against MITM. A fully compromised trusted endpoint, trust anchor or explicitly authorized inspection proxy remains inside the trust boundary.
-
-**Ordering:** Add trust-store and MITM inventory to Gate 0 now. Gate 0 cannot close until the default trust model and interception threat tests are specified. Enterprise inspection support is a separate design/implementation item and must not delay direct PQC transport proof; it remains disabled by default until qualified.
+- [Project Handoff](PROJECT_HANDOFF.md): exact live branch/PR snapshot and one next action.
+- [Cryptographic Transport Profile](CRYPTO_TRANSPORT_PROFILE.md): exact TLS/SSH algorithms, trust inventory and PQC closure criteria.
+- [Installer Operator Runbook](INSTALLER_OPERATOR_RUNBOOK.md): existing disposable-alpha procedure; independent production approval remains pending. This update does not change its approval state.
+- Server issues: [#22](https://github.com/gitarman94/Euryphos/issues/22), [#53](https://github.com/gitarman94/Euryphos/issues/53), [#107](https://github.com/gitarman94/Euryphos/issues/107), [#108](https://github.com/gitarman94/Euryphos/issues/108), [#171](https://github.com/gitarman94/Euryphos/issues/171), [#173](https://github.com/gitarman94/Euryphos/issues/173), [#182](https://github.com/gitarman94/Euryphos/issues/182), [#183](https://github.com/gitarman94/Euryphos/issues/183).
+- Agent repository: [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent), including PR #86 for its scanner-license gate.

@@ -117,6 +117,19 @@ func TestSetupDeploymentManifestRejectsInvalidIdentityGraph(t *testing.T) {
 	}
 }
 
+func TestInspectRemoteDeploymentManifestRejectsOversizedSSHOutput(t *testing.T) {
+	fixture := &firstInstallSSHFixture{
+		manifestOutput: []byte(strings.Repeat("X", setupRemoteManifestInspectionOutputLimit+1)),
+	}
+	client := startFirstInstallSSHFixture(t, fixture)
+	defer client.Close()
+
+	if _, err := inspectRemoteDeploymentManifest(client, false); err == nil ||
+		!strings.Contains(err.Error(), "exceeded its output limit") {
+		t.Fatalf("oversized remote manifest error = %v, want output-limit rejection", err)
+	}
+}
+
 func TestSetupManifestReadCommandUsesOnlyFixedPath(t *testing.T) {
 	plain:=setupManifestReadCommand(false)
 	privileged:=setupManifestReadCommand(true)
@@ -130,6 +143,27 @@ func TestSetupManifestReadCommandUsesOnlyFixedPath(t *testing.T) {
 	}
 	if !strings.HasPrefix(privileged,"sudo -n sh -c "){
 		t.Fatalf("sudo manifest command = %q",privileged)
+	}
+}
+
+
+func TestSetupManifestReadCommandRequiresProtectedOwnerAndMode(t *testing.T) {
+	command := setupManifestReadCommand(true)
+	// setupManifestReadCommand wraps its script as one shell-quoted argument;
+	// assert semantic markers rather than the escaped representation of quotes.
+	for _, required := range []string{
+		"%U:%G:%a",
+		"euryphos:euryphos:700",
+		"stat -c ",
+		"%G",
+		"group=",
+		"$group",
+		"exit 48",
+		setupRemoteManifestPath,
+	} {
+		if !strings.Contains(command, required) {
+			t.Errorf("manifest read command is missing protected ownership check %q", required)
+		}
 	}
 }
 

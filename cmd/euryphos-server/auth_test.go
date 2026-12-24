@@ -25,6 +25,7 @@ func TestDisableUserProtectsLastActiveAdministratorInsideTransaction(t *testing.
 	}
 
 	server := &Server{db: db, testAdminToken: "last-admin-test-token"}
+	server.initialSetupNATSReadinessOverride = func() bool { return true }
 	handler := securityHeaders(routes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"only-admin","password":"only-admin-password"}`, http.StatusOK)
@@ -76,6 +77,7 @@ func TestConcurrentAdministratorDisableLeavesOneActiveAdministrator(t *testing.T
 	}
 
 	server := &Server{db: db, testAdminToken: "concurrent-admin-test-token"}
+	server.initialSetupNATSReadinessOverride = func() bool { return true }
 	handler := securityHeaders(routes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"primary-admin","password":"primary-admin-password"}`, http.StatusOK)
@@ -144,6 +146,7 @@ func TestUpdateUserRoleProtectsLastActiveAdministrator(t *testing.T) {
 	}
 
 	server := &Server{db: db, testAdminToken: "last-admin-demotion-token"}
+	server.initialSetupNATSReadinessOverride = func() bool { return true }
 	handler := securityHeaders(routes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"only-admin","password":"only-admin-password"}`, http.StatusOK)
@@ -194,6 +197,7 @@ func TestConcurrentDisableAndDemotionCannotRemoveLastAdministrator(t *testing.T)
 	}
 
 	server := &Server{db: db, testAdminToken: "concurrent-admin-state-token"}
+	server.initialSetupNATSReadinessOverride = func() bool { return true }
 	handler := securityHeaders(routes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"primary-admin","password":"primary-admin-password"}`, http.StatusOK)
@@ -265,6 +269,7 @@ func TestPasswordResetRejectsDisabledAccountWithoutChangingCredential(t *testing
 	}
 
 	server := &Server{db: db, testAdminToken: "disabled-reset-test-token"}
+	server.initialSetupNATSReadinessOverride = func() bool { return true }
 	handler := securityHeaders(routes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"primary-admin","password":"primary-admin-password"}`, http.StatusOK)
@@ -323,6 +328,7 @@ func TestDisableUserPreservesActorWhenAdministratorDisablesOwnAccount(t *testing
 
 	const adminToken = "self-disable-admin-token"
 	server := &Server{db: db, testAdminToken: adminToken}
+	server.initialSetupNATSReadinessOverride = func() bool { return true }
 	handler := securityHeaders(routes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"primary-admin","password":"primary-admin-password"}`, http.StatusOK)
@@ -381,6 +387,7 @@ func TestEnableUserAuditsOnlyConditionalStateTransition(t *testing.T) {
 
 	const adminToken = "conditional-enable-admin-token"
 	server := &Server{db: db, testAdminToken: adminToken}
+	server.initialSetupNATSReadinessOverride = func() bool { return true }
 	handler := securityHeaders(routes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"primary-admin","password":"primary-admin-password"}`, http.StatusOK)
@@ -425,6 +432,7 @@ func TestConfirmAuthenticatedUserRejectsChangedCredentialsAndRole(t *testing.T) 
 		t.Fatal(err)
 	}
 	server := &Server{db: db, testAdminToken: "auth-state-race-token"}
+	server.initialSetupNATSReadinessOverride = func() bool { return true }
 	handler := securityHeaders(routes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"race-admin","password":"race-admin-password"}`, http.StatusOK)
@@ -498,6 +506,7 @@ func TestSelfDisableAuditRetainsActorIdentityAfterSessionRevocation(t *testing.T
 	}
 
 	server := &Server{db: db, testAdminToken: "self-disable-setup-token"}
+	server.initialSetupNATSReadinessOverride = func() bool { return true }
 	handler := securityHeaders(routes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"first-admin","password":"first-admin-password"}`, http.StatusOK)

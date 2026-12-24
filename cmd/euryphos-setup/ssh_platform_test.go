@@ -5,6 +5,30 @@ import (
 	"testing"
 )
 
+func TestParseTargetInspectionFactsClassifiesDebian13(t *testing.T) {
+	output := strings.Join([]string{
+		"__EURYPHOS_PLATFORM_ID__=debian",
+		"__EURYPHOS_PLATFORM_VERSION__=13",
+		"__EURYPHOS_SYSTEMD__=/usr/bin/systemctl",
+		"__EURYPHOS_APT__=/usr/bin/apt-get",
+		"__EURYPHOS_DNF__=",
+	}, "\n")
+	facts := parseTargetInspectionFacts(output)
+	if facts.Distribution != "debian" || facts.Version != "13" {
+		t.Fatalf("parsed Debian 13 identity = distribution %q version %q; marker delimiters must not be retained", facts.Distribution, facts.Version)
+	}
+	osName, packageManager, err := classifySetupTarget(
+		facts.Distribution, facts.Version,
+		strings.HasPrefix(facts.SystemdPath, "/"),
+		strings.HasPrefix(facts.APTPath, "/"),
+		strings.HasPrefix(facts.DNFPath, "/"), "unavailable",
+	)
+	if err != nil { t.Fatalf("classify parsed Debian 13 target: %v", err) }
+	if osName != "Debian" || packageManager != "apt" {
+		t.Fatalf("Debian 13 classification = %q/%q, want Debian/apt", osName, packageManager)
+	}
+}
+
 func TestClassifySetupTargetAllowsOnlyQualifiedLinuxFamilies(t *testing.T) {
 	tests := []struct {
 		name, id, version string
@@ -99,5 +123,54 @@ func TestTargetPreflightChecksPackageRepositoriesWithoutPackageTransactions(t *t
 		if strings.Contains(targetPreflightScript, forbidden) {
 			t.Errorf("read-only package preflight contains a package transaction: %q", forbidden)
 		}
+	}
+}
+
+func TestInspectTargetParsesPlatformAndPrivilegeMarkersWithoutSeparators(t *testing.T) {
+	output := strings.Join([]string{
+		targetUIDMarker + "0",
+		targetSudoUIDMarker + "0",
+		targetPlatformIDMarker + "debian",
+		targetPlatformVersionMarker + "13",
+		targetSystemdMarker + "/usr/bin/systemctl",
+		targetAPTMarker + "/usr/bin/apt-get",
+		targetDNFMarker,
+		targetSELinuxModeMarker + "unavailable",
+		targetExistingMarker + "no",
+	}, "\n")
+
+	checks := []struct {
+		marker string
+		want   string
+	}{
+		{targetUIDMarker, "0"},
+		{targetSudoUIDMarker, "0"},
+		{targetPlatformIDMarker, "debian"},
+		{targetPlatformVersionMarker, "13"},
+		{targetSystemdMarker, "/usr/bin/systemctl"},
+		{targetAPTMarker, "/usr/bin/apt-get"},
+		{targetDNFMarker, ""},
+		{targetSELinuxModeMarker, "unavailable"},
+		{targetExistingMarker, "no"},
+	}
+	for _, check := range checks {
+		if got := captureValue(output, check.marker); got != check.want {
+			t.Errorf("captureValue(%q) = %q, want %q", check.marker, got, check.want)
+		}
+	}
+
+	osName, packageManager, err := classifySetupTarget(
+		captureValue(output, targetPlatformIDMarker),
+		captureValue(output, targetPlatformVersionMarker),
+		strings.HasPrefix(captureValue(output, targetSystemdMarker), "/"),
+		strings.HasPrefix(captureValue(output, targetAPTMarker), "/"),
+		strings.HasPrefix(captureValue(output, targetDNFMarker), "/"),
+		captureValue(output, targetSELinuxModeMarker),
+	)
+	if err != nil {
+		t.Fatalf("classify parsed Debian 13 target: %v", err)
+	}
+	if osName != "Debian" || packageManager != "apt" {
+		t.Fatalf("parsed target classified as %q/%q, want %q/%q", osName, packageManager, "Debian", "apt")
 	}
 }

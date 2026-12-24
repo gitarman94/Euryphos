@@ -39,6 +39,7 @@ type setupPKIInventory struct {
 	CRLNumber string `json:"crl_number,omitempty"`
 	CRLNextUpdate time.Time `json:"crl_next_update,omitempty"`
 	CRLRevokedCount int `json:"crl_revoked_count,omitempty"`
+	CRLSHA256 string `json:"crl_sha256,omitempty"`
 	Certificates []setupPKIInventoryCertificate `json:"certificates"`
 	PrivateKeysExposed bool `json:"private_keys_exposed"`
 }

@@ -183,6 +183,49 @@ func TestMasterAuthorizationUsesDedicatedMasterAuthenticator(t *testing.T) {
 	}
 }
 
+func TestMasterHealthProbeOnlyCannotAuthorizeOperationalSubjects(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	var masterCalled bool
+	authorizer, err := New(Config{
+		Issuer: issuer,
+		ExpectedServerID: func() string { value, _ := server.PublicKey(); return value }(),
+		BootstrapAuthenticator: func(context.Context, string) error {
+			t.Fatal("probe-only Master authorization must not invoke bootstrap authentication")
+			return nil
+		},
+		DeviceAuthenticator: func(context.Context, []*x509.Certificate) (string, error) {
+			t.Fatal("probe-only Master authorization must not invoke device authentication")
+			return "", nil
+		},
+		MasterAuthenticator: func(_ context.Context, chain []*x509.Certificate) error {
+			masterCalled = true
+			if len(chain) < 2 || !hasMasterServiceIdentity(chain[0]) {
+				t.Fatal("probe-only responder did not receive the TLS-verified Master identity")
+			}
+			return nil
+		},
+		MasterHealthProbeOnly: true,
+		JWTLifetime: 2 * time.Minute,
+	})
+	if err != nil { t.Fatal(err) }
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ConnectOptions.Username = ""
+		request.ConnectOptions.Password = ""
+		request.ClientInformation.User = ""
+		request.ClientInformation.Name = "Euryphos Setup activation probe"
+		request.ConnectOptions.Name = "Euryphos Setup activation probe"
+		request.TLS = testVerifiedMasterChain(t)
+	})
+	response, claims := decodeTestResponse(t, responseToken)
+	if response.Error != "" || claims == nil || !masterCalled {
+		t.Fatalf("probe-only Master authorization failed: error=%q claims=%v master=%t", response.Error, claims != nil, masterCalled)
+	}
+	if !equalStrings(claims.Permissions.Pub.Allow, jwt.StringList{"euryphos.v1.health.probe"}) ||
+		!equalStrings(claims.Permissions.Sub.Allow, jwt.StringList{"euryphos.v1.health.probe"}) {
+		t.Fatalf("temporary Setup responder granted permissions beyond health probe: pub=%v sub=%v", claims.Permissions.Pub.Allow, claims.Permissions.Sub.Allow)
+	}
+}
+
 func TestRevokedMasterCertificateIsDenied(t *testing.T) {
 	issuer, server, user, issuerPublic := testKeys(t)
 	authorizer := testAuthorizer(t, issuer, server,

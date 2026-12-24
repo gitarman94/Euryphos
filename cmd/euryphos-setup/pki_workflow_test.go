@@ -231,35 +231,38 @@ func TestSetupPKIHelperCommandIncludesInternalServiceOperations(t *testing.T) {
 }
 
 
-func TestSetupNATSConfigurationIdentityRequiresLoopbackServerSAN(t *testing.T) {
-	valid, err := setupInternalServiceIdentity(setupPKIServiceIdentityRequest{
+func TestSetupNATSConfigurationIdentityRequiresDedicatedIngressSAN(t *testing.T) {
+	valid := setupPKIServiceIdentityRequest{
 		Service: "nats", Purpose: pki.PurposeInternalServiceServer,
 		DeploymentID: "deployment-01", NodeID: "master-01",
-		IPAddresses: []string{"127.0.0.1"},
-	})
+		DNSNames: []string{"nats.example.test"},
+		IPAddresses: []string{"127.0.0.1", "192.0.2.20"},
+	}
+	identity, err := setupInternalServiceIdentity(valid)
 	if err != nil {
-		t.Fatalf("valid loopback NATS identity rejected: %v", err)
+		t.Fatalf("valid direct NATS identity rejected: %v", err)
 	}
-	if valid.Service != "nats" || valid.Purpose != pki.PurposeInternalServiceServer ||
-		len(valid.IPAddresses) != 1 || valid.IPAddresses[0] != "127.0.0.1" {
-		t.Fatalf("unexpected NATS server identity: %#v", valid)
+	if _, err := setupNATSActivationIdentity(valid); err != nil {
+		t.Fatalf("valid direct NATS ingress identity rejected: %v", err)
 	}
-	for _, request := range []setupPKIServiceIdentityRequest{
-		{Service: "nats", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", DNSNames: []string{"nats.example.test"}},
-		{Service: "nats", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", IPAddresses: []string{"192.0.2.10"}},
-		{Service: "master", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", IPAddresses: []string{"127.0.0.1"}},
-	} {
-		identity, err := setupInternalServiceIdentity(request)
-		if err != nil {
-			continue
-		}
-		if identity.Service == "nats" && identity.Purpose == pki.PurposeInternalServiceServer &&
-			len(identity.IPAddresses) == 1 && identity.IPAddresses[0] == "127.0.0.1" {
-			t.Fatalf("invalid NATS server identity unexpectedly matched loopback contract: %#v", identity)
+	if identity.Service != "nats" || len(identity.DNSNames) != 1 ||
+		len(identity.IPAddresses) != 2 || identity.IPAddresses[0] != "127.0.0.1" {
+		t.Fatalf("unexpected NATS server identity: %#v", identity)
+	}
+	invalid := []setupPKIServiceIdentityRequest{
+		{Service: "nats", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", IPAddresses: []string{"127.0.0.1", "192.0.2.20"}},
+		{Service: "nats", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", DNSNames: []string{"nats.example.test"}, IPAddresses: []string{"192.0.2.20"}},
+		{Service: "nats", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", DNSNames: []string{"nats.example.test"}, IPAddresses: []string{"127.0.0.1"}},
+		{Service: "nats", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", DNSNames: []string{"nats.example.test"}, IPAddresses: []string{"127.0.0.1", "0.0.0.0"}},
+		{Service: "nats", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", DNSNames: []string{"nats.example.test", "other.example.test"}, IPAddresses: []string{"127.0.0.1", "192.0.2.20"}},
+		{Service: "master", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", DNSNames: []string{"nats.example.test"}, IPAddresses: []string{"127.0.0.1", "192.0.2.20"}},
+	}
+	for i, request := range invalid {
+		if _, err := setupNATSActivationIdentity(request); err == nil {
+			t.Errorf("invalid NATS ingress identity case %d was accepted: %#v", i, request)
 		}
 	}
 }
-
 
 func TestSetupNATSActivationHelperOperationsAreAllowlisted(t *testing.T) {
 	for _, operation := range []string{"configure-nats", "activate-nats", "recover-nats-activation", "activate-master-nats", "inspect-master-nats", "recover-master-nats"} {
@@ -276,31 +279,34 @@ func TestSetupNATSActivationHelperOperationsAreAllowlisted(t *testing.T) {
 	}
 }
 
-func TestSetupNATSActivationRequestRequiresExactLoopbackServerIdentity(t *testing.T) {
+func TestSetupNATSActivationRequestRequiresDedicatedIngressIdentity(t *testing.T) {
 	valid := setupPKIServiceIdentityRequest{
 		Service: "nats", Purpose: pki.PurposeInternalServiceServer,
 		DeploymentID: "deployment-01", NodeID: "master-01",
-		IPAddresses: []string{"127.0.0.1"},
+		DNSNames: []string{"nats.example.test"},
+		IPAddresses: []string{"127.0.0.1", "192.0.2.20"},
 	}
 	identity, err := setupNATSActivationIdentity(valid)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("valid direct NATS server identity rejected: %v", err)
 	}
-	if identity.Service != "nats" || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
+	if identity.Service != "nats" || len(identity.DNSNames) != 1 ||
+		len(identity.IPAddresses) != 2 {
 		t.Fatalf("unexpected NATS server identity: %#v", identity)
 	}
-	invalid := valid
-	invalid.IPAddresses = []string{"192.0.2.10"}
-	if _, err := setupNATSActivationIdentity(invalid); err == nil {
-		t.Fatal("non-loopback NATS server identity was accepted")
-	}
-	invalid = valid
-	invalid.DNSNames = []string{"nats.example.test"}
-	if _, err := setupNATSActivationIdentity(invalid); err == nil {
-		t.Fatal("DNS SAN was accepted for the loopback-only NATS listener")
+	for _, change := range []func(*setupPKIServiceIdentityRequest){
+		func(r *setupPKIServiceIdentityRequest) { r.IPAddresses = []string{"127.0.0.1", "127.0.0.2"} },
+		func(r *setupPKIServiceIdentityRequest) { r.DNSNames = nil },
+		func(r *setupPKIServiceIdentityRequest) { r.IPAddresses = []string{"127.0.0.1", "192.0.2.20", "192.0.2.21"} },
+		func(r *setupPKIServiceIdentityRequest) { r.IPAddresses = []string{"127.0.0.1", "192.0.2.20"}; r.DNSNames = []string{"nats.example.test", "other.example.test"} },
+	} {
+		invalid := valid
+		change(&invalid)
+		if _, err := setupNATSActivationIdentity(invalid); err == nil {
+			t.Errorf("invalid NATS activation identity was accepted: %#v", invalid)
+		}
 	}
 }
-
 
 func TestNATSActivationFingerprintRequiresExactSHA256Hex(t *testing.T) {
 	valid := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

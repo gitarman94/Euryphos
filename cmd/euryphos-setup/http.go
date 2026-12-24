@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -38,20 +39,31 @@ type setupApp struct {
 	installed      bool
 	adminCreated   bool
 	lastError      string
+	deploymentIdentity *setupDeploymentIdentity
 	logs           []string
 	journal        *setupJournalStore
 	renewalJournal *setupPKIRenewalJournalStore
 	renewalJournalError string
 	revocationJournal *setupPKIRevocationJournalStore
 	revocationJournalError string
+	bootstrapCRLAuditJournal *setupPKIBootstrapCRLAuditJournalStore
+	bootstrapCRLAuditJournalError string
 	journalError   string
 	operationID    string
 	releaseVerifier *setupReleaseVerifier
 	handoff         *setupHandoffState
+	bootstrapCRLAudit *setupPKIBootstrapCRLAuditState
 }
 
 var setupAdminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{3,64}$")
 var setupCommitPattern = regexp.MustCompile("^[a-fA-F0-9]{40}$")
+
+// setupInstallerSourceCommit is normally empty, so release builds resolve
+// the current main commit. Qualification builds may pin Setup and the
+// downloaded installer to the same reviewed source commit with:
+// -ldflags "-X main.setupInstallerSourceCommit=<full-commit-sha>".
+// This is a build-time setting, not a runtime environment override.
+var setupInstallerSourceCommit string
 var setupPlanIDPattern = regexp.MustCompile("^[a-f0-9]{32}$")
 var setupPlanDigestPattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
@@ -65,6 +77,7 @@ type setupPlan struct {
 	Profile         string      `json:"profile"`
 	SourceCommit    string      `json:"source_commit"`
 	InstallerSHA256 string      `json:"installer_sha256"`
+	ManagementHTTPSListen string `json:"management_https_listen"`
 	Target          targetState `json:"target"`
 	Actions         []string    `json:"actions"`
 	targetRef       *targetConnection
@@ -78,8 +91,75 @@ type setupPlanDigestPayload struct {
 	Profile         string      `json:"profile"`
 	SourceCommit    string      `json:"source_commit"`
 	InstallerSHA256 string      `json:"installer_sha256"`
+	ManagementHTTPSListen string `json:"management_https_listen"`
 	Target          targetState `json:"target"`
 	Actions         []string    `json:"actions"`
+}
+
+// normalizeManagementHTTPSListenAddress validates the IPv4-only management
+// listener contract used by the current TCP4 Server build.
+func normalizeManagementHTTPSListenAddress(raw string) (string, int, error) {
+	if strings.TrimSpace(raw) != raw || raw == "" {
+		return "", 0, errors.New("enter an explicit Master HTTPS IPv4 address and TCP port")
+	}
+	host, portText, err := net.SplitHostPort(raw)
+	if err != nil {
+		return "", 0, errors.New("Master HTTPS bind must be an IPv4 address followed by a port, for example 192.0.2.10:443")
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() == nil {
+		return "", 0, errors.New("Master HTTPS bind must use a numeric IPv4 address; this build uses TCP4")
+	}
+	if !ip.IsGlobalUnicast() && !ip.IsLoopback() {
+		return "", 0, errors.New("Master HTTPS bind must be a specific unicast IPv4 address")
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 || port == 80 {
+		return "", 0, errors.New("Master HTTPS bind must use a valid TCP port from 1 to 65535 other than port 80")
+	}
+	return net.JoinHostPort(ip.To4().String(), strconv.Itoa(port)), port, nil
+}
+
+const managementBindPreflightScript = `set -eu
+host="$1"
+port="$2"
+command -v ip >/dev/null 2>&1 || { echo "iproute2 is required for management bind preflight" >&2; exit 40; }
+command -v ss >/dev/null 2>&1 || { echo "iproute2 ss is required for management bind preflight" >&2; exit 41; }
+ip -o -4 address show | awk -v wanted="$host" '{split($4, pair, "/"); if (pair[1] == wanted) found=1} END {exit !found}' || {
+  echo "Selected Master HTTPS IPv4 address is not assigned to a target network interface" >&2
+  exit 42
+}
+listeners="$(ss -H -ltn4 "sport = :$port")"
+if printf '%s\n' "$listeners" | awk -v exact="$host:$port" -v wildcard="0.0.0.0:$port" '$4 == exact || $4 == wildcard {found=1} END {exit !found}'; then
+  echo "Selected Master HTTPS IP:port is already occupied" >&2
+  exit 43
+fi
+printf 'management-bind-ready\n'`
+
+// validateTargetManagementHTTPSBind proves the selected IPv4 is assigned to
+// the remote target and the exact IP:port is available before Setup approves
+// an installation. It does not alter remote host state.
+func validateTargetManagementHTTPSBind(client *ssh.Client, useSudo bool, address string) error {
+	normalized, port, err := normalizeManagementHTTPSListenAddress(address)
+	if err != nil {
+		return err
+	}
+	host, _, _ := net.SplitHostPort(normalized)
+	prefix := ""
+	if useSudo {
+		prefix = "sudo -n "
+	}
+	script := managementBindPreflightScript
+	command := prefix + "bash -s -- " + strconv.Quote(host) + " " + strconv.Quote(strconv.Itoa(port)) +
+		" <<'EURYPHOS_MANAGEMENT_BIND_PREFLIGHT'\n" + script + "\nEURYPHOS_MANAGEMENT_BIND_PREFLIGHT"
+	output, err := remoteOutput(client, command)
+	if err != nil {
+		return fmt.Errorf("Master HTTPS bind preflight failed: %w", err)
+	}
+	if strings.TrimSpace(output) != "management-bind-ready" {
+		return errors.New("target returned an invalid Master HTTPS bind preflight result")
+	}
+	return nil
 }
 
 // remoteMasterHTTPSCommand builds a root-executed command on the already
@@ -94,7 +174,8 @@ read_setting() {
 }
 server_name="$(read_setting EURYPHOS_HTTPS_SERVER_NAME)"
 listen_addr="$(read_setting EURYPHOS_HTTPS_LISTEN)"
-listen_addr="${listen_addr:-0.0.0.0:443}"
+[ -n "$listen_addr" ] || { echo "Configured Master HTTPS bind address is missing" >&2; exit 40; }
+bind_host="${listen_addr%:*}"
 https_port="${listen_addr##*:}"
 case "$server_name" in ""|*[!A-Za-z0-9.:-]*) echo "Invalid configured HTTPS server name" >&2; exit 41 ;; esac
 case "$https_port" in ""|*[!0-9]*) echo "Invalid configured HTTPS listener port" >&2; exit 42 ;; esac
@@ -102,16 +183,68 @@ case "$https_port" in ""|*[!0-9]*) echo "Invalid configured HTTPS listener port"
   echo "HTTPS listener must use a valid non-80 TCP port" >&2; exit 43;
 }
 trust_bundle="$(mktemp)"
-trap 'rm -f "$trust_bundle"' EXIT HUP INT TERM
+cleanup() {
+  rm -f "$trust_bundle"
+  if [ -n "${authorization_file:-}" ]; then
+    rm -f "$authorization_file"
+  fi
+}
+trap cleanup EXIT HUP INT TERM
 /opt/euryphos/current/euryphos-pki export-master-certificate > "$trust_bundle"
 [ -s "$trust_bundle" ] || { echo "Master HTTPS trust material is unavailable" >&2; exit 44; }
 chmod 0600 "$trust_bundle"
 case "$server_name" in *:*) url_host="[$server_name]" ;; *) url_host="$server_name" ;; esac
-connect_to="$url_host:$https_port:127.0.0.1:$https_port"
+connect_to="$url_host:$https_port:$bind_host:$https_port"
 export trust_bundle https_port url_host connect_to
 ` + curlCommand
 	quoted := strings.ReplaceAll(script, "'", "'\\''")
 	return "sudo -n sh -c '" + quoted + "'"
+}
+
+// remoteMasterHTTPSCommandWithBearer receives the one-operation bearer on stdin,
+// writes it to a private curl config file, and keeps it out of both the SSH
+// command string and curl's process arguments. The shared command cleanup trap
+// removes the config file on success, failure or signal.
+func remoteMasterHTTPSCommandWithBearer(curlCommand string) string {
+	authorizationPrelude := `[ -d /dev/shm ] && [ ! -L /dev/shm ] || { echo "Private HTTPS authorization tmpfs is unavailable" >&2; exit 48; }
+authorization_fs="$(stat -f -c %T /dev/shm 2>/dev/null)" || { echo "Cannot verify HTTPS authorization filesystem" >&2; exit 49; }
+[ "$authorization_fs" = "tmpfs" ] || { echo "HTTPS authorization storage is not tmpfs" >&2; exit 50; }
+authorization_owner="$(stat -c %u /dev/shm 2>/dev/null)" || { echo "Cannot verify HTTPS authorization directory owner" >&2; exit 51; }
+[ "$authorization_owner" = "0" ] || { echo "HTTPS authorization directory is not root-owned" >&2; exit 52; }
+authorization_mode="$(stat -c %a /dev/shm 2>/dev/null)" || { echo "Cannot verify HTTPS authorization directory permissions" >&2; exit 53; }
+case "$authorization_mode" in
+  ""|*[!0-7]*) echo "Invalid HTTPS authorization directory permissions" >&2; exit 54 ;;
+esac
+authorization_mode_value=$((0$authorization_mode))
+if [ $((authorization_mode_value & 0022)) -ne 0 ] && [ $((authorization_mode_value & 01000)) -eq 0 ]; then
+  echo "HTTPS authorization directory is writable without sticky protection" >&2
+  exit 55
+fi
+authorization_file="$(mktemp /dev/shm/euryphos-authorization.XXXXXX)"
+chmod 0600 "$authorization_file"
+IFS= read -r authorization_token || { echo "Missing HTTPS bearer credential" >&2; exit 45; }
+case "$authorization_token" in
+  ""|*[!a-f0-9]*) echo "Invalid HTTPS bearer credential" >&2; exit 46 ;;
+esac
+[ "${#authorization_token}" -eq 64 ] || { echo "Invalid HTTPS bearer credential length" >&2; exit 47; }
+printf 'header = "Authorization: Bearer %s"\n' "$authorization_token" > "$authorization_file"
+unset authorization_token
+` + curlCommand
+	return remoteMasterHTTPSCommand(authorizationPrelude)
+}
+
+// remoteMasterHTTPSBearerPayload frames a bearer credential as the first line
+// of the SSH stdin stream. The remaining bytes are the HTTPS request body.
+// Credentials are never interpolated into a remote shell or process argument.
+func remoteMasterHTTPSBearerPayload(token string, payload []byte) ([]byte, error) {
+	if !setupMaintenanceHandoffCodePattern.MatchString(token) {
+		return nil, errors.New("valid scoped HTTPS bearer credential is required")
+	}
+	request := make([]byte, 0, len(token)+1+len(payload))
+	request = append(request, token...)
+	request = append(request, '\n')
+	request = append(request, payload...)
+	return request, nil
 }
 
 // calculateSetupPlanDigest calculates the digest of a validated Setup plan.
@@ -119,7 +252,7 @@ func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
 	payload := setupPlanDigestPayload{
 		ID: plan.ID, CreatedAt: plan.CreatedAt, ExpiresAt: plan.ExpiresAt,
 		Profile: plan.Profile, SourceCommit: plan.SourceCommit,
-		InstallerSHA256: plan.InstallerSHA256, Target: plan.Target,
+		InstallerSHA256: plan.InstallerSHA256, ManagementHTTPSListen: plan.ManagementHTTPSListen, Target: plan.Target,
 		Actions: plan.Actions,
 	}
 	encoded, err := json.Marshal(payload)
@@ -130,12 +263,19 @@ func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+type setupDeploymentIdentity struct {
+	DeploymentID string `json:"deployment_id"`
+	MasterNodeID string `json:"master_node_id"`
+	Profile string `json:"profile"`
+}
+
 type setupStatus struct {
 	Target          targetState      `json:"target"`
 	Connected       bool             `json:"connected"`
 	Installing      bool             `json:"installing"`
 	Installed       bool             `json:"installed"`
 	AdminCreated    bool             `json:"admin_created"`
+	DeploymentIdentity *setupDeploymentIdentity `json:"deployment_identity,omitempty"`
 	LastError       string           `json:"last_error"`
 	Logs            []string         `json:"logs"`
 	Operations      []setupOperation `json:"operations"`
@@ -149,9 +289,11 @@ func newSetupApp(token string) *setupApp {
 	journal, err := openSetupJournalStore()
 	renewalJournal, renewalErr := openSetupPKIRenewalJournalStore()
 	revocationJournal, revocationErr := openSetupPKIRevocationJournalStore()
-	app := &setupApp{token: token, logs: []string{}, journal: journal, renewalJournal: renewalJournal, renewalJournalError: "", revocationJournal: revocationJournal, releaseVerifier: newSetupReleaseVerifier()}
+	bootstrapCRLAuditJournal, bootstrapCRLAuditErr := openSetupPKIBootstrapCRLAuditJournalStore()
+	app := &setupApp{token: token, logs: []string{}, journal: journal, renewalJournal: renewalJournal, renewalJournalError: "", revocationJournal: revocationJournal, bootstrapCRLAuditJournal: bootstrapCRLAuditJournal, releaseVerifier: newSetupReleaseVerifier()}
 	if renewalErr != nil { app.renewalJournalError = renewalErr.Error() }
 	if revocationErr != nil { app.revocationJournalError = revocationErr.Error() }
+	if bootstrapCRLAuditErr != nil { app.bootstrapCRLAuditJournalError = bootstrapCRLAuditErr.Error() }
 	if err != nil {
 		app.journalError = err.Error()
 	}
@@ -286,6 +428,7 @@ func (a *setupApp) inspectDeployment(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 
 	manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
+	a.markTargetDisconnectedOnTimeout(target, err)
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
@@ -338,6 +481,7 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 	a.mu.Unlock()
 
 	manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
+	a.markTargetDisconnectedOnTimeout(target, err)
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
@@ -352,6 +496,7 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 	}
 	a.appendLog("Inspecting the live Master service, installed release, storage and HTTP health over the verified SSH connection; database checks follow the validated manifest backend.")
 	liveInspection, err := inspectRemoteExistingDeployment(client, useSudo, useSQLite)
+	a.markTargetDisconnectedOnTimeout(target, err)
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
@@ -381,11 +526,34 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 }
 
 // createPlan creates a new installation plan from the submitted settings.
+// initialInstallPlanActions describes the complete first-install sequence. NATS is
+// mandatory: its service identity and Master mTLS activation must pass before
+// Setup allows the first primary administrator to be created.
+func initialInstallPlanActions(mirrorAction, packageAction, sourceSHA, architecture, managementHTTPSListen string) []string {
+	return []string{
+		"Use the already verified SSH host identity and the connected root/non-interactive-sudo account.",
+		mirrorAction,
+		packageAction,
+		"Download the Euryphos source archive at commit "+sourceSHA+" and build the Linux "+architecture+" Master binary.",
+		"Bind Master HTTPS to "+managementHTTPSListen+" and install the systemd service with protected server configuration on this host.",
+		"Initialize or preserve the local SQLite database and create/preserve the Master deployment manifest.",
+		"Install the required pinned NATS Server v2.15.3 runtime and systemd unit, leaving the broker stopped/disabled until its service identity and protected TLS configuration are ready.",
+		"Start or restart the Master service and verify the local API health endpoint over certificate-verified HTTPS on its configured server name and port.",
+		"Continue the required Setup PKI workflow: provision the NATS server and Master client identities, configure and fingerprint-activate NATS, then fingerprint-activate the Master mTLS client. The deployment is not Ready before both probes pass.",
+		"Create the first primary administrator only after the required NATS/Master mTLS readiness gate succeeds; Setup keeps bootstrap locked until then.",
+	}
+}
 func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Profile string `json:"profile"`
+		ManagementHTTPSListen string `json:"management_https_listen"`
 	}
 	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	managementHTTPSListen, managementPort, err := normalizeManagementHTTPSListenAddress(req.ManagementHTTPSListen)
+	if err != nil {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
 		return
 	}
 	if req.Profile != "basic" {
@@ -401,7 +569,12 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	target := a.target
 	if target == nil || target.client == nil || !target.state.Connected {
 		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a remote Debian 13 host first"})
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a supported remote Linux host first"})
+		return
+	}
+	if hasUnresolvedInitialInstallInspection(a.journal.list(), target.state) {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "this target has an interrupted first-install operation. Reconnect to the exact SSH host, port, account and verified fingerprint; inspect its outcome in Recent Setup operations before creating any new plan."})
 		return
 	}
 	if target.state.ExistingInstallation {
@@ -414,13 +587,63 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "an installation is already in progress"})
 		return
 	}
+	previousPlan := a.plan
 	a.plan = nil
 	a.mu.Unlock()
+
+	// A clean-install target must have no Euryphos footprint at all. The
+	// connection-time marker intentionally covers only obvious complete installs;
+	// this read-only inventory also catches partial NATS/config/data/service state.
+	artifacts, inspectionErr := a.inspectInitialInstallArtifacts(target)
+	if inspectionErr != nil || len(artifacts) != 0 {
+		reason := "The clean-install artifact inventory could not be verified. The reviewed plan was consumed; read-only inspection is required."
+		if len(artifacts) != 0 {
+			reason = "The clean-install artifact inventory found existing or partial Euryphos artifacts: " +
+				strings.Join(artifacts, ", ") + ". The reviewed plan was consumed; read-only inspection is required."
+		}
+		inspectionID := ""
+		if previousPlan != nil && previousPlan.targetRef == target {
+			if err := a.quarantineInitialInstallPlan(previousPlan, reason); err != nil {
+				writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "the target is not proven clean and Setup could not durably quarantine the previous plan; no installation was started"})
+				return
+			}
+			inspectionID = previousPlan.ID
+		} else {
+			inspection, operationErr := newInitialInstallInspectionOperation(target.state, artifacts)
+			if operationErr != nil {
+				writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not create a durable target-inspection record; no installation plan was created"})
+				return
+			}
+			if err := a.journal.upsert(inspection); err != nil {
+				writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "the target is not proven clean and Setup could not persist the required inspection record; no installation plan was created"})
+				return
+			}
+			inspectionID = inspection.ID
+		}
+		if inspectionErr != nil {
+			a.setError(inspectionErr)
+			writeSetup(w, http.StatusBadGateway, apiResponse{
+				"error": "could not prove that the remote target is clean; a read-only inspection operation was recorded. Reconnect to the exact SSH target and inspect its outcome before retrying.",
+				"operation_id": inspectionID,
+				"inspection_required": true,
+			})
+			return
+		}
+		a.appendLog(reason + " The existing operation was recorded for read-only inspection.")
+		writeSetup(w, http.StatusConflict, apiResponse{
+			"error": "the target contains existing or partial Euryphos artifacts. Clean installation is blocked; use the recorded read-only inspection before creating another plan.",
+			"disposition": "existing_or_partial",
+			"operation_id": inspectionID,
+			"inspection_required": true,
+			"artifacts": artifacts,
+		})
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
 	a.appendLog("Resolving and downloading the exact installer revision for deployment review.")
-	sha, err := currentMainSHA(ctx)
+	sha, err := resolveSetupInstallerSourceCommit(ctx, setupInstallerSourceCommit, currentMainSHA)
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
@@ -439,6 +662,13 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
 		return
 	}
+	if err := validateTargetManagementHTTPSBind(target.client, target.useSudo, managementHTTPSListen); err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	refreshed.HTTPSPort = managementPort
+	refreshed.HTTPSPortAvailable = true
 	if err := validateBasicInstallTarget(refreshed); err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
@@ -451,6 +681,19 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var mirrorAction, packageAction string
+	switch refreshed.PackageManager {
+	case "apt":
+		mirrorAction = "Verify the configured APT repositories by downloading and validating signed package indexes into isolated temporary state/cache directories."
+		packageAction = "Refresh APT indexes and install ca-certificates, curl, jq, sqlite3, util-linux, iproute2 and the Debian Go toolchain using the configured APT sources."
+	case "dnf":
+		mirrorAction = "Verify the configured DNF repositories by refreshing signed metadata in isolated temporary cache/state directories with GPG checking enabled."
+		packageAction = "Install ca-certificates, curl, jq, sqlite, util-linux, iproute, required SELinux tools and the Go toolchain from the configured DNF repositories with GPG checking enabled."
+	default:
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the inspected target package manager is not supported for clean installation"})
+		return
+	}
+
 	created := time.Now().UTC()
 	plan := &setupPlan{
 		ID: hex.EncodeToString(idBytes),
@@ -459,17 +702,9 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		Profile: "basic",
 		SourceCommit: sha,
 		InstallerSHA256: hex.EncodeToString(installerHash[:]),
+		ManagementHTTPSListen: managementHTTPSListen,
 		Target: refreshed,
-		Actions: []string{
-			"Use the already verified SSH host identity and the connected root/non-interactive-sudo account.",
-			"Verify all configured Debian APT mirrors by downloading signed repository indexes into a temporary isolated index/cache directory, then remove that temporary state.",
-			"During installation, refresh the system package indexes and install ca-certificates, curl, jq, sqlite3, util-linux and the Debian Go toolchain using the configured APT sources.",
-			"Download the Euryphos source archive at commit "+sha+" and build the Linux "+refreshed.Architecture+" Master binary.",
-			"Install the Euryphos systemd service and protected server configuration on this host.",
-			"Initialize or preserve the local SQLite database and create/preserve the Master deployment manifest.",
-			"Start or restart the Master service and verify the local API health endpoint over certificate-verified HTTPS on its configured server name and port.",
-			"Return to Setup to create the first primary administrator through the SSH-protected localhost bootstrap endpoint.",
-		},
+		Actions: initialInstallPlanActions(mirrorAction, packageAction, sha, refreshed.Architecture, managementHTTPSListen),
 		targetRef: target,
 		installer: append([]byte(nil), script...),
 	}
@@ -564,8 +799,52 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
 		return
 	}
+	if err := validateTargetManagementHTTPSBind(target.client, target.useSudo, plan.ManagementHTTPSListen); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	_, managementPort, err := normalizeManagementHTTPSListenAddress(plan.ManagementHTTPSListen)
+	if err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the stored plan contains an invalid Master HTTPS bind address"})
+		return
+	}
+	refreshed.HTTPSPort = managementPort
+	refreshed.HTTPSPortAvailable = true
 	if err := validateBasicInstallTarget(refreshed); err != nil {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+
+	// Re-inventory immediately before recording approval or making any remote
+	// change. Planning-time cleanliness is not durable: another process or an
+	// interrupted prior attempt may have created artifacts since the plan review.
+	artifacts, inspectionErr := a.inspectInitialInstallArtifacts(target)
+	if inspectionErr != nil || len(artifacts) != 0 {
+		reason := "The target's clean-install state could not be proven immediately before execution. The reviewed plan was consumed and read-only inspection is required."
+		if len(artifacts) != 0 {
+			reason = "The target contains existing or partial Euryphos artifacts immediately before execution. The reviewed plan was consumed and read-only inspection is required."
+		}
+		if quarantineErr := a.quarantineInitialInstallPlan(plan, reason); quarantineErr != nil {
+			writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the target cleanliness check failed and Setup could not persist the inspection quarantine; no remote installation command was started. Preserve the host and inspect the Setup journal."})
+			return
+		}
+		if inspectionErr != nil {
+			a.setError(inspectionErr)
+			writeSetup(w, http.StatusBadGateway, apiResponse{
+				"error": reason,
+				"operation_id": plan.ID,
+				"inspection_required": true,
+			})
+			return
+		}
+		a.appendLog(reason + " Artifacts: " + strings.Join(artifacts, ", ") + ".")
+		writeSetup(w, http.StatusConflict, apiResponse{
+			"error": reason,
+			"disposition": "existing_or_partial",
+			"operation_id": plan.ID,
+			"inspection_required": true,
+			"artifacts": artifacts,
+		})
 		return
 	}
 
@@ -755,11 +1034,31 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 
 // runInitialInstall runs the initial installation workflow.
 func (a *setupApp) runInitialInstall(plan *setupPlan) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+	defer cancel()
+	a.runInitialInstallWithContext(ctx, plan)
+}
+
+// runInitialInstallWithContext applies one deadline to the entire remote
+// transaction, including installer transfer, execution, health checks and
+// protected manifest verification. Closing the SSH client on cancellation
+// unblocks SSH channel operations that do not accept a context directly.
+func (a *setupApp) runInitialInstallWithContext(ctx context.Context, plan *setupPlan) {
 	defer func() {
 		a.mu.Lock()
 		a.installing = false
 		a.mu.Unlock()
 	}()
+	if plan == nil {
+		a.setError(errors.New("initial-install plan is missing"))
+		return
+	}
+	if plan.targetRef != nil && plan.targetRef.client != nil {
+		stopSSHClose := context.AfterFunc(ctx, func() {
+			_ = plan.targetRef.client.Close()
+		})
+		defer stopSSHClose()
+	}
 	if err := a.updateOperation(plan.ID, func(op *setupOperation) error {
 		if op.Status != setupOperationApproved {
 			return errors.New("operation was not durably approved")
@@ -774,9 +1073,13 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 		a.setError(err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
-	defer cancel()
 	if err := a.executeInitialInstall(ctx, plan); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			a.markTargetDisconnectedOnTimeout(plan.targetRef, ctxErr)
+			err = fmt.Errorf("initial installation was canceled or exceeded its bounded execution window: %w", ctxErr)
+		} else {
+			a.markTargetDisconnectedIfSSHUnavailable(plan.targetRef)
+		}
 		a.setError(err)
 		a.appendLog("Installation stopped before final verification. Inspect the remote host before any retry.")
 		_ = a.updateOperation(plan.ID, func(op *setupOperation) error {
@@ -795,6 +1098,48 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 		})
 		return
 	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		a.markTargetDisconnectedOnTimeout(plan.targetRef, ctxErr)
+		a.setError(fmt.Errorf("initial installation was canceled before manifest verification: %w", ctxErr))
+		_ = a.updateOperation(plan.ID, func(op *setupOperation) error {
+			op.Status = setupOperationNeedsInspection
+			op.RequiresInspection = true
+			op.LastError = "The installer returned, but the Setup execution context ended before manifest verification."
+			return nil
+		})
+		return
+	}
+	// Read the installer-generated deployment/node UUIDs from the fixed-path,
+	// root-owned and validated manifest before exposing the PKI controls.
+	manifest, manifestErr := inspectRemoteDeploymentManifest(plan.targetRef.client, plan.targetRef.useSudo)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		a.markTargetDisconnectedOnTimeout(plan.targetRef, ctxErr)
+		manifestErr = fmt.Errorf("initial installation manifest verification was canceled or exceeded its bounded execution window: %w", ctxErr)
+	}
+	if manifestErr == nil {
+		master, ok := setupManifestMasterNode(manifest)
+		if !ok || manifest.Profile != "single-node-sqlite" {
+			manifestErr = errors.New("the installed manifest does not describe the supported single-node Master profile")
+		} else if _, ok := setupManifestComponent(master, "database"); !ok {
+			manifestErr = errors.New("the installed deployment manifest does not declare the embedded SQLite component")
+		}
+	}
+	a.markTargetDisconnectedOnTimeout(plan.targetRef, manifestErr)
+	if manifestErr != nil {
+		a.setError(fmt.Errorf("base installation completed, but Setup could not validate the generated deployment/node identities; do not continue to PKI or retry installation until the remote manifest is inspected: %w", manifestErr))
+		a.appendLog("The base installer completed, but manifest identity verification failed. Setup is blocking further first-run steps pending inspection.")
+		_ = a.updateOperation(plan.ID, func(op *setupOperation) error {
+			op.Status = setupOperationNeedsInspection
+			op.RequiresInspection = true
+			op.LastError = "The base installer completed, but the generated deployment manifest could not be validated."
+			return nil
+		})
+		return
+	}
+	a.mu.Lock()
+	a.deploymentIdentity = &setupDeploymentIdentity{DeploymentID: manifest.DeploymentID, MasterNodeID: manifest.MasterNodeID, Profile: manifest.Profile}
+	a.mu.Unlock()
+	a.appendLog(fmt.Sprintf("Verified generated deployment ID %s and Master node ID %s from the protected deployment manifest.", manifest.DeploymentID, manifest.MasterNodeID))
 	now := time.Now().UTC()
 	if err := a.updateOperation(plan.ID, func(op *setupOperation) error {
 		op.Status = setupOperationInstalled
@@ -808,6 +1153,12 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 	}
 	a.mu.Lock()
 	a.installed = true
+	// The fresh-install target was not an existing deployment when Setup first
+	// connected. Only after the protected manifest has been validated may the
+	// PKI/NATS workflow treat this same verified target as installed.
+	if a.target != nil && a.target == plan.targetRef {
+		a.target.state.ExistingInstallation = true
+	}
 	a.mu.Unlock()
 	a.appendLog("Initial Euryphos Master installation completed. The Master deployment manifest was created on the remote host.")
 }
@@ -877,8 +1228,12 @@ func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) e
 		return fmt.Errorf("record installer execution start: %w", err)
 	}
 
-	command := "chmod 700 " + tempName + " && "
-	prefix := "env EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha + " bash " + tempName + " install"
+	// Re-verify the exact reviewed installer bytes on the target before
+	// execution. SSH protects transport in transit; this check also detects a
+	// truncated, replaced or modified staged file before invoking its shell.
+	command := "test -f '" + tempName + "' && test ! -L '" + tempName + "' && chmod 700 -- '" + tempName + "' && "
+	command += "printf '%s  %s\\n' '" + plan.InstallerSHA256 + "' '" + tempName + "' | sha256sum --check --status && "
+	prefix := "env EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha + " EURYPHOS_HTTPS_LISTEN=" + plan.ManagementHTTPSListen + " bash " + tempName + " install"
 	if useSudo {
 		command += "sudo -n " + prefix
 	} else {
@@ -957,6 +1312,27 @@ func currentMainSHA(ctx context.Context) (string, error) {
 	return data.SHA, nil
 }
 
+// resolveSetupInstallerSourceCommit returns the immutable installer source
+// revision used by a deployment plan. Normal builds track main at plan creation;
+// an explicitly pinned qualification build must use its exact compiled commit.
+// Invalid pins fail closed and never fall back to main.
+func resolveSetupInstallerSourceCommit(
+	ctx context.Context,
+	pinned string,
+	resolveMain func(context.Context) (string, error),
+) (string, error) {
+	if pinned != "" {
+		if !setupCommitPattern.MatchString(pinned) {
+			return "", errors.New("Setup build contains an invalid pinned installer source commit")
+		}
+		return strings.ToLower(pinned), nil
+	}
+	if resolveMain == nil {
+		return "", errors.New("Setup has no default installer source resolver")
+	}
+	return resolveMain(ctx)
+}
+
 // downloadInstaller downloads the verified installer artifact.
 func downloadInstaller(ctx context.Context, sha string) ([]byte, error) {
 	if len(sha) != 40 {
@@ -1006,6 +1382,7 @@ func (a *setupApp) statusSnapshot() setupStatus {
 	defer a.mu.Unlock()
 	snapshot := setupStatus{
 		Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated,
+		DeploymentIdentity: a.deploymentIdentity,
 		LastError: a.lastError, Logs: append([]string(nil), a.logs...),
 		Operations: []setupOperation{}, JournalAvailable: a.journal != nil, JournalError: a.journalError, Handoff: a.handoff,
 	}
@@ -1014,7 +1391,7 @@ func (a *setupApp) statusSnapshot() setupStatus {
 	}
 	if a.target != nil {
 		snapshot.Target = a.target.state
-		snapshot.Connected = a.target.client != nil
+		snapshot.Connected = a.target.client != nil && a.target.state.Connected
 	}
 	if snapshot.Logs == nil {
 		snapshot.Logs = []string{}

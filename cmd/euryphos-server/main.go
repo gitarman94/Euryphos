@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gitarman94/euryphos/internal/pki"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 	_ "modernc.org/sqlite"
@@ -42,6 +43,7 @@ type Server struct {
 	natsAuthIssuerKey       nkeys.KeyPair
 	natsAuthEncryptionKey   nkeys.KeyPair
 	masterNATSAuthenticator func(context.Context, []*x509.Certificate) error
+	natsAuthStoreLoader func() (*pki.ProtectedStore, error) // Test-only protected-store seam; production uses the system store.
 	natsAuthSubscription       *nats.Subscription
 	natsBootstrapSubscription  *nats.Subscription
 	natsAuthCalloutWG          sync.WaitGroup
@@ -51,6 +53,7 @@ type Server struct {
 	natsBootstrapSessionsMu    sync.Mutex
 	natsBootstrapSessions      map[string]natsBootstrapSession
 	testAdminToken          string // Set only by tests; production startup never configures a bearer administrator.
+	initialSetupNATSReadinessOverride func() bool // Test-only readiness seam; production leaves nil.
 	agentBootstrapTokenHash string
 	onlineGrace             time.Duration
 	jobStaleAfter           time.Duration
@@ -71,6 +74,10 @@ type Server struct {
 	deviceMTLSCacheUntil          time.Time
 	deviceMTLSCachedIssuerPEM     []byte
 	deviceMTLSCachedCRLPEM        []byte
+	// Test-only protected proof-store override; production uses the fixed root-owned /run path.
+	initialSetupBootstrapProofDirectory string
+	initialSetupBootstrapProofOwnerUID uint32
+	initialSetupBootstrapProofServiceGID uint32
 }
 
 type response map[string]any
@@ -192,7 +199,10 @@ func run() error {
 		jobStaleSeconds = parsed
 		jobStaleEnvOverride = true
 	}
-	httpsAddr := env("EURYPHOS_HTTPS_LISTEN", "0.0.0.0:443")
+	httpsAddr := strings.TrimSpace(os.Getenv("EURYPHOS_HTTPS_LISTEN"))
+	if err := validateExplicitHTTPSListenAddress(httpsAddr); err != nil {
+		return err
+	}
 	httpsServerName := strings.TrimSpace(os.Getenv("EURYPHOS_HTTPS_SERVER_NAME"))
 	if httpsServerName == "" {
 		return errors.New("EURYPHOS_HTTPS_SERVER_NAME is required; configure the DNS name or IP address that clients will use")
@@ -414,6 +424,8 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/maintenance/setup-handoff", s.admin(s.createMaintenanceSetupHandoff))
 	mux.HandleFunc("POST /api/v1/setup/handoff/redeem", s.redeemMaintenanceSetupHandoff)
 	mux.HandleFunc("POST /api/v1/setup/pki-audit/receipt", s.submitMaintenancePKIAudit)
+	mux.HandleFunc("POST /api/v1/setup/pki-bootstrap-crl/capability", s.createInitialSetupPKICRLBootstrapCapability)
+	mux.HandleFunc("POST /api/v1/setup/pki-bootstrap-crl/receipt", s.submitInitialSetupPKICRLAudit)
 	mux.HandleFunc("GET /api/v1/setup/pki-inventory/retired-device-certificates", s.listMaintenanceSetupRetiredDeviceCertificates)
 	mux.HandleFunc("PUT /api/v1/settings/{key}", s.admin(s.updateServerSetting))
 	mux.HandleFunc("GET /api/v1/users", s.admin(s.listUsers))
@@ -501,6 +513,27 @@ func apiHandler(s *Server) http.Handler {
 		port = "8080"
 	}
 	return securityHeaders(apiCORS(apiRoutes(s), port))
+}
+
+// validateExplicitHTTPSListenAddress rejects wildcard, hostname and incomplete
+// management binds so NATS can own a separate direct Agent-ingress address.
+func validateExplicitHTTPSListenAddress(address string) error {
+	if strings.TrimSpace(address) == "" || address != strings.TrimSpace(address) {
+		return errors.New("EURYPHOS_HTTPS_LISTEN must be an explicit management IP:port address")
+	}
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || host == "" || port == "" {
+		return errors.New("EURYPHOS_HTTPS_LISTEN must be an explicit management IP:port address")
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() == nil || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) {
+		return errors.New("EURYPHOS_HTTPS_LISTEN must use a specific unicast IPv4 address; wildcard, IPv6 and DNS binds are not permitted")
+	}
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || portNumber < 1 || portNumber > 65535 {
+		return errors.New("EURYPHOS_HTTPS_LISTEN must contain a valid TCP port from 1 to 65535")
+	}
+	return nil
 }
 
 // listenPort returns the configured port or the supplied fallback.
@@ -771,6 +804,18 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			revoked_at TEXT
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_setup_pki_audit_capabilities_expiry ON setup_pki_audit_capabilities(expires_at)`,
+		`CREATE TABLE IF NOT EXISTS setup_pki_bootstrap_crl_capabilities (
+			deployment_id TEXT PRIMARY KEY,
+			token_hash TEXT NOT NULL UNIQUE,
+			operation_id TEXT NOT NULL UNIQUE,
+			master_node_id TEXT NOT NULL,
+			target_host TEXT NOT NULL,
+			host_key_fingerprint TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			expires_at TEXT NOT NULL,
+			completed_at TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_setup_pki_bootstrap_crl_expiry ON setup_pki_bootstrap_crl_capabilities(expires_at)`,
 		`CREATE TABLE IF NOT EXISTS setup_pki_inventory_capabilities (
 			id TEXT PRIMARY KEY,
 			token_hash TEXT NOT NULL UNIQUE,
@@ -1702,6 +1747,19 @@ func (s *Server) messagingReady() bool {
 		s.natsAuthEncryptionKey != nil,
 		s.natsAuthCalloutClosed,
 	)
+}
+
+// initialSetupNATSReady permits first-administrator creation only after the
+// operational Master and isolated NATS auth-responder mTLS connections are ready.
+// Tests may supply a readiness seam; production always uses the live predicate.
+func (s *Server) initialSetupNATSReady() bool {
+	if s == nil {
+		return false
+	}
+	if s.initialSetupNATSReadinessOverride != nil {
+		return s.initialSetupNATSReadinessOverride()
+	}
+	return s.messagingReady()
 }
 
 // natsMessagingComponentsReady keeps the dual-connection readiness predicate
