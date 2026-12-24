@@ -420,7 +420,7 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 
 **Next action:** Finish the bounded, read-only topology validator in draft #187 on current `main`: verify the supported one-node profile (Master + local SQLite + co-located NATS), direct NATS-terminated Agent WSS on an assigned IPv4/TCP 443, loopback-only Master-to-NATS TLS and collision-free Master HTTPS. Ensure split roles, remote SQLite/NATS, multiple or clustered brokers, multi-Master, independent ingress, NATS routes and Layer-4 SNI/TLS-passthrough are rejected as unsupported before mutation.
 
-**Missing:** PR #187 is only a read-only validator; Setup does not yet consume its schema. Discovery/preflight, immutable deployment plan/action DAG, multi-node execution, activation verification, coordinated rollback and the remote SQL/NATS/cluster runtime layers are not integrated. No multi-node profile is currently executable.
+**Missing:** PR #187 adds only read-only topology validation; Setup does not yet consume the schema in a selectable placement workflow or perform host discovery/execution. Remote SQL backend/dialect layer; separated/multiple NATS; multi-Master shared state/leases; cluster/routing; load balancer/failure domains and distributed recovery remain unimplemented.
 
 **Dependencies/owner:** Backend/topology decisions; identity/health/upgrade/rollback/recovery per role.
 
@@ -430,7 +430,7 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 
 **Relevant locations:** Server PR #187 `internal/deployment/topology{,_test}.go`, `cmd/euryphos-setup`, `internal/natsconfig`, Setup plans and Server/Agent issue #171 contracts. Do not start a competing topology model or expose future roles as selectable.
 
-**Following task:** After the validator is current-main and exact-head checks pass, add discovery/preflight for the supported all-in-one target only. Do not implement or expose distributed/HA execution until a complete per-role trust, install, health, upgrade, rollback and recovery path is approved.
+**Following task:** Owner-approved single-role placement design, not automatic distributed/HA implementation.
 
 ## 4.6 Performance and capacity
 
