@@ -1,6 +1,6 @@
 # Euryphos — Pending Work Queue
 
-**Status date:** 2026-12-23
+**Status date:** 2026-12-24
 
 **Purpose:** This document contains only unfinished work. It is not a progress report, implementation inventory or CI diary. Completed tasks are removed from this queue; durable evidence belongs on the owning GitHub issue/PR. The current repository snapshot and the one next action belong in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).
 
@@ -418,9 +418,9 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 
 ## 4.5 Remote component placement and HA — issue #171
 
-**Next action:** Reconcile existing draft #187 read-only topology validation with #171 and current single-node constraints before designing one independently deployable role. Keep unsupported remote/cluster/SNI/multi-Master paths unavailable in Setup; resolve the draft's WSS 443 versus SNI backend 4223 inconsistency before accepting that design.
+**Next action:** Finish the bounded, read-only topology validator in draft #187 on current `main`: verify the supported one-node profile (Master + local SQLite + co-located NATS), direct NATS-terminated Agent WSS on an assigned IPv4/TCP 443, loopback-only Master-to-NATS TLS and collision-free Master HTTPS. Ensure split roles, remote SQLite/NATS, multiple or clustered brokers, multi-Master, independent ingress, NATS routes and Layer-4 SNI/TLS-passthrough are rejected as unsupported before mutation.
 
-**Missing:** Remote SQL backend/dialect layer; separated/multiple NATS; topology-aware installer; multi-Master shared state/leases; cluster/routing; load balancer/failure domains and distributed recovery.
+**Missing:** PR #187 adds only read-only topology validation; Setup does not yet consume the schema in a selectable placement workflow or perform host discovery/execution. Remote SQL backend/dialect layer; separated/multiple NATS; multi-Master shared state/leases; cluster/routing; load balancer/failure domains and distributed recovery remain unimplemented.
 
 **Dependencies/owner:** Backend/topology decisions; identity/health/upgrade/rollback/recovery per role.
 
@@ -428,7 +428,7 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 
 **Acceptance evidence:** End-to-end install/upgrade/rollback per selectable topology. Current selectable profile remains one host with SQLite+NATS until then.
 
-**Relevant locations:** Draft #187 `internal/deployment/topology{,_test}.go` (not on main), `internal/natsconfig`, Setup plans, Server/Agent #171 contracts. See source reconciliation; do not start a competing topology model.
+**Relevant locations:** Server PR #187 `internal/deployment/topology{,_test}.go`, `cmd/euryphos-setup`, `internal/natsconfig`, Setup plans and Server/Agent issue #171 contracts. Do not start a competing topology model or expose future roles as selectable.
 
 **Following task:** Owner-approved single-role placement design, not automatic distributed/HA implementation.
 

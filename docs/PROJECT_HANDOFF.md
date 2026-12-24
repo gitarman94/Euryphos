@@ -1,6 +1,6 @@
 # Euryphos — Continuation Handoff
 
-**Snapshot:** 2026-12-23 (Server `main` at `544120dda5b5cf016e8bf466fc78edffd498f5e1`; PR #201 merged; corrective expiry-timer follow-up PR #202 open/draft at `1e1cf577acd8684a8b7fb757ca9bb83850dd0a59`; exact-head push, PR and pinned-NATS workflows all pass; independent external review remains outstanding). Read [AGENTS.md](../AGENTS.md) and the
+**Snapshot:** 2026-12-24 (Server `main` at `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`; this adds documentation-only PR #203 to product-code baseline `544120dda5b5cf016e8bf466fc78edffd498f5e1`; PR #201 merged; corrective expiry-timer follow-up PR #202 remains open/draft; independent external review remains outstanding). Read [AGENTS.md](../AGENTS.md) and the
 [Implementation Backlog](IMPLEMENTATION_BACKLOG.md) before continuing. Live
 GitHub branches, PRs, issues and exact-head checks are authoritative.
 
@@ -20,6 +20,8 @@ GitHub branches, PRs, issues and exact-head checks are authoritative.
   the original separate runtime/heartbeat patches and their structured
   validation audit, hashes and reconciliation notes.
 - Gate 0 remains **OPEN**; Gate 1 remains **BLOCKED**. The CRL source/test stack is merged, but this does not establish active-session termination, numerical freshness policy, host qualification, release approval or production readiness.
+
+- Installer orchestrator PR [#187](https://github.com/gitarman94/Euryphos/pull/187) remains a draft and is limited to a read-only topology validator. It accepts only one-node Master + local single-writer SQLite + co-located NATS, requires direct Agent WSS on the assigned IPv4/TCP 443 and native Master-to-NATS TLS on `127.0.0.1:4222`, and rejects split roles, remote storage/brokers, clusters, extra ingress, NATS routes and SNI/TLS-passthrough. It does not execute remote host operations or make any multi-node profile selectable. Exact-head validation is required before this increment can be considered complete.
 
 ## Single next action — run the current-main installer and Server alpha
 
