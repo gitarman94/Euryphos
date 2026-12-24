@@ -1,6 +1,6 @@
 # Euryphos — Pending Work Queue
 
-**Status date:** 2026-12-23
+**Status date:** 2026-12-24
 
 **Purpose:** This document contains only unfinished work. It is not a progress report, implementation inventory or CI diary. Completed tasks are removed from this queue; durable evidence belongs on the owning GitHub issue/PR. The current repository snapshot and the one next action belong in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).
 
