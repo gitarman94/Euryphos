@@ -1,18 +1,277 @@
 package deployment
-import("errors";"testing")
-func fixture()Topology{return Topology{SchemaVersion:1,DeploymentID:"d1",Profile:ProfileAllInOne,Nodes:[]Node{{ID:"n1",Hostname:"euryphos",Management:Management{Address:"192.0.2.10",Port:22,User:"admin",Auth:"ssh-agent"},Interfaces:[]NetworkInterface{{Name:"eth0",Addresses:[]string{"192.0.2.10","192.0.2.11"}}},Components:[]string{Master,SQLite,NATS}}},Storage:StorageSpec{Engine:"sqlite",NodeID:"n1",Path:"/var/lib/euryphos/db.sqlite",Filesystem:"ext4",WriterCount:1},Endpoints:[]Endpoint{{ID:"https-console",Purpose:MasterHTTPS,NodeID:"n1",Interface:"eth0",BindAddress:"192.0.2.10",Port:443,Transport:"tcp",TLS:TLSService,AdvertiseDNS:"console.example.test"},{ID:"wss-agents-a",Purpose:AgentWSS,NodeID:"n1",Interface:"eth0",BindAddress:"192.0.2.11",Port:443,Transport:"tcp",TLS:TLSService,AdvertiseDNS:"agents.example.test"},{ID:"nats-client",Purpose:MasterNATS,NodeID:"n1",Interface:"eth0",BindAddress:"192.0.2.10",Port:4222,Transport:"tcp",TLS:TLSService}}}}
-func TestExplicitMultiIPPlan(t *testing.T){if err:=fixture().Validate();err!=nil{t.Fatal(err)}}
-func TestOneIPWithLayer4SNIPassthrough(t *testing.T){p:=fixture();p.Nodes[0].Interfaces[0].Addresses=[]string{"192.0.2.10","127.0.0.1"};p.Endpoints[0].BindAddress="127.0.0.1";p.Endpoints[0].Port=8443;p.Endpoints[1].BindAddress="127.0.0.1";p.Endpoints[1].Port=4223;p.Endpoints[2].BindAddress="127.0.0.1";p.Dispatcher=&Dispatcher{NodeID:"n1",Interface:"eth0",BindAddress:"192.0.2.10",Port:443,TLS:TLSPassthrough,Routes:map[string]string{"console.example.test":"https-console","agents.example.test":"wss-agents-a"}};if err:=p.Validate();err!=nil{t.Fatal(err)};p.Dispatcher.TLS=TLSService;if err:=p.Validate();err==nil{t.Fatal("TLS-terminating dispatcher accepted")}}
-func TestRejectListenerCollisionAndWildcard(t *testing.T){p:=fixture();p.Endpoints[1].BindAddress=p.Endpoints[0].BindAddress;if !errors.Is(p.Validate(),ErrInvalidTopology){t.Fatal("collision accepted")};p=fixture();p.Endpoints[0].BindAddress="0.0.0.0";if p.Validate()==nil{t.Fatal("wildcard accepted")}}
-func TestRejectSharedAndRemoteSQLite(t *testing.T){p:=fixture();p.Storage.Shared=true;if p.Validate()==nil{t.Fatal("shared SQLite accepted")};p=fixture();p.Storage.Filesystem="nfs";if p.Validate()==nil{t.Fatal("NFS SQLite accepted")};p=fixture();p.Nodes=append(p.Nodes,Node{ID:"db2",Hostname:"db2",Management:Management{Address:"192.0.2.20",Port:22,User:"admin",Auth:"ssh-key"},Interfaces:[]NetworkInterface{{Name:"eth0",Addresses:[]string{"192.0.2.20"}}},Components:[]string{SQLite}});p.Storage.NodeID="db2";if !errors.Is(p.Validate(),ErrUnsupportedTopology){t.Fatal("remote SQLite not blocked")}}
-func TestRejectPublicNATSRouteAndUnknownComponent(t *testing.T){p:=fixture();p.Endpoints=append(p.Endpoints,Endpoint{ID:"nats-route",Purpose:NATSRoute,NodeID:"n1",Interface:"eth0",BindAddress:"192.0.2.10",Port:6222,Transport:"tcp",TLS:TLSService,Public:true});if p.Validate()==nil{t.Fatal("public route accepted")};p=fixture();p.Nodes[0].Components=append(p.Nodes[0].Components,"postgres");if p.Validate()==nil{t.Fatal("unknown component accepted")}}
-func TestRejectMultiMasterAndUnqualifiedDistributed(t *testing.T){p:=fixture();p.Nodes=append(p.Nodes,Node{ID:"n2",Hostname:"n2",Management:Management{Address:"192.0.2.12",Port:22,User:"admin",Auth:"ssh-agent"},Interfaces:[]NetworkInterface{{Name:"eth0",Addresses:[]string{"192.0.2.12"}}},Components:[]string{Master}});if p.Validate()==nil{t.Fatal("multiple Masters accepted")};p=fixture();p.Profile=ProfileDistributed;if !errors.Is(p.Validate(),ErrUnsupportedTopology){t.Fatal("distributed profile not blocked")}}
-func TestNATSClusterNeedsMultipleBrokers(t *testing.T){p:=fixture();p.Profile=ProfileMasterNATSCluster;if p.Validate()==nil{t.Fatal("single node accepted as cluster")}}
 
-func TestMultipleBrokerIngressEndpointsAreDistinctAndAllowed(t *testing.T) {
- p:=fixture()
- p.Profile=ProfileMasterNATSCluster
- p.Nodes=append(p.Nodes,Node{ID:"n2",Hostname:"broker-2",Management:Management{Address:"192.0.2.20",Port:22,User:"admin",Auth:"ssh-agent"},Interfaces:[]NetworkInterface{{Name:"eth0",Addresses:[]string{"192.0.2.20"}}},Components:[]string{NATS}})
- p.Endpoints=append(p.Endpoints,Endpoint{ID:"wss-agents-b",Purpose:AgentWSS,NodeID:"n2",Interface:"eth0",BindAddress:"192.0.2.20",Port:443,Transport:"tcp",TLS:TLSService,AdvertiseDNS:"agents-b.example.test"})
- if err:=p.Validate();err!=nil{t.Fatalf("multi-broker ingress plan rejected: %v",err)}
+import (
+	"errors"
+	"testing"
+)
+
+func fixture() Topology {
+	return Topology{
+		SchemaVersion: SchemaVersion,
+		DeploymentID:  "d1",
+		Profile:       ProfileAllInOne,
+		Nodes: []Node{
+			{
+				ID:       "n1",
+				Hostname: "euryphos",
+				Management: Management{
+					Address: "192.0.2.10",
+					Port:    22,
+					User:    "admin",
+					Auth:    "ssh-agent",
+				},
+				Interfaces: []NetworkInterface{
+					{Name: "eth0", Addresses: []string{"192.0.2.10"}},
+					{Name: "lo", Addresses: []string{"127.0.0.1"}},
+				},
+				Components: []string{Master, SQLite, NATS},
+			},
+		},
+		Storage: StorageSpec{
+			Engine:      "sqlite",
+			NodeID:      "n1",
+			Path:        "/var/lib/euryphos/db.sqlite",
+			Filesystem:  "ext4",
+			WriterCount: 1,
+		},
+		Endpoints: []Endpoint{
+			{
+				ID:           "https-console",
+				Purpose:      MasterHTTPS,
+				NodeID:       "n1",
+				Interface:    "eth0",
+				BindAddress:  "192.0.2.10",
+				Port:         8443,
+				Transport:    "tcp",
+				TLS:          TLSService,
+				AdvertiseDNS: "console.example.test",
+			},
+			{
+				ID:           "wss-agents",
+				Purpose:      AgentWSS,
+				NodeID:       "n1",
+				Interface:    "eth0",
+				BindAddress:  "192.0.2.10",
+				Port:         443,
+				Transport:   "tcp",
+				TLS:         TLSService,
+				AdvertiseDNS: "agents.example.test",
+			},
+			{
+				ID:          "nats-client",
+				Purpose:     MasterNATS,
+				NodeID:      "n1",
+				Interface:   "lo",
+				BindAddress: "127.0.0.1",
+				Port:        4222,
+				Transport:  "tcp",
+				TLS:        TLSService,
+			},
+		},
+	}
+}
+
+func requireErrorKind(t *testing.T, err, target error) {
+	t.Helper()
+	if !errors.Is(err, target) {
+		t.Fatalf("expected error %v, got %v", target, err)
+	}
+}
+
+func TestAcceptsSingleNICAllInOneProfile(t *testing.T) {
+	if err := fixture().Validate(); err != nil {
+		t.Fatalf("single-node all-in-one plan rejected: %v", err)
+	}
+}
+
+func TestAcceptsDistinctIngressAndConsoleAddressesOnTwoNICs(t *testing.T) {
+	plan := fixture()
+	plan.Nodes[0].Interfaces = append(plan.Nodes[0].Interfaces, NetworkInterface{
+		Name:      "eth1",
+		Addresses: []string{"198.51.100.10"},
+	})
+	plan.Endpoints[0].BindAddress = "198.51.100.10"
+	plan.Endpoints[0].Interface = "eth1"
+	if err := plan.Validate(); err != nil {
+		t.Fatalf("two-interface all-in-one plan rejected: %v", err)
+	}
+}
+
+func TestRejectsListenerCollisionAndWildcard(t *testing.T) {
+	plan := fixture()
+	plan.Endpoints[0].Port = 443
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+
+	plan = fixture()
+	plan.Endpoints[1].BindAddress = "0.0.0.0"
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+}
+
+func TestRejectsUnassignedEndpointAddress(t *testing.T) {
+	plan := fixture()
+	plan.Endpoints[1].BindAddress = "192.0.2.99"
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+}
+
+func TestRejectsExposedMasterNATSListener(t *testing.T) {
+	plan := fixture()
+	plan.Endpoints[2].Interface = "eth0"
+	plan.Endpoints[2].BindAddress = "192.0.2.10"
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+}
+
+func TestRejectsNonLoopbackMasterNATSPort(t *testing.T) {
+	plan := fixture()
+	plan.Endpoints[2].Port = 4223
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+}
+
+func TestRejectsSharedOrNetworkFilesystemStorage(t *testing.T) {
+	plan := fixture()
+	plan.Storage.Shared = true
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+
+	for _, filesystem := range []string{"nfs", "smb", "cifs"} {
+		plan = fixture()
+		plan.Storage.Filesystem = filesystem
+		requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+	}
+}
+
+func TestRejectsRemoteSQLiteAPI(t *testing.T) {
+	plan := fixture()
+	plan.Storage.RemoteAPI = true
+	requireErrorKind(t, plan.Validate(), ErrUnsupportedTopology)
+}
+
+func TestRejectsUnsafeSQLitePaths(t *testing.T) {
+	for _, databasePath := range []string{"relative/db.sqlite", "/", "/var/lib/../etc/db.sqlite"} {
+		plan := fixture()
+		plan.Storage.Path = databasePath
+		requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+	}
+}
+
+func TestRejectsUnsupportedDeploymentProfiles(t *testing.T) {
+	for _, profile := range []string{
+		ProfileMasterRemoteNATS,
+		ProfileMasterNATSCluster,
+		ProfileDistributed,
+	} {
+		plan := fixture()
+		plan.Profile = profile
+		requireErrorKind(t, plan.Validate(), ErrUnsupportedTopology)
+	}
+}
+
+func TestRejectsSplitNodePlacement(t *testing.T) {
+	plan := fixture()
+	plan.Nodes = append(plan.Nodes, Node{
+		ID:          "n2",
+		Hostname:    "broker-2",
+		Management:  Management{Address: "192.0.2.20", Port: 22, User: "admin", Auth: "ssh-key"},
+		Interfaces:  []NetworkInterface{{Name: "eth0", Addresses: []string{"192.0.2.20"}}},
+		Components:  []string{NATS},
+	})
+	requireErrorKind(t, plan.Validate(), ErrUnsupportedTopology)
+}
+
+func TestRejectsRemoteSQLitePlacement(t *testing.T) {
+	plan := fixture()
+	plan.Nodes[0].Components = []string{Master, NATS}
+	plan.Nodes = append(plan.Nodes, Node{
+		ID:          "db2",
+		Hostname:    "database-2",
+		Management:  Management{Address: "192.0.2.20", Port: 22, User: "admin", Auth: "ssh-key"},
+		Interfaces:  []NetworkInterface{{Name: "eth0", Addresses: []string{"192.0.2.20"}}},
+		Components:  []string{SQLite},
+	})
+	plan.Storage.NodeID = "db2"
+	requireErrorKind(t, plan.Validate(), ErrUnsupportedTopology)
+}
+
+func TestRejectsSeparateIngressAndSNIPaths(t *testing.T) {
+	plan := fixture()
+	plan.Nodes[0].Components = append(plan.Nodes[0].Components, Ingress)
+	requireErrorKind(t, plan.Validate(), ErrUnsupportedTopology)
+
+	plan = fixture()
+	plan.Dispatcher = &Dispatcher{
+		NodeID:      "n1",
+		Interface:   "eth0",
+		BindAddress: "192.0.2.10",
+		Port:        443,
+		Routes: map[string]string{
+			"console.example.test": "https-console",
+			"agents.example.test":  "wss-agents",
+		},
+		TLS: TLSPassthrough,
+	}
+	requireErrorKind(t, plan.Validate(), ErrUnsupportedTopology)
+}
+
+func TestRejectsNATSClusterRoute(t *testing.T) {
+	plan := fixture()
+	plan.Endpoints = append(plan.Endpoints, Endpoint{
+		ID:          "nats-route",
+		Purpose:     NATSRoute,
+		NodeID:      "n1",
+		Interface:   "eth0",
+		BindAddress: "192.0.2.10",
+		Port:        6222,
+		Transport:   "tcp",
+		TLS:         TLSService,
+	})
+	requireErrorKind(t, plan.Validate(), ErrUnsupportedTopology)
+}
+
+func TestRejectsDuplicateEndpointPurpose(t *testing.T) {
+	plan := fixture()
+	duplicate := plan.Endpoints[1]
+	duplicate.ID = "wss-agents-duplicate"
+	plan.Endpoints = append(plan.Endpoints, duplicate)
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+}
+
+func TestRejectsDuplicateInterfaceAddress(t *testing.T) {
+	plan := fixture()
+	plan.Nodes[0].Interfaces = append(plan.Nodes[0].Interfaces, NetworkInterface{
+		Name:      "eth1",
+		Addresses: []string{"192.0.2.10"},
+	})
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+}
+
+func TestRejectsMalformedManagementAndDNSNames(t *testing.T) {
+	plan := fixture()
+	plan.Nodes[0].Management.Address = "bad host"
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+
+	for _, dnsName := range []string{
+		".example.test",
+		"agents..example.test",
+		"agents_.example.test",
+		"-agents.example.test",
+		"agents.example.test.",
+	} {
+		plan = fixture()
+		plan.Endpoints[1].AdvertiseDNS = dnsName
+		requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+	}
+}
+
+func TestRejectsInvalidInterfaceAndNodeNames(t *testing.T) {
+	plan := fixture()
+	plan.Nodes[0].Interfaces[0].Name = "interface-name-too-long"
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+
+	plan = fixture()
+	plan.Nodes[0].Hostname = "bad hostname"
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+}
+
+func TestRejectsUnknownComponents(t *testing.T) {
+	plan := fixture()
+	plan.Nodes[0].Components = append(plan.Nodes[0].Components, "postgres")
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
 }
