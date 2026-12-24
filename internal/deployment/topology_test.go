@@ -307,3 +307,25 @@ func TestRejectsNetworkFilesystemVariants(t *testing.T) {
 		requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
 	}
 }
+ 
+func TestRejectsIPLiteralAsDNSIdentity(t *testing.T) {
+	plan := fixture()
+	plan.Endpoints[1].AdvertiseDNS = "192.0.2.10"
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+
+	plan = fixture()
+	plan.Endpoints[0].AdvertiseDNS = "198.51.100.10"
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+
+	plan = fixture()
+	plan.Nodes[0].Hostname = "198.51.100.10"
+	requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+}
+
+func TestRejectsDotOnlyIdentifiers(t *testing.T) {
+	for _, identifier := range []string{".", ".."} {
+		plan := fixture()
+		plan.DeploymentID = identifier
+		requireErrorKind(t, plan.Validate(), ErrInvalidTopology)
+	}
+}

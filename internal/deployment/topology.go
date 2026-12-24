@@ -303,7 +303,7 @@ func hasComponent(node Node, component string) bool {
 }
 
 func validID(value string) bool {
-	if value == "" || len(value) > 64 {
+	if value == "" || value == "." || value == ".." || len(value) > 64 {
 		return false
 	}
 	for _, character := range value {
@@ -361,7 +361,7 @@ func validHost(value string) bool {
 }
 
 func validHostname(value string) bool {
-	if value == "" || len(value) > 253 {
+	if value == "" || len(value) > 253 || net.ParseIP(value) != nil {
 		return false
 	}
 	for _, label := range strings.Split(value, ".") {
