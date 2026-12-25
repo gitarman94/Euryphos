@@ -184,6 +184,117 @@ func TestMasterAuthorizationUsesDedicatedMasterAuthenticator(t *testing.T) {
 	}
 }
 
+func TestControlAuthorizationUsesDedicatedSystemAccountAndLeastPrivilege(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	serverPublic, err := server.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var controlCalled, masterCalled, deviceCalled bool
+	var registered CertificateSession
+	authorizer, err := New(Config{
+		Issuer: issuer,
+		ExpectedServerID: serverPublic,
+		BootstrapAuthenticator: func(context.Context, string) error {
+			t.Fatal("broker-control authorization must not invoke bootstrap authentication")
+			return nil
+		},
+		DeviceAuthenticator: func(context.Context, []*x509.Certificate) (string, error) {
+			deviceCalled = true
+			return "", errors.New("broker-control certificate is not a device identity")
+		},
+		MasterAuthenticator: func(context.Context, []*x509.Certificate) error {
+			masterCalled = true
+			return errors.New("broker-control certificate is not the Master identity")
+		},
+		ControlAuthenticator: func(_ context.Context, chain []*x509.Certificate) error {
+			controlCalled = true
+			if len(chain) < 2 || !HasNATSControlServiceIdentity(chain[0]) {
+				t.Fatal("control authenticator did not receive the TLS-verified nats-control certificate")
+			}
+			return nil
+		},
+		OnCertificateAuthorized: func(_ context.Context, session CertificateSession) error {
+			registered = session
+			return nil
+		},
+		JWTLifetime: 10 * time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ConnectOptions.Username = ""
+		request.ConnectOptions.Password = ""
+		request.ClientInformation.User = ""
+		request.ClientInformation.Name = "Euryphos NATS broker-control client"
+		request.ConnectOptions.Name = "Euryphos NATS broker-control client"
+		request.TLS = testVerifiedControlChain(t)
+	})
+	response, claims := decodeTestResponse(t, responseToken)
+	if response.Error != "" || claims == nil || !controlCalled || masterCalled || deviceCalled {
+		t.Fatalf("broker-control authorization failed: error=%q claims=%v control=%t master=%t device=%t",
+			response.Error, claims != nil, controlCalled, masterCalled, deviceCalled)
+	}
+	if claims.Audience != BrokerControlAccount {
+		t.Fatalf("broker-control JWT audience=%q, want %q", claims.Audience, BrokerControlAccount)
+	}
+	if !equalStrings(claims.Permissions.Pub.Allow, jwt.StringList{"$SYS.REQ.SERVER.*.KICK"}) ||
+		!equalStrings(claims.Permissions.Sub.Allow, jwt.StringList{"_INBOX.>"}) {
+		t.Fatalf("broker-control permissions exceed the KICK request/reply scope: pub=%v sub=%v",
+			claims.Permissions.Pub.Allow, claims.Permissions.Sub.Allow)
+	}
+	if registered.IdentityType != CertificateIdentityControl ||
+		registered.IdentityID != "spiffe://euryphos/deployment-01/master-01/nats-control" {
+		t.Fatalf("registered session did not retain the exact broker-control identity: %+v", registered)
+	}
+}
+
+func TestRevokedNATSControlCertificateIsDeniedWithoutFallback(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	serverPublic, err := server.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var masterCalled, deviceCalled bool
+	authorizer, err := New(Config{
+		Issuer: issuer,
+		ExpectedServerID: serverPublic,
+		BootstrapAuthenticator: func(context.Context, string) error { return errors.New("not bootstrap") },
+		DeviceAuthenticator: func(context.Context, []*x509.Certificate) (string, error) {
+			deviceCalled = true
+			return testDeviceID, nil
+		},
+		MasterAuthenticator: func(context.Context, []*x509.Certificate) error {
+			masterCalled = true
+			return nil
+		},
+		ControlAuthenticator: func(context.Context, []*x509.Certificate) error {
+			return errors.New("broker-control certificate revoked by current CRL")
+		},
+		OnCertificateAuthorized: func(context.Context, CertificateSession) error { return nil },
+		JWTLifetime: 10 * time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ConnectOptions.Username = ""
+		request.ConnectOptions.Password = ""
+		request.ClientInformation.User = ""
+		request.ClientInformation.Name = "Euryphos NATS broker-control client"
+		request.ConnectOptions.Name = "Euryphos NATS broker-control client"
+		request.TLS = testVerifiedControlChain(t)
+	})
+	response, claims := decodeTestResponse(t, responseToken)
+	if response.Error == "" || claims != nil {
+		t.Fatal("revoked broker-control certificate received a NATS user JWT")
+	}
+	if masterCalled || deviceCalled {
+		t.Fatalf("revoked broker-control certificate fell through to another identity path: master=%t device=%t", masterCalled, deviceCalled)
+	}
+}
+
 func TestMasterHealthProbeOnlyCannotAuthorizeOperationalSubjects(t *testing.T) {
 	issuer, server, user, issuerPublic := testKeys(t)
 	var masterCalled bool
@@ -646,6 +757,14 @@ func testVerifiedChainWithLeafExpiry(t *testing.T, leafNotAfter time.Time) *jwt.
 }
 
 func testVerifiedMasterChain(t *testing.T) *jwt.ClientTLS {
+	return testVerifiedServiceChain(t, "master")
+}
+
+func testVerifiedControlChain(t *testing.T) *jwt.ClientTLS {
+	return testVerifiedServiceChain(t, "nats-control")
+}
+
+func testVerifiedServiceChain(t *testing.T, service string) *jwt.ClientTLS {
 	t.Helper()
 	now := time.Now().UTC()
 	rootPublic, rootKey, err := ed25519.GenerateKey(rand.Reader)
@@ -673,13 +792,13 @@ func testVerifiedMasterChain(t *testing.T) *jwt.ClientTLS {
 	if err != nil {
 		t.Fatal(err)
 	}
-	uri, err := urlParse("spiffe://euryphos/deployment-01/master-01/master")
+	uri, err := urlParse("spiffe://euryphos/deployment-01/master-01/" + service)
 	if err != nil {
 		t.Fatal(err)
 	}
 	leafTemplate := &x509.Certificate{
 		SerialNumber: big.NewInt(12),
-		Subject: pkix.Name{CommonName: "Euryphos master internal_service_client"},
+		Subject: pkix.Name{CommonName: "Euryphos " + service + " internal_service_client"},
 		NotBefore: now.Add(-time.Minute),
 		NotAfter: now.Add(30 * time.Minute),
 		BasicConstraintsValid: true,
