@@ -30,6 +30,8 @@ const (
 	natsCRLReconcileInterval = 2 * time.Second
 	natsCRLSessionKickBatch  = 256
 	natsCRLKickTimeout       = 2 * time.Second
+	// Keep an auth-callout record briefly while NATS completes client registration.
+	natsCRLClientRegistrationGrace = 10 * time.Second
 )
 
 var errNATSClientNotYetRegistered = errors.New("NATS client connection is not active yet")
@@ -39,6 +41,7 @@ type registeredNATSRevocationSession struct {
 	ConnectionID            uint64
 	IssuerFingerprintSHA256 string
 	CertificateSerialHex    string
+	AuthenticatedAtUnix      int64
 }
 
 type natsKickClientRequest struct {
@@ -248,7 +251,7 @@ func (s *Server) reconcileNATSRevokedSessions(ctx context.Context) error {
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(serials)), ",")
 	query := `SELECT broker_server_id, connection_id,
-		issuer_fingerprint_sha256, certificate_serial_hex
+		issuer_fingerprint_sha256, certificate_serial_hex, authenticated_at_unix
 		FROM nats_authenticated_sessions
 		WHERE issuer_fingerprint_sha256=? AND user_jwt_expires_unix > ?
 		AND certificate_serial_hex IN (` + placeholders + `)
@@ -267,7 +270,7 @@ func (s *Server) reconcileNATSRevokedSessions(ctx context.Context) error {
 	for rows.Next() {
 		var session registeredNATSRevocationSession
 		var connectionID string
-		if err := rows.Scan(&session.BrokerServerID, &connectionID, &session.IssuerFingerprintSHA256, &session.CertificateSerialHex); err != nil {
+		if err := rows.Scan(&session.BrokerServerID, &connectionID, &session.IssuerFingerprintSHA256, &session.CertificateSerialHex, &session.AuthenticatedAtUnix); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("read registered NATS revocation session: %w", err)
 		}
@@ -295,10 +298,15 @@ func (s *Server) reconcileNATSRevokedSessions(ctx context.Context) error {
 		}
 		if err := kickNATSAuthenticatedSession(ctx, s.natsControlConn, session); err != nil {
 			if errors.Is(err, errNATSClientNotYetRegistered) {
-				// Auth-callout registration precedes the broker's insertion of
-				// the new client into its active CID map. Retain the record and
-				// retry on the next CRL/watch reconciliation rather than deleting
-				// a session whose TLS handshake is still completing.
+				// A new auth-callout can precede the broker's client-map insertion.
+				// After the bounded grace, 404 means the client is gone; delete the
+				// stale row so it cannot starve later KICK candidates.
+				if shouldRetryNATSClientNotYetRegistered(session.AuthenticatedAtUnix, s.serverNowUTC()) {
+					continue
+				}
+				if deleteErr := deleteNATSAuthenticatedSession(ctx, s.db, session.BrokerServerID, session.ConnectionID); deleteErr != nil {
+					reconciliationErrors = append(reconciliationErrors, fmt.Errorf("delete stale NATS session after broker confirmed it is absent: %w", deleteErr))
+				}
 				continue
 			}
 			reconciliationErrors = append(reconciliationErrors, err)
@@ -309,6 +317,13 @@ func (s *Server) reconcileNATSRevokedSessions(ctx context.Context) error {
 		}
 	}
 	return errors.Join(reconciliationErrors...)
+}
+
+func shouldRetryNATSClientNotYetRegistered(authenticatedAtUnix int64, now time.Time) bool {
+	if authenticatedAtUnix <= 0 || now.IsZero() {
+		return true
+	}
+	return now.UTC().Unix()-authenticatedAtUnix < int64(natsCRLClientRegistrationGrace/time.Second)
 }
 
 func kickNATSAuthenticatedSession(ctx context.Context, connection *nats.Conn, session registeredNATSRevocationSession) error {
