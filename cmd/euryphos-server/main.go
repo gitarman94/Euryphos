@@ -1497,7 +1497,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			broker_server_id TEXT NOT NULL,
 			connection_id TEXT NOT NULL CHECK(length(connection_id) BETWEEN 1 AND 20 AND connection_id NOT GLOB '*[^0-9]*'),
 			client_name TEXT NOT NULL,
-			identity_type TEXT NOT NULL CHECK(identity_type IN ('device','master')),
+			identity_type TEXT NOT NULL CHECK(identity_type IN ('device','master','control')),
 			identity_id TEXT NOT NULL,
 			certificate_fingerprint_sha256 TEXT NOT NULL CHECK(length(certificate_fingerprint_sha256)=64 AND certificate_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'),
 			issuer_fingerprint_sha256 TEXT NOT NULL CHECK(length(issuer_fingerprint_sha256)=64 AND issuer_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'),
@@ -1714,7 +1714,75 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
+	if err := migrateNATSControlSessionIdentity(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version) VALUES (35)`); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// migrateNATSControlSessionIdentity expands the protected session registry's
+// identity CHECK constraint without discarding existing Agent or Master rows.
+func migrateNATSControlSessionIdentity(ctx context.Context, tx *sql.Tx) error {
+	if ctx == nil || tx == nil {
+		return errors.New("NATS session identity migration requires a transaction and context")
+	}
+	var createSQL string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT sql FROM sqlite_master WHERE type='table' AND name='nats_authenticated_sessions'`,
+	).Scan(&createSQL); err != nil {
+		return fmt.Errorf("read NATS session registry schema for control identity migration: %w", err)
+	}
+	normalized := strings.Join(strings.Fields(strings.ToLower(createSQL)), " ")
+	if strings.Contains(normalized, "'control'") {
+		return nil
+	}
+	if !strings.Contains(normalized, "check(identity_type in ('device','master'))") {
+		return errors.New("NATS session registry has an unrecognized identity_type constraint; refusing an unsafe schema rebuild")
+	}
+	statements := []string{
+		`DROP TABLE IF EXISTS nats_authenticated_sessions_new`,
+		`CREATE TABLE nats_authenticated_sessions_new (
+			broker_server_id TEXT NOT NULL,
+			connection_id TEXT NOT NULL CHECK(length(connection_id) BETWEEN 1 AND 20 AND connection_id NOT GLOB '*[^0-9]*'),
+			client_name TEXT NOT NULL,
+			identity_type TEXT NOT NULL CHECK(identity_type IN ('device','master','control')),
+			identity_id TEXT NOT NULL,
+			certificate_fingerprint_sha256 TEXT NOT NULL CHECK(length(certificate_fingerprint_sha256)=64 AND certificate_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'),
+			issuer_fingerprint_sha256 TEXT NOT NULL CHECK(length(issuer_fingerprint_sha256)=64 AND issuer_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'),
+			certificate_serial_hex TEXT NOT NULL CHECK(length(certificate_serial_hex) BETWEEN 1 AND 512 AND certificate_serial_hex NOT GLOB '*[^0-9a-f]*'),
+			certificate_not_after_unix INTEGER NOT NULL,
+			user_jwt_expires_unix INTEGER NOT NULL,
+			authenticated_at_unix INTEGER NOT NULL,
+			session_tag TEXT NOT NULL,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY(broker_server_id, connection_id),
+			CHECK(user_jwt_expires_unix < certificate_not_after_unix)
+		) WITHOUT ROWID`,
+		`INSERT INTO nats_authenticated_sessions_new (
+			broker_server_id, connection_id, client_name, identity_type, identity_id,
+			certificate_fingerprint_sha256, issuer_fingerprint_sha256, certificate_serial_hex,
+			certificate_not_after_unix, user_jwt_expires_unix, authenticated_at_unix, session_tag, created_at
+		)
+		SELECT broker_server_id, connection_id, client_name, identity_type, identity_id,
+			certificate_fingerprint_sha256, issuer_fingerprint_sha256, certificate_serial_hex,
+			certificate_not_after_unix, user_jwt_expires_unix, authenticated_at_unix, session_tag, created_at
+		FROM nats_authenticated_sessions`,
+		`DROP TABLE nats_authenticated_sessions`,
+		`ALTER TABLE nats_authenticated_sessions_new RENAME TO nats_authenticated_sessions`,
+		`CREATE INDEX idx_nats_authenticated_sessions_certificate
+			ON nats_authenticated_sessions(issuer_fingerprint_sha256, certificate_serial_hex, user_jwt_expires_unix)`,
+		`CREATE INDEX idx_nats_authenticated_sessions_expiry
+			ON nats_authenticated_sessions(user_jwt_expires_unix)`,
+	}
+	for _, statement := range statements {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("upgrade NATS session registry for broker-control identities: %w", err)
+		}
+	}
+	return nil
 }
 
 // ensureDeviceColumn ensures a device table column exists.
