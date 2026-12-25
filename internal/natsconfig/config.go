@@ -355,7 +355,6 @@ func renderWithWSSListenAddressAndControl(deploymentID, nodeID, websocketListenA
 		return nil, fmt.Errorf("invalid NATS Agent WSS listen address: %w", err)
 	}
 	authUser := "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats-auth"
-	controlUser := "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats-control"
 	if includeBrokerControl {
 		controlIdentity := pki.Identity{
 			Purpose: pki.PurposeInternalServiceClient,
@@ -416,17 +415,9 @@ func renderWithWSSListenAddressAndControl(deploymentID, nodeID, websocketListenA
 	b.WriteString("    ]\n")
 	b.WriteString("  }\n")
 	if includeBrokerControl {
-		b.WriteString("  " + brokerControlAccount + ": {\n")
-		b.WriteString("    users: [\n")
-		b.WriteString("      {\n")
-		fmt.Fprintf(&b, "        user: %s\n", strconv.Quote(controlUser))
-		b.WriteString("        permissions: {\n")
-		b.WriteString("          publish: { allow: [\"$SYS.REQ.SERVER.*.KICK\"] }\n")
-		b.WriteString("          subscribe: { allow: [\"_INBOX.>\"] }\n")
-		b.WriteString("        }\n")
-		b.WriteString("      }\n")
-		b.WriteString("    ]\n")
-		b.WriteString("  }\n")
+		// The account must exist for auth-callout JWT placement, but must not
+		// define a static user: nats-control must pass through CRL validation.
+		fmt.Fprintf(&b, "  %s: {}\n", brokerControlAccount)
 	}
 	b.WriteString("}\n")
 	b.WriteString("authorization {\n")
@@ -434,10 +425,9 @@ func renderWithWSSListenAddressAndControl(deploymentID, nodeID, websocketListenA
 	b.WriteString("  auth_callout {\n")
 	fmt.Fprintf(&b, "    account: %s\n", strconv.Quote(authCalloutAccount))
 	fmt.Fprintf(&b, "    issuer: %s\n", strconv.Quote(authIssuerPublicKey))
+	b.WriteString("    auth_users: [" + strconv.Quote(authUser) + "]\n")
 	if includeBrokerControl {
-		b.WriteString("    auth_users: [" + strconv.Quote(authUser) + ", " + strconv.Quote(controlUser) + "]\n")
-	} else {
-		b.WriteString("    auth_users: [" + strconv.Quote(authUser) + "]\n")
+		b.WriteString("    allowed_accounts: [" + strconv.Quote(brokerControlAccount) + "]\n")
 	}
 	fmt.Fprintf(&b, "    xkey: %s\n", strconv.Quote(authXKeyPublicKey))
 	b.WriteString("  }\n")
