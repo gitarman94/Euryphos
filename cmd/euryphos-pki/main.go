@@ -1148,7 +1148,7 @@ func runConfigureNATS(args []string) error {
 		"websocket_authentication": "mutual_tls_uri_san_mapping",
 		"authentication": "mutual_tls_uri_san_mapping",
 		"broker_control_identity": "spiffe://euryphos/" + identity.DeploymentID + "/" + identity.NodeID + "/nats-control",
-		"broker_control_permissions": []string{"$SYS.REQ.SERVER.*.KICK"},
+		"broker_control_permissions": []string{"$SYS.REQ.SERVER.<current-server-id>.KICK"},
 		"allowed_subjects": []string{natsconfig.HealthProbeSubject},
 		"service_started": false,
 	})
