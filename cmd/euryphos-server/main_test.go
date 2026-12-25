@@ -3675,3 +3675,109 @@ func TestAgentJobHTTPRoutesRemoved(t *testing.T) {
 	}
 }
 
+func TestMigrateNATSControlIdentityPreservesExistingSessions(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "legacy-nats-sessions.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+
+	legacySchema := []string{
+		`CREATE TABLE schema_migrations (
+			version INTEGER PRIMARY KEY,
+			applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE nats_authenticated_sessions (
+			broker_server_id TEXT NOT NULL,
+			connection_id TEXT NOT NULL CHECK(length(connection_id) BETWEEN 1 AND 20 AND connection_id NOT GLOB '*[^0-9]*'),
+			client_name TEXT NOT NULL,
+			identity_type TEXT NOT NULL CHECK(identity_type IN ('device','master')),
+			identity_id TEXT NOT NULL,
+			certificate_fingerprint_sha256 TEXT NOT NULL CHECK(length(certificate_fingerprint_sha256)=64 AND certificate_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'),
+			issuer_fingerprint_sha256 TEXT NOT NULL CHECK(length(issuer_fingerprint_sha256)=64 AND issuer_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'),
+			certificate_serial_hex TEXT NOT NULL CHECK(length(certificate_serial_hex) BETWEEN 1 AND 512 AND certificate_serial_hex NOT GLOB '*[^0-9a-f]*'),
+			certificate_not_after_unix INTEGER NOT NULL,
+			user_jwt_expires_unix INTEGER NOT NULL,
+			authenticated_at_unix INTEGER NOT NULL,
+			session_tag TEXT NOT NULL,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY(broker_server_id, connection_id),
+			CHECK(user_jwt_expires_unix < certificate_not_after_unix)
+		) WITHOUT ROWID`,
+	}
+	for _, statement := range legacySchema {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("create legacy NATS session schema: %v", err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO nats_authenticated_sessions (
+		broker_server_id, connection_id, client_name, identity_type, identity_id,
+		certificate_fingerprint_sha256, issuer_fingerprint_sha256, certificate_serial_hex,
+		certificate_not_after_unix, user_jwt_expires_unix, authenticated_at_unix, session_tag
+	) VALUES ('broker-generation-1','1','legacy-device','device','device-001',?,?, 'a', 2000, 1999, 1000, 'legacy-session-tag')`,
+		strings.Repeat("a", 64), strings.Repeat("b", 64)); err != nil {
+		t.Fatalf("seed legacy NATS session before migration: %v", err)
+	}
+
+	if err := migrate(ctx, db); err != nil {
+		t.Fatalf("upgrade legacy NATS session identity constraint: %v", err)
+	}
+	var preservedType, preservedID string
+	if err := db.QueryRowContext(ctx,
+		"SELECT identity_type, identity_id FROM nats_authenticated_sessions WHERE broker_server_id=? AND connection_id=?",
+		"broker-generation-1", "1",
+	).Scan(&preservedType, &preservedID); err != nil {
+		t.Fatalf("read pre-existing session after schema migration: %v", err)
+	}
+	if preservedType != "device" || preservedID != "device-001" {
+		t.Fatalf("legacy session changed during migration: identity_type=%q identity_id=%q", preservedType, preservedID)
+	}
+
+	if _, err := db.ExecContext(ctx, `INSERT INTO nats_authenticated_sessions (
+		broker_server_id, connection_id, client_name, identity_type, identity_id,
+		certificate_fingerprint_sha256, issuer_fingerprint_sha256, certificate_serial_hex,
+		certificate_not_after_unix, user_jwt_expires_unix, authenticated_at_unix, session_tag
+	) VALUES ('broker-generation-1','2','broker-control','control',
+		'spiffe://euryphos/deployment-01/master-01/nats-control',?,?, 'b', 2000, 1999, 1001, 'control-session-tag')`,
+		strings.Repeat("c", 64), strings.Repeat("d", 64)); err != nil {
+		t.Fatalf("insert broker-control session after schema migration: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO nats_authenticated_sessions (
+		broker_server_id, connection_id, client_name, identity_type, identity_id,
+		certificate_fingerprint_sha256, issuer_fingerprint_sha256, certificate_serial_hex,
+		certificate_not_after_unix, user_jwt_expires_unix, authenticated_at_unix, session_tag
+	) VALUES ('broker-generation-1','3','unexpected','auth','unexpected',?,?, 'c', 2000, 1999, 1002, 'unexpected-session-tag')`,
+		strings.Repeat("e", 64), strings.Repeat("f", 64)); err == nil {
+		t.Fatal("migration accepted an unsupported NATS session identity type")
+	}
+	for _, index := range []string{
+		"idx_nats_authenticated_sessions_certificate",
+		"idx_nats_authenticated_sessions_expiry",
+	} {
+		var count int
+		if err := db.QueryRowContext(ctx,
+			"SELECT count(*) FROM sqlite_master WHERE type='index' AND name=?", index,
+		).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("expected rebuilt session index %q (count=%d, err=%v)", index, count, err)
+		}
+	}
+	var migrationCount int
+	if err := db.QueryRowContext(ctx,
+		"SELECT count(*) FROM schema_migrations WHERE version=35",
+	).Scan(&migrationCount); err != nil || migrationCount != 1 {
+		t.Fatalf("NATS control identity schema version count=%d, err=%v", migrationCount, err)
+	}
+
+	if err := migrate(ctx, db); err != nil {
+		t.Fatalf("repeat NATS control identity migration: %v", err)
+	}
+	var sessionCount int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM nats_authenticated_sessions").Scan(&sessionCount); err != nil {
+		t.Fatal(err)
+	}
+	if sessionCount != 2 {
+		t.Fatalf("repeat migration changed session rows: got %d, want 2", sessionCount)
+	}
+}
+

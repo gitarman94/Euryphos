@@ -283,6 +283,7 @@ func TestIdentityRejectsUnsafeNamesAndUnsupportedRoles(t *testing.T) {
 		{Purpose: PurposeBrowserHTTPS, Service: "master", DNSNames: []string{"console.example.test"}, NodeID: "node-a"},
 		{Purpose: PurposeInternalServiceServer, Service: "unknown", DeploymentID: "d1", NodeID: "n1", DNSNames: []string{"service.example.test"}},
 		{Purpose: PurposeInternalServiceClient, Service: "nats", DeploymentID: "../bad", NodeID: "n1"},
+		{Purpose: PurposeInternalServiceServer, Service: "nats-control", DeploymentID: "d1", NodeID: "n1", DNSNames: []string{"control.example.test"}},
 		{Purpose: PurposeEndpointDevice, Service: "agent", NodeID: "device-a", DNSNames: []string{"device.example.test"}},
 	}
 	for index, identity := range tests {

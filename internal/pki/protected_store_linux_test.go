@@ -301,7 +301,11 @@ func TestProtectedStoreKeepsInternalServiceIdentitiesInSeparateSlots(t *testing.
 		Purpose: PurposeInternalServiceClient, Service: "nats-auth",
 		DeploymentID: "deployment-01", NodeID: "master-01",
 	}
-	for _, identity := range []Identity{masterClient, agentServer, natsServer, natsClient, natsAuthClient} {
+	natsControlClient := Identity{
+		Purpose: PurposeInternalServiceClient, Service: "nats-control",
+		DeploymentID: "deployment-01", NodeID: "master-01",
+	}
+	for _, identity := range []Identity{masterClient, agentServer, natsServer, natsClient, natsAuthClient, natsControlClient} {
 		request, err := GenerateServiceCSR(identity)
 		if err != nil {
 			t.Fatalf("generate %s/%s CSR: %v", identity.Service, identity.Purpose, err)
@@ -400,6 +404,7 @@ func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
 	natsServer := Identity{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "d1", NodeID: "m1", DNSNames: []string{"nats.example.test"}}
 	natsClient := Identity{Purpose: PurposeInternalServiceClient, Service: "nats", DeploymentID: "d1", NodeID: "m1"}
 	natsAuthClient := Identity{Purpose: PurposeInternalServiceClient, Service: "nats-auth", DeploymentID: "d1", NodeID: "m1"}
+	natsControlClient := Identity{Purpose: PurposeInternalServiceClient, Service: "nats-control", DeploymentID: "d1", NodeID: "m1"}
 	for _, test := range []struct {
 		identity Identity
 		want     uint32
@@ -409,6 +414,7 @@ func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
 		{natsServer, natsGID},
 		{natsClient, natsGID},
 		{natsAuthClient, masterGID},
+		{natsControlClient, masterGID},
 	} {
 		got, err := store.identityGroup(test.identity)
 		if err != nil {

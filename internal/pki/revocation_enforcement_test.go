@@ -61,3 +61,27 @@ func TestExpiredCRLCanBeInspectedOnlyForControlledUpdate(t *testing.T) {
 		t.Fatalf("unexpected stale CRL metadata: %#v",meta)
 	}
 }
+
+func TestListRevokedCertificateSerialsRequiresVerifiedCurrentCRL(t *testing.T) {
+	now, issuer, key, _, serial := newRevocationFixture(t)
+	current, err := CreateCertificateRevocationList(issuer, key,
+		[]RevokedCertificate{{SerialNumber: serial, RevocationTime: now.Add(-time.Minute), ReasonCode: 1}},
+		big.NewInt(1), now.Add(-time.Minute), now.Add(time.Hour),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serials, metadata, err := ListRevokedCertificateSerials(issuer, current, now)
+	if err != nil {
+		t.Fatalf("list serials from valid current CRL: %v", err)
+	}
+	if metadata.Number != "1" || metadata.RevokedCount != 1 || len(serials) != 1 || serials[0] != serial.Text(16) {
+		t.Fatalf("unexpected verified CRL serial snapshot: %#v %#v", serials, metadata)
+	}
+	if _, _, err := ListRevokedCertificateSerials(issuer, []byte("not a CRL"), now); err == nil {
+		t.Fatal("malformed CRL serial list was accepted")
+	}
+	if _, _, err := ListRevokedCertificateSerials(issuer, current, now.Add(2*time.Hour)); err == nil {
+		t.Fatal("stale CRL serial list was accepted")
+	}
+}

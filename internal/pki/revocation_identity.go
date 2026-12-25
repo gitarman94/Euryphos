@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 )
 
@@ -14,6 +15,34 @@ import (
 // particular leaf certificate.
 func InspectCertificateRevocationList(issuerCertificatePEM, crlPEM []byte, now time.Time) (RevocationListMetadata, error) {
 	return inspectCertificateRevocationList(issuerCertificatePEM, crlPEM, now, true)
+}
+
+// ListRevokedCertificateSerials returns normalized lowercase hexadecimal
+// serials from a current, issuer/signature-verified CRL. Callers use this only
+// to match durable certificate metadata; raw certificates and JWTs are not
+// required or retained.
+func ListRevokedCertificateSerials(issuerCertificatePEM, crlPEM []byte, now time.Time) ([]string, RevocationListMetadata, error) {
+	metadata, err := InspectCertificateRevocationList(issuerCertificatePEM, crlPEM, now)
+	if err != nil {
+		return nil, RevocationListMetadata{}, err
+	}
+	block, rest := pem.Decode(crlPEM)
+	if block == nil || block.Type != "X509 CRL" || len(bytes.TrimSpace(rest)) != 0 {
+		return nil, RevocationListMetadata{}, errors.New("certificate revocation list PEM is malformed or contains trailing data")
+	}
+	crl, err := x509.ParseRevocationList(block.Bytes)
+	if err != nil {
+		return nil, RevocationListMetadata{}, errors.New("certificate revocation list is malformed")
+	}
+	serials := make([]string, 0, len(crl.RevokedCertificateEntries))
+	for _, entry := range crl.RevokedCertificateEntries {
+		if entry.SerialNumber == nil || entry.SerialNumber.Sign() <= 0 {
+			return nil, RevocationListMetadata{}, errors.New("certificate revocation list contains an invalid serial number")
+		}
+		serials = append(serials, entry.SerialNumber.Text(16))
+	}
+	sort.Strings(serials)
+	return serials, metadata, nil
 }
 
 // InspectCertificateRevocationListForUpdate validates the CRL issuer,

@@ -20,6 +20,8 @@ import (
 const (
 	// AuthCalloutSubject is the request subject used by NATS 2.x auth callouts.
 	AuthCalloutSubject = "$SYS.REQ.USER.AUTH"
+	// BrokerControlAccount is the system account used only by the revocation KICK client.
+	BrokerControlAccount = "EURYPHOS_SYSTEM"
 	// AuthorizationRequestAudience is the audience on NATS-signed callout requests.
 	AuthorizationRequestAudience = "nats-authorization-request"
 
@@ -44,6 +46,9 @@ type DeviceAuthenticator func(context.Context, []*x509.Certificate) (string, err
 // active Master service identity and is not revoked by the current protected CRL.
 type MasterAuthenticator func(context.Context, []*x509.Certificate) error
 
+// ControlAuthenticator validates the exact protected broker-control service certificate and current CRL.
+type ControlAuthenticator func(context.Context, []*x509.Certificate) error
+
 type Config struct {
 	// MasterHealthProbeOnly restricts a verified Master to the health probe subject.
 	// Setup uses this for the brief responder needed during first broker activation.
@@ -57,6 +62,7 @@ type Config struct {
 	BootstrapAuthenticator BootstrapAuthenticator
 	DeviceAuthenticator    DeviceAuthenticator
 	MasterAuthenticator    MasterAuthenticator
+	ControlAuthenticator   ControlAuthenticator
 	// OnCertificateAuthorized must durably bind an authenticated certificate
 	// connection before the broker receives the authorization response. It is
 	// optional only for the temporary Master-health-only Setup responder.
@@ -79,6 +85,7 @@ type Authorizer struct {
 	bootstrapAuthenticator  BootstrapAuthenticator
 	deviceAuthenticator     DeviceAuthenticator
 	masterAuthenticator     MasterAuthenticator
+	controlAuthenticator    ControlAuthenticator
 	certificateSessionHandler CertificateSessionHandler
 	masterHealthProbeOnly   bool
 	encryptionKey           nkeys.KeyPair
@@ -127,6 +134,7 @@ func New(config Config) (*Authorizer, error) {
 		bootstrapAuthenticator: config.BootstrapAuthenticator,
 		deviceAuthenticator: config.DeviceAuthenticator,
 		masterAuthenticator:       config.MasterAuthenticator,
+		controlAuthenticator:      config.ControlAuthenticator,
 		certificateSessionHandler: config.OnCertificateAuthorized,
 		masterHealthProbeOnly: config.MasterHealthProbeOnly,
 		encryptionKey: config.EncryptionKey,
@@ -225,13 +233,15 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 	}
 	var verifiedChain []*x509.Certificate
 	isMaster := false
+	isControl := false
 	if request.ConnectOptions.Username == "" && request.ConnectOptions.Password == "" {
 		if chain, chainErr := verifiedCertificateChain(request.TLS); chainErr == nil {
 			verifiedChain = chain
 			isMaster = hasMasterServiceIdentity(chain[0])
+			isControl = HasNATSControlServiceIdentity(chain[0])
 		}
 	}
-	if !isMaster {
+	if !isMaster && !isControl {
 		// Bootstrap and endpoint sessions require a client-name-bound reply
 		// inbox. The operational Master has no per-session inbox permission;
 		// its fixed ACL is granted only after exact certificate/CRL validation.
@@ -272,7 +282,24 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 		if len(chain) == 0 {
 			return a.signedDenial(request, now, encrypted, senderXKey)
 		}
-		if isMaster {
+		if isControl {
+			if a.controlAuthenticator == nil {
+				return a.signedDenial(request, now, encrypted, senderXKey)
+			}
+			if err := a.controlAuthenticator(ctx, chain); err != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return "", ctxErr
+				}
+				return a.signedDenial(request, now, encrypted, senderXKey)
+			}
+			certificateIdentityType = CertificateIdentityControl
+			if len(chain[0].URIs) != 1 || chain[0].URIs[0] == nil {
+				return "", errors.New("NATS broker-control certificate does not contain one exact SPIFFE identity")
+			}
+			certificateIdentityID = chain[0].URIs[0].String()
+			permissions.Pub.Allow.Add("$SYS.REQ.SERVER." + request.Server.ID + ".KICK")
+			permissions.Sub.Allow.Add("_INBOX.>")
+		} else if isMaster {
 			if err := a.masterAuthenticator(ctx, chain); err != nil {
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					return "", ctxErr
@@ -343,6 +370,9 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 	}
 	userClaims := jwt.NewUserClaims(request.UserNkey)
 	userClaims.Audience = "$G"
+	if certificateIdentityType == CertificateIdentityControl {
+		userClaims.Audience = BrokerControlAccount
+	}
 	var certificateSession *CertificateSession
 	userJWTExpiry := now.Add(a.jwtLifetime).Unix()
 	if len(verifiedChain) > 0 {
@@ -434,6 +464,20 @@ func hasMasterServiceIdentity(certificate *x509.Certificate) bool {
 		}
 	}
 	return false
+}
+
+// HasNATSControlServiceIdentity identifies the dedicated KICK client certificate.
+// It must contain exactly one SPIFFE URI for the nats-control role.
+func HasNATSControlServiceIdentity(certificate *x509.Certificate) bool {
+	if certificate == nil || len(certificate.URIs) != 1 || certificate.URIs[0] == nil {
+		return false
+	}
+	uri := certificate.URIs[0]
+	if uri.Scheme != "spiffe" || uri.Host != "euryphos" || uri.RawQuery != "" || uri.Fragment != "" {
+		return false
+	}
+	parts := strings.Split(strings.Trim(uri.Path, "/"), "/")
+	return len(parts) == 3 && parts[0] != "" && parts[1] != "" && parts[2] == "nats-control"
 }
 
 // zeroAuthorizationPayload clears decrypted callout bytes after validation.

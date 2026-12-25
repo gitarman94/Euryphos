@@ -1033,6 +1033,7 @@ func runConfigureNATS(args []string) error {
 	if err != nil {
 		return fmt.Errorf("read protected NATS server certificate: %w", err)
 	}
+
 	clientIdentity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceClient,
 		Service: "master",
@@ -1048,6 +1049,7 @@ func runConfigureNATS(args []string) error {
 	if err != nil {
 		return fmt.Errorf("read protected Master-to-NATS client certificate: %w", err)
 	}
+
 	authIdentity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceClient,
 		Service: "nats-auth",
@@ -1063,17 +1065,53 @@ func runConfigureNATS(args []string) error {
 	if err != nil {
 		return fmt.Errorf("read protected NATS auth-callout responder certificate: %w", err)
 	}
+
+	// Create-once target-held key and certificate for the separately privileged
+	// broker-control identity. It is never shared with the auth responder.
+	controlIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-control",
+		DeploymentID: identity.DeploymentID,
+		NodeID: identity.NodeID,
+	}
+	controlCSR, err := createOrRetrieveServiceCSR(store, controlIdentity)
+	if err != nil {
+		return fmt.Errorf("prepare protected NATS broker-control CSR: %w", err)
+	}
+	now := time.Now().UTC()
+	if _, err := issueAndStoreServiceCertificate(store, helperRequest{
+		Identity: controlIdentity,
+		CSRPEM: controlCSR,
+	}, now); err != nil {
+		return fmt.Errorf("issue protected NATS broker-control certificate: %w", err)
+	}
+	controlKey, err := store.ReadIdentityKey(controlIdentity)
+	if err != nil {
+		return fmt.Errorf("read protected NATS broker-control private key: %w", err)
+	}
+	defer zero(controlKey)
+	controlCertificate, err := store.ReadIdentityCertificate(controlIdentity)
+	if err != nil {
+		return fmt.Errorf("read protected NATS broker-control certificate: %w", err)
+	}
+
 	trustBundle, err := store.ReadTrustedRoots()
 	if err != nil {
 		return fmt.Errorf("read installed trusted CA roots: %w", err)
 	}
 	crl, err := store.ReadCertificateRevocationList()
-	if err != nil { return fmt.Errorf("read required internal CA revocation list: %w", err) }
+	if err != nil {
+		return fmt.Errorf("read required internal CA revocation list: %w", err)
+	}
 	authIssuerPublicKey, err := loadOrCreateNATSAuthIssuerPublicKey(store)
-	if err != nil { return fmt.Errorf("prepare protected NATS auth-callout issuer: %w", err) }
+	if err != nil {
+		return fmt.Errorf("prepare protected NATS auth-callout issuer: %w", err)
+	}
 	authXKeyPublicKey, err := loadOrCreateNATSAuthEncryptionPublicKey(store)
-	if err != nil { return fmt.Errorf("prepare protected NATS auth-callout encryption key: %w", err) }
-	now := time.Now().UTC()
+	if err != nil {
+		return fmt.Errorf("prepare protected NATS auth-callout encryption key: %w", err)
+	}
+
 	if _, _, err := pki.ValidateIdentityCertificateWithCRL(serverCertificate, serverKey, trustBundle, crl, identity, now); err != nil {
 		return fmt.Errorf("NATS server identity failed revocation-aware validation: %w", err)
 	}
@@ -1083,11 +1121,15 @@ func runConfigureNATS(args []string) error {
 	if _, _, err := pki.ValidateIdentityCertificateWithCRL(authCertificate, authKey, trustBundle, crl, authIdentity, now); err != nil {
 		return fmt.Errorf("NATS auth-callout responder identity failed revocation-aware validation: %w", err)
 	}
-	config, err := natsconfig.RenderValidatedForIngress(
+	if _, _, err := pki.ValidateIdentityCertificateWithCRL(controlCertificate, controlKey, trustBundle, crl, controlIdentity, now); err != nil {
+		return fmt.Errorf("NATS broker-control identity failed revocation-aware validation: %w", err)
+	}
+	config, err := natsconfig.RenderValidatedForIngressWithControl(
 		identity,
 		serverCertificate, serverKey,
 		clientCertificate, clientKey,
 		authCertificate, authKey,
+		controlCertificate, controlKey,
 		trustBundle, authIssuerPublicKey, authXKeyPublicKey, now,
 	)
 	if err != nil {
@@ -1105,6 +1147,8 @@ func runConfigureNATS(args []string) error {
 		"websocket_exposure": "direct_nats_tls",
 		"websocket_authentication": "mutual_tls_uri_san_mapping",
 		"authentication": "mutual_tls_uri_san_mapping",
+		"broker_control_identity": "spiffe://euryphos/" + identity.DeploymentID + "/" + identity.NodeID + "/nats-control",
+		"broker_control_permissions": []string{"$SYS.REQ.SERVER.<current-server-id>.KICK"},
 		"allowed_subjects": []string{natsconfig.HealthProbeSubject},
 		"service_started": false,
 	})

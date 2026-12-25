@@ -510,6 +510,7 @@ func (s *Server) startNATSAuthCalloutWithIssuer(issuer, encryptionKey nkeys.KeyP
 		},
 		DeviceAuthenticator: s.authenticateNATSDevice,
 		MasterAuthenticator: s.authenticateNATSMaster,
+		ControlAuthenticator: s.authenticateNATSControl,
 		OnCertificateAuthorized: s.registerNATSAuthenticatedSession,
 	})
 	if err != nil {
@@ -754,6 +755,75 @@ func (s *Server) authenticateNATSMaster(ctx context.Context, chain []*x509.Certi
 	return ctx.Err()
 }
 
+ // authenticateNATSControl validates the exact currently installed broker-control
+// certificate against its direct issuer and the protected current CRL.
+func (s *Server) authenticateNATSControl(ctx context.Context, chain []*x509.Certificate) error {
+	if s != nil && s.natsControlAuthenticator != nil {
+		return s.natsControlAuthenticator(ctx, chain)
+	}
+	if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil ||
+		!natsauth.HasNATSControlServiceIdentity(chain[0]) {
+		return errors.New("verified NATS broker-control certificate chain is incomplete or has the wrong service identity")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	manifestPath := defaultDeploymentManifestPath
+	if s != nil && s.deploymentManifestPath != "" {
+		manifestPath = s.deploymentManifestPath
+	}
+	info, err := os.Lstat(manifestPath)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() <= 0 || info.Size() > 1<<20 {
+		return errors.New("protected deployment manifest is unavailable for NATS broker-control authorization")
+	}
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return fmt.Errorf("read protected deployment manifest for NATS broker-control authorization: %w", err)
+	}
+	var manifest deploymentManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return fmt.Errorf("decode protected deployment manifest for NATS broker-control authorization: %w", err)
+	}
+	if err := manifest.validate(); err != nil {
+		return fmt.Errorf("validate protected deployment manifest for NATS broker-control authorization: %w", err)
+	}
+	store, err := s.masterNATSAuthStore()
+	if err != nil {
+		return err
+	}
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-control",
+		DeploymentID: manifest.DeploymentID,
+		NodeID: manifest.MasterNodeID,
+	}
+	certificate, err := store.ReadIdentityCertificate(identity)
+	if err != nil {
+		return fmt.Errorf("read current protected NATS broker-control certificate: %w", err)
+	}
+	privateKey, err := store.ReadIdentityKey(identity)
+	if err != nil {
+		return fmt.Errorf("read current protected NATS broker-control key: %w", err)
+	}
+	defer zeroNATSSecret(privateKey)
+	trustRoots, err := store.ReadTrustedRoots()
+	if err != nil {
+		return fmt.Errorf("read current protected NATS broker-control trust roots: %w", err)
+	}
+	issuerPEM, crlPEM, err := store.ReadCurrentRevocationMaterial()
+	if err != nil {
+		return fmt.Errorf("read current protected NATS broker-control revocation material: %w", err)
+	}
+	now := time.Now().UTC()
+	if _, _, err := pki.ValidateIdentityCertificateWithCRL(certificate, privateKey, trustRoots, crlPEM, identity, now); err != nil {
+		return fmt.Errorf("active NATS broker-control certificate failed current CRL validation: %w", err)
+	}
+	if err := validatePresentedNATSInternalServiceCertificate(chain, certificate, issuerPEM, crlPEM, now, "NATS broker-control"); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
 // validatePresentedNATSMasterCertificate enforces the exact active Master
 // identity and its direct-issuer CRL at the broker authorization boundary.
 func validatePresentedNATSMasterCertificate(
@@ -761,30 +831,39 @@ func validatePresentedNATSMasterCertificate(
 	activeCertificatePEM, issuerPEM, crlPEM []byte,
 	now time.Time,
 ) error {
+	return validatePresentedNATSInternalServiceCertificate(chain, activeCertificatePEM, issuerPEM, crlPEM, now, "Master")
+}
+
+func validatePresentedNATSInternalServiceCertificate(
+	chain []*x509.Certificate,
+	activeCertificatePEM, issuerPEM, crlPEM []byte,
+	now time.Time,
+	service string,
+) error {
 	if len(chain) < 2 || chain[0] == nil || chain[1] == nil {
-		return errors.New("verified Master certificate chain is incomplete")
+		return fmt.Errorf("verified %s certificate chain is incomplete", service)
 	}
 	block, _ := pem.Decode(activeCertificatePEM)
 	if block == nil || block.Type != "CERTIFICATE" {
-		return errors.New("protected Master NATS certificate chain is malformed")
+		return fmt.Errorf("protected %s certificate chain is malformed", service)
 	}
 	activeLeaf, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
-		return fmt.Errorf("parse active Master NATS leaf: %w", err)
+		return fmt.Errorf("parse active %s leaf: %w", service, err)
 	}
 	issuerBlock, _ := pem.Decode(issuerPEM)
 	if issuerBlock == nil || issuerBlock.Type != "CERTIFICATE" {
-		return errors.New("current Master NATS issuing intermediate is malformed")
+		return fmt.Errorf("current %s issuing intermediate is malformed", service)
 	}
 	if !bytes.Equal(chain[0].Raw, activeLeaf.Raw) {
-		return errors.New("presented Master NATS certificate is not the exact active protected identity")
+		return fmt.Errorf("presented %s certificate is not the exact active protected identity", service)
 	}
 	if !bytes.Equal(chain[1].Raw, issuerBlock.Bytes) {
-		return errors.New("presented Master NATS chain does not use the current direct issuer")
+		return fmt.Errorf("presented %s chain does not use the current direct issuer", service)
 	}
 	leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain[0].Raw})
 	if _, err := pki.ValidateCertificateRevocation(leafPEM, issuerPEM, crlPEM, now); err != nil {
-		return fmt.Errorf("presented Master NATS certificate failed current CRL validation: %w", err)
+		return fmt.Errorf("presented %s certificate failed current CRL validation: %w", service, err)
 	}
 	return nil
 }
@@ -925,6 +1004,94 @@ func loadMasterNATSConnection(manifestPath string) (*nats.Conn, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("establish and verify Master-to-NATS mTLS connection: %w", err)
+	}
+	return connection, nil
+}
+
+
+func loadNATSControlConnection(manifestPath string) (*nats.Conn, error) {
+	info, err := os.Lstat(manifestPath)
+	if err != nil {
+		return nil, fmt.Errorf("inspect deployment manifest for NATS broker-control client: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() <= 0 || info.Size() > 1<<20 {
+		return nil, errors.New("deployment manifest is not a protected regular file")
+	}
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return nil, fmt.Errorf("read deployment manifest for NATS broker-control client: %w", err)
+	}
+	var manifest deploymentManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, fmt.Errorf("decode deployment manifest for NATS broker-control client: %w", err)
+	}
+	if err := manifest.validate(); err != nil {
+		return nil, fmt.Errorf("validate deployment manifest for NATS broker-control client: %w", err)
+	}
+	store, err := loadNATSAuthStore()
+	if err != nil {
+		return nil, err
+	}
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-control",
+		DeploymentID: manifest.DeploymentID,
+		NodeID: manifest.MasterNodeID,
+	}
+	privateKey, err := store.ReadIdentityKey(identity)
+	if err != nil {
+		return nil, fmt.Errorf("read protected NATS broker-control private key: %w", err)
+	}
+	defer zeroNATSSecret(privateKey)
+	certificate, err := store.ReadIdentityCertificate(identity)
+	if err != nil {
+		return nil, fmt.Errorf("read protected NATS broker-control certificate: %w", err)
+	}
+	trustRoots, err := store.ReadTrustedRoots()
+	if err != nil {
+		return nil, fmt.Errorf("read trusted roots for NATS broker-control TLS: %w", err)
+	}
+	readRevocationMaterial := func() ([]byte, []byte, error) {
+		return store.ReadCurrentRevocationMaterial()
+	}
+	serverURL := natsclient.DefaultServerURL
+	serverName := ""
+	brokerIdentities := []string{"spiffe://euryphos/" + manifest.DeploymentID + "/" + manifest.MasterNodeID + "/nats"}
+	if manifest.NATS != nil {
+		serverURL = manifest.NATS.Endpoint
+		serverName = manifest.NATS.ServerName
+		brokerIdentities = append([]string(nil), manifest.NATS.BrokerIdentities...)
+	}
+	tlsConfig, err := natsclient.NewTLSConfig(natsclient.Config{
+		DeploymentID: manifest.DeploymentID,
+		NodeID: manifest.MasterNodeID,
+		ClientService: "nats-control",
+		ServerURL: serverURL,
+		ServerName: serverName,
+		BrokerIdentities: brokerIdentities,
+		ClientCertificatePEM: certificate,
+		ClientPrivateKeyPEM: privateKey,
+		TrustedRootsPEM: trustRoots,
+		ReadRevocationMaterial: readRevocationMaterial,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("validate NATS broker-control TLS identity: %w", err)
+	}
+	connection, err := nats.Connect(
+		serverURL,
+		nats.Secure(tlsConfig),
+		nats.Timeout(3*time.Second),
+		nats.MaxReconnects(-1),
+		nats.ReconnectWait(time.Second),
+		nats.ReconnectJitter(250*time.Millisecond, 250*time.Millisecond),
+		nats.Name("Euryphos NATS broker-control client"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("connect dedicated NATS broker-control client using mandatory mTLS: %w", err)
+	}
+	if !nkeys.IsValidPublicServerKey(connection.ConnectedServerId()) {
+		connection.Close()
+		return nil, errors.New("NATS broker-control client did not observe a valid broker process identity")
 	}
 	return connection, nil
 }
