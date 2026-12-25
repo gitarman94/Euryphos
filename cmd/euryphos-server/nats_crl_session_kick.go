@@ -319,6 +319,12 @@ func (s *Server) reconcileNATSRevokedSessions(ctx context.Context) error {
 	return errors.Join(reconciliationErrors...)
 }
 
+func isNATSClientNotYetRegistered(response natsServerAPIResponse) bool {
+	return response.Error != nil &&
+		response.Error.Code == 500 &&
+		response.Error.Description == "no such client or leafnode id"
+}
+
 func shouldRetryNATSClientNotYetRegistered(authenticatedAtUnix int64, now time.Time) bool {
 	if authenticatedAtUnix <= 0 || now.IsZero() {
 		return true
@@ -360,7 +366,7 @@ func kickNATSAuthenticatedSession(ctx context.Context, connection *nats.Conn, se
 		}
 	}
 	if result.Error != nil {
-		if result.Error.Code == 404 && result.Error.Description == "no such client or leafnode id" {
+		if isNATSClientNotYetRegistered(result) {
 			return errNATSClientNotYetRegistered
 		}
 		return fmt.Errorf("NATS broker refused KICK for connection %d: %s", session.ConnectionID, result.Error.Description)
