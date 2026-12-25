@@ -259,7 +259,6 @@ func run() error {
 		cookieSecure: true,
 		uiPort: httpsPort,
 		startedAt: time.Now().UTC()}
-	defer s.stopNATSAuthCallout()
 	if natsAuthConnection != nil {
 		defer natsAuthConnection.Close()
 	}
@@ -269,6 +268,9 @@ func run() error {
 		if err := s.startNATSAuthCallout(); err != nil {
 			return fmt.Errorf("start isolated NATS authorization responder: %w", err)
 		}
+		// Stop the responder after dependent client connections are closed,
+		// but before closing the underlying responder transport.
+		defer s.stopNATSAuthCallout()
 		natsControlConnection, err = loadNATSControlConnection(defaultDeploymentManifestPath)
 		if err != nil {
 			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the separate broker-control mTLS authorization failed: %w", err)
