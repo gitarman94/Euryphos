@@ -222,6 +222,72 @@ func TestPersistNATSAuthenticatedSessionRejectsExpiredJWT(t *testing.T) {
 	}
 }
 
+func TestBrokerRestartWithReusedConnectionIDCannotTargetPriorGeneration(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-session-reused-cid.sqlite"))
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatalf("migrate test database: %v", err)
+	}
+
+	const reusedConnectionID = uint64(4242)
+	previousProcess, previousNow := newTestNATSAuthCertificateSession(t, reusedConnectionID)
+	currentProcess, currentNow := newTestNATSAuthCertificateSession(t, reusedConnectionID)
+	if previousProcess.BrokerServerID == currentProcess.BrokerServerID {
+		t.Fatal("test fixture did not produce distinct NATS process identities")
+	}
+	if previousProcess.ConnectionID != currentProcess.ConnectionID {
+		t.Fatalf("test fixture CIDs differ: previous=%d current=%d", previousProcess.ConnectionID, currentProcess.ConnectionID)
+	}
+	if err := persistNATSAuthenticatedSession(ctx, db, previousProcess, previousNow); err != nil {
+		t.Fatalf("persist previous broker generation session: %v", err)
+	}
+	if err := persistNATSAuthenticatedSession(ctx, db, currentProcess, currentNow); err != nil {
+		t.Fatalf("persist reused CID for new broker generation: %v", err)
+	}
+
+	var rowsBefore int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM nats_authenticated_sessions WHERE connection_id=?", "4242").Scan(&rowsBefore); err != nil {
+		t.Fatal(err)
+	}
+	if rowsBefore != 2 {
+		t.Fatalf("registry rows with reused CID before reconciliation=%d, want 2 process generations", rowsBefore)
+	}
+	if shouldKickNATSAuthenticatedSession(currentProcess.BrokerServerID, previousProcess.BrokerServerID) {
+		t.Fatal("reused CID from the previous NATS process was eligible for KICK against the new process")
+	}
+	if !shouldKickNATSAuthenticatedSession(currentProcess.BrokerServerID, currentProcess.BrokerServerID) {
+		t.Fatal("current process session was not eligible for exact-generation KICK")
+	}
+
+	if err := deleteNATSAuthenticatedSessionsFromOtherBrokerGenerations(ctx, db, currentProcess.BrokerServerID); err != nil {
+		t.Fatalf("prune prior broker generation after restart: %v", err)
+	}
+	var retainedRows int
+	if err := db.QueryRowContext(ctx,
+		"SELECT count(*) FROM nats_authenticated_sessions WHERE connection_id=? AND broker_server_id=?",
+		"4242", currentProcess.BrokerServerID,
+	).Scan(&retainedRows); err != nil {
+		t.Fatal(err)
+	}
+	if retainedRows != 1 {
+		t.Fatalf("current broker generation retained rows=%d, want exactly one", retainedRows)
+	}
+	var remainingRows int
+	if err := db.QueryRowContext(ctx,
+		"SELECT count(*) FROM nats_authenticated_sessions WHERE connection_id=? AND broker_server_id<>?",
+		"4242", currentProcess.BrokerServerID,
+	).Scan(&remainingRows); err != nil {
+		t.Fatal(err)
+	}
+	if remainingRows != 0 {
+		t.Fatalf("stale previous-generation rows retained after broker restart: %d", remainingRows)
+	}
+}
+
 func TestDeleteNATSAuthenticatedSessionsFromOtherBrokerGenerations(t *testing.T) {
 	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-session-generations.sqlite"))
 	if err != nil {
