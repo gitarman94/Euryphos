@@ -395,11 +395,13 @@ func TestBrokerControlAccountIsIsolatedFromAuthCallout(t *testing.T) {
 	}
 	config := string(rendered)
 	if !strings.Contains(config, "system_account: EURYPHOS_SYSTEM") ||
-		!strings.Contains(config, "EURYPHOS_SYSTEM: {") ||
-		!strings.Contains(config, "user: \"spiffe://euryphos/deployment-01/master-01/nats-control\"") ||
-		!strings.Contains(config, "publish: { allow: [\"$SYS.REQ.SERVER.*.KICK\"] }") ||
-		!strings.Contains(config, "subscribe: { allow: [\"_INBOX.>\"] }") {
-		t.Fatalf("dedicated KICK system account is incomplete or overbroad: %s", config)
+		!strings.Contains(config, "EURYPHOS_SYSTEM: {}") ||
+		!strings.Contains(config, "auth_users: [\"spiffe://euryphos/deployment-01/master-01/nats-auth\"]") ||
+		!strings.Contains(config, "allowed_accounts: [\"EURYPHOS_SYSTEM\"]") {
+		t.Fatalf("dedicated broker-control account or CRL-aware auth-callout boundary is incomplete: %s", config)
+	}
+	if strings.Contains(config, "spiffe://euryphos/deployment-01/master-01/nats-control") {
+		t.Fatalf("broker-control identity must not be configured as a static NATS user: %s", config)
 	}
 	authStart := strings.Index(config, "EURYPHOS_AUTH: {")
 	systemStart := strings.Index(config, "EURYPHOS_SYSTEM: {")
@@ -410,8 +412,9 @@ func TestBrokerControlAccountIsIsolatedFromAuthCallout(t *testing.T) {
 	if strings.Contains(authBlock, "KICK") || strings.Contains(authBlock, "nats-control") {
 		t.Fatalf("EURYPHOS_AUTH received broker-control privileges: %s", authBlock)
 	}
-	if !strings.Contains(config, "auth_users: [\"spiffe://euryphos/deployment-01/master-01/nats-auth\", \"spiffe://euryphos/deployment-01/master-01/nats-control\"]") {
-		t.Fatalf("broker-control certificate is not explicitly bound as a static auth-callout bypass: %s", config)
+	if strings.Contains(config, "auth_users: [\"spiffe://euryphos/deployment-01/master-01/nats-auth\",") ||
+		strings.Count(config, "auth_users:") != 1 {
+		t.Fatalf("the auth responder must be the sole auth-callout bypass: %s", config)
 	}
 }
 
