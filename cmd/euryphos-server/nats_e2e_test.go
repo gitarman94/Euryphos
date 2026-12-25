@@ -376,18 +376,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("construct NATS broker-control TLS identity: %v", err)
 	}
-	controlConnection, err := nats.Connect(
-		serverURL,
-		nats.Secure(controlTLS),
-		nats.Timeout(3*time.Second),
-		nats.MaxReconnects(-1),
-		nats.Name("Euryphos NATS broker-control"),
-	)
-	if err != nil {
-		t.Fatalf("connect dedicated NATS broker-control identity: %v\n%s", err, brokerOutput.String())
-	}
-	defer controlConnection.Close()
-
 	db, err := openDatabase(filepath.Join(dir, "euryphos.db"))
 	if err != nil {
 		authConnection.Close()
@@ -431,16 +419,33 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("parse test Master certificate: %v", err)
 	}
 	intermediateTestCertificate := mustParseTestCertificate(t, intermediateCertificate)
+	controlLeafCertificate := mustParseTestCertificate(t, controlLeaf)
 	// Accept the short-lived Master fixture for the broker-expiry subtest.
 	var expiryMasterLeafCertificate *x509.Certificate
 	server := &Server{
 		db: db,
 		natsAuthConn: authConnection,
-		natsControlConn: controlConnection,
+		natsControlConn: nil,
 		natsAuthEncryptionKey: authEncryptionKey,
 		agentBootstrapTokenHash: bootstrapTokenHash,
 		deviceCertificateIssuer: deviceIssuer,
 		natsAuthStoreLoader: testNATSAuthStoreLoader,
+		natsControlAuthenticator: func(ctx context.Context, chain []*x509.Certificate) error {
+			if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil ||
+				len(chain[0].URIs) != 1 || chain[0].URIs[0] == nil ||
+				chain[0].URIs[0].String() != "spiffe://euryphos/"+deploymentID+"/"+nodeID+"/nats-control" {
+				return errors.New("broker-control client certificate chain or SPIFFE identity is invalid")
+			}
+			if !bytes.Equal(chain[0].Raw, controlLeafCertificate.Raw) ||
+				!bytes.Equal(chain[1].Raw, intermediateTestCertificate.Raw) {
+				return errors.New("presented certificate is not the exact active test broker-control identity")
+			}
+			leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain[0].Raw})
+			if _, err := pki.ValidateCertificateRevocation(leafPEM, intermediateCertificate, currentCRL.Load().([]byte), time.Now().UTC()); err != nil {
+				return fmt.Errorf("broker-control test certificate failed CRL validation: %w", err)
+			}
+			return ctx.Err()
+		},
 		masterNATSAuthenticator: func(ctx context.Context, chain []*x509.Certificate) error {
 			if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil {
 				return errors.New("Master client certificate chain is incomplete")
@@ -465,6 +470,23 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		_ = db.Close()
 		t.Fatalf("start isolated encrypted NATS auth responder: %v", err)
 	}
+	// The broker-control identity uses the same CRL-aware auth callout as
+	// Agent and Master sessions. Do not connect it until the responder is live.
+	controlConnection, err := nats.Connect(
+		serverURL,
+		nats.Secure(controlTLS),
+		nats.Timeout(3*time.Second),
+		nats.MaxReconnects(-1),
+		nats.Name("Euryphos NATS broker-control"),
+	)
+	if err != nil {
+		server.stopNATSAuthCallout()
+		authConnection.Close()
+		_ = db.Close()
+		t.Fatalf("connect dedicated NATS broker-control identity through auth callout: %v\n%s", err, brokerOutput.String())
+	}
+	server.natsControlConn = controlConnection
+	defer controlConnection.Close()
 
 	expiryMasterRequest, err := pki.GenerateServiceCSR(masterIdentity)
 	if err != nil {
