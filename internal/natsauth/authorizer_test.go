@@ -239,7 +239,7 @@ func TestControlAuthorizationUsesDedicatedSystemAccountAndLeastPrivilege(t *test
 	if claims.Audience != BrokerControlAccount {
 		t.Fatalf("broker-control JWT audience=%q, want %q", claims.Audience, BrokerControlAccount)
 	}
-	if !equalStrings(claims.Permissions.Pub.Allow, jwt.StringList{"$SYS.REQ.SERVER.*.KICK"}) ||
+	if !equalStrings(claims.Permissions.Pub.Allow, jwt.StringList{"$SYS.REQ.SERVER." + serverPublic + ".KICK"}) ||
 		!equalStrings(claims.Permissions.Sub.Allow, jwt.StringList{"_INBOX.>"}) {
 		t.Fatalf("broker-control permissions exceed the KICK request/reply scope: pub=%v sub=%v",
 			claims.Permissions.Pub.Allow, claims.Permissions.Sub.Allow)
