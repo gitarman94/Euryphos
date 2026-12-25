@@ -297,7 +297,7 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 				return "", errors.New("NATS broker-control certificate does not contain one exact SPIFFE identity")
 			}
 			certificateIdentityID = chain[0].URIs[0].String()
-			permissions.Pub.Allow.Add("$SYS.REQ.SERVER.*.KICK")
+			permissions.Pub.Allow.Add("$SYS.REQ.SERVER." + request.Server.ID + ".KICK")
 			permissions.Sub.Allow.Add("_INBOX.>")
 		} else if isMaster {
 			if err := a.masterAuthenticator(ctx, chain); err != nil {
