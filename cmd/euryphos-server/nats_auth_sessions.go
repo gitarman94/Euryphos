@@ -57,6 +57,12 @@ func (s *Server) validateNATSAuthenticatedSession(ctx context.Context, session n
 			return errors.New("registered Master session identity does not match the verified certificate")
 		}
 		return s.authenticateNATSMaster(ctx, chain)
+	case natsauth.CertificateIdentityControl:
+		if len(chain) == 0 || len(chain[0].URIs) != 1 || chain[0].URIs[0] == nil ||
+			chain[0].URIs[0].String() != session.IdentityID || !natsauth.HasNATSControlServiceIdentity(chain[0]) {
+			return errors.New("registered broker-control session identity does not match the verified certificate")
+		}
+		return s.authenticateNATSControl(ctx, chain)
 	case natsauth.CertificateIdentityDevice:
 		deviceID, err := endpointDeviceIDFromCertificate(chain[0])
 		if err != nil || deviceID != session.IdentityID {
