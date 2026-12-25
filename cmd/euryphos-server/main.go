@@ -239,22 +239,16 @@ func run() error {
 		return errors.New("EURYPHOS_AGENT_MTLS_LISTEN must use an address separate from the mandatory HTTPS application listener")
 	}
 	if natsEnabled {
-		// Complete all remaining configuration checks before opening the
-		// responder connection, so an early startup failure cannot leak it.
+		// Establish the responder transport first. The operational broker-control
+		// certificate must pass through the callback, so its connection cannot
+		// be opened until the responder subscription is active.
 		natsAuthConnection, natsAuthEncryptionKey, err = loadNATSAuthResponderConnection(defaultDeploymentManifestPath)
 		if err != nil {
 			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the isolated auth responder mTLS connection failed: %w", err)
 		}
 		log.Printf("Dedicated NATS auth responder connected with its own mTLS identity")
-		natsControlConnection, err = loadNATSControlConnection(defaultDeploymentManifestPath)
-		if err != nil {
-			natsAuthConnection.Close()
-			natsAuthEncryptionKey.Wipe()
-			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the separate broker-control mTLS connection failed: %w", err)
-		}
-		log.Printf("Dedicated NATS broker-control connection established with a separate mTLS identity")
 	}
-	s := &Server{db: db, natsConn: nil, natsAuthConn: natsAuthConnection, natsControlConn: natsControlConnection,
+	s := &Server{db: db, natsConn: nil, natsAuthConn: natsAuthConnection, natsControlConn: nil,
 		natsAuthEncryptionKey: natsAuthEncryptionKey, dbPath: dbPath,
 		agentBootstrapTokenHash: func() string { if bootstrapToken == "" { return "" }; return hash(bootstrapToken) }(),
 		backupDir: env("EURYPHOS_BACKUP_DIR", "/var/lib/euryphos/backups"),
@@ -266,24 +260,31 @@ func run() error {
 		uiPort: httpsPort,
 		startedAt: time.Now().UTC()}
 	defer s.stopNATSAuthCallout()
-	if natsControlConnection != nil {
-		defer natsControlConnection.Close()
+	if natsAuthConnection != nil {
+		defer natsAuthConnection.Close()
 	}
 	if natsEnabled {
+		// Start and flush the isolated auth responder before opening any client
+		// identity that is delegated to it, including the broker-control client.
+		if err := s.startNATSAuthCallout(); err != nil {
+			return fmt.Errorf("start isolated NATS authorization responder: %w", err)
+		}
+		natsControlConnection, err = loadNATSControlConnection(defaultDeploymentManifestPath)
+		if err != nil {
+			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the separate broker-control mTLS authorization failed: %w", err)
+		}
+		s.natsControlConn = natsControlConnection
+		defer natsControlConnection.Close()
+		log.Printf("Dedicated NATS broker-control connection established through CRL-aware callback authorization")
+
 		crlWatchContext, cancelCRLWatch := context.WithCancel(context.Background())
 		defer cancelCRLWatch()
 		if err := s.startNATSCRLSessionWatcher(crlWatchContext); err != nil {
 			return fmt.Errorf("start protected CRL session enforcement watcher: %w", err)
 		}
-	}
 
-	if natsEnabled {
-		// Start and flush the isolated auth responder before the operational
-		// Master client connects. Master authentication is now enforced by
-		// the responder rather than a static NATS auth_users exemption.
-		if err := s.startNATSAuthCallout(); err != nil {
-			return fmt.Errorf("start isolated NATS authorization responder: %w", err)
-		}
+		// The protected revocation watcher is active before the operational
+		// Master session starts, and no identity bypasses auth-callout validation.
 		natsConnection, err = loadMasterNATSConnection(defaultDeploymentManifestPath)
 		if err != nil {
 			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the Master mTLS authorization/probe failed: %w", err)
