@@ -44,6 +44,42 @@ func TestShouldKickNATSAuthenticatedSessionRequiresExactBrokerGeneration(t *test
 	}
 }
 
+func TestIsNATSClientNotYetRegisteredMatchesPinnedBrokerResponse(t *testing.T) {
+	cases := []struct {
+		name     string
+		response natsServerAPIResponse
+		want     bool
+	}{
+		{
+			name: "pinned broker no such client",
+			response: natsServerAPIResponse{Error: &natsServerAPIError{
+				Code: 500, Description: "no such client or leafnode id",
+			}},
+			want: true,
+		},
+		{
+			name: "not found status is not the pinned broker contract",
+			response: natsServerAPIResponse{Error: &natsServerAPIError{
+				Code: 404, Description: "no such client or leafnode id",
+			}},
+		},
+		{
+			name: "different server error",
+			response: natsServerAPIResponse{Error: &natsServerAPIError{
+				Code: 500, Description: "account is not authorized",
+			}},
+		},
+		{name: "no error response"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if got := isNATSClientNotYetRegistered(test.response); got != test.want {
+				t.Fatalf("recognized missing client=%t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
 func TestShouldRetryNATSClientNotYetRegisteredUsesBoundedGrace(t *testing.T) {
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
