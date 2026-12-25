@@ -44,6 +44,29 @@ func TestShouldKickNATSAuthenticatedSessionRequiresExactBrokerGeneration(t *test
 	}
 }
 
+func TestShouldRetryNATSClientNotYetRegisteredUsesBoundedGrace(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name            string
+		authenticatedAt int64
+		wantRetry       bool
+	}{
+		{name: "recent registration", authenticatedAt: now.Add(-time.Second).Unix(), wantRetry: true},
+		{name: "within grace", authenticatedAt: now.Add(-9 * time.Second).Unix(), wantRetry: true},
+		{name: "grace elapsed", authenticatedAt: now.Add(-natsCRLClientRegistrationGrace).Unix(), wantRetry: false},
+		{name: "stale registration", authenticatedAt: now.Add(-time.Minute).Unix(), wantRetry: false},
+		{name: "future timestamp", authenticatedAt: now.Add(time.Second).Unix(), wantRetry: true},
+		{name: "missing timestamp", authenticatedAt: 0, wantRetry: true},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if got := shouldRetryNATSClientNotYetRegistered(test.authenticatedAt, now); got != test.wantRetry {
+				t.Fatalf("retry=%t, want %t", got, test.wantRetry)
+			}
+		})
+	}
+}
+
 func TestWatchProtectedNATSCRLDirectoryDetectsAtomicReplacement(t *testing.T) {
 	directory := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
