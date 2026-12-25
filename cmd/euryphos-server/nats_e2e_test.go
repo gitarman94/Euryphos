@@ -422,6 +422,22 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	controlLeafCertificate := mustParseTestCertificate(t, controlLeaf)
 	// Accept the short-lived Master fixture for the broker-expiry subtest.
 	var expiryMasterLeafCertificate *x509.Certificate
+	testNATSControlAuthenticator := func(ctx context.Context, chain []*x509.Certificate) error {
+		if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil ||
+			len(chain[0].URIs) != 1 || chain[0].URIs[0] == nil ||
+			chain[0].URIs[0].String() != "spiffe://euryphos/"+deploymentID+"/"+nodeID+"/nats-control" {
+			return errors.New("broker-control client certificate chain or SPIFFE identity is invalid")
+		}
+		if !bytes.Equal(chain[0].Raw, controlLeafCertificate.Raw) ||
+			!bytes.Equal(chain[1].Raw, intermediateTestCertificate.Raw) {
+			return errors.New("presented certificate is not the exact active test broker-control identity")
+		}
+		leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain[0].Raw})
+		if _, err := pki.ValidateCertificateRevocation(leafPEM, intermediateCertificate, currentCRL.Load().([]byte), time.Now().UTC()); err != nil {
+			return fmt.Errorf("broker-control test certificate failed CRL validation: %w", err)
+		}
+		return ctx.Err()
+	}
 	server := &Server{
 		db: db,
 		natsAuthConn: authConnection,
@@ -430,22 +446,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		agentBootstrapTokenHash: bootstrapTokenHash,
 		deviceCertificateIssuer: deviceIssuer,
 		natsAuthStoreLoader: testNATSAuthStoreLoader,
-		natsControlAuthenticator: func(ctx context.Context, chain []*x509.Certificate) error {
-			if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil ||
-				len(chain[0].URIs) != 1 || chain[0].URIs[0] == nil ||
-				chain[0].URIs[0].String() != "spiffe://euryphos/"+deploymentID+"/"+nodeID+"/nats-control" {
-				return errors.New("broker-control client certificate chain or SPIFFE identity is invalid")
-			}
-			if !bytes.Equal(chain[0].Raw, controlLeafCertificate.Raw) ||
-				!bytes.Equal(chain[1].Raw, intermediateTestCertificate.Raw) {
-				return errors.New("presented certificate is not the exact active test broker-control identity")
-			}
-			leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain[0].Raw})
-			if _, err := pki.ValidateCertificateRevocation(leafPEM, intermediateCertificate, currentCRL.Load().([]byte), time.Now().UTC()); err != nil {
-				return fmt.Errorf("broker-control test certificate failed CRL validation: %w", err)
-			}
-			return ctx.Err()
-		},
+		natsControlAuthenticator: testNATSControlAuthenticator,
 		masterNATSAuthenticator: func(ctx context.Context, chain []*x509.Certificate) error {
 			if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil {
 				return errors.New("Master client certificate chain is incomplete")
@@ -1636,6 +1637,10 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	// Master and responder connections. SQLite and the Agent WSS session stay alive.
 	cancelDelivery()
 	server.natsDeliveryWG.Wait()
+	// The responder is restarting, so deliberately close the existing control
+	// session and establish a fresh CRL-authorized control session afterwards.
+	controlConnection.Close()
+	server.natsControlConn = nil
 	server.stopNATSAuthCallout()
 	masterConnection.Close()
 	server.natsReceiptSubscription = nil
@@ -1671,11 +1676,12 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	server = &Server{
 		db: db,
 		natsAuthConn: restartedAuthConnection,
-		natsControlConn: controlConnection,
+		natsControlConn: nil,
 		natsAuthEncryptionKey: restartedEncryptionKey,
 		agentBootstrapTokenHash: bootstrapTokenHash,
 		deviceCertificateIssuer: deviceIssuer,
 		natsAuthStoreLoader: testNATSAuthStoreLoader,
+		natsControlAuthenticator: testNATSControlAuthenticator,
 		masterNATSAuthenticator: func(ctx context.Context, chain []*x509.Certificate) error {
 			if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil {
 				return errors.New("Master client certificate chain is incomplete")
@@ -1698,6 +1704,20 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		server.stopNATSAuthCallout()
 		t.Fatalf("restart isolated NATS auth responder: %v", err)
 	}
+	restartedControlConnection, err := nats.Connect(
+		serverURL,
+		nats.Secure(controlTLS),
+		nats.Timeout(3*time.Second),
+		nats.MaxReconnects(-1),
+		nats.Name("Euryphos NATS broker-control restart"),
+	)
+	if err != nil {
+		server.stopNATSAuthCallout()
+		t.Fatalf("reconnect broker-control through restarted auth callback: %v\\n%s", err, brokerOutput.String())
+	}
+	server.natsControlConn = restartedControlConnection
+	defer restartedControlConnection.Close()
+
 	masterConnection, err = nats.Connect(
 		serverURL,
 		nats.Secure(masterTLS),
