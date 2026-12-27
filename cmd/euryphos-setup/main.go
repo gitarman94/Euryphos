@@ -102,7 +102,7 @@ func run() error {
 	fmt.Printf("Temporary public Setup root CA certificate file: %s\n", certificateFile)
 	fmt.Println("Copy the public root certificate to the browser workstation and import it only after comparing its SHA-256 fingerprint with this value. Remove that trust entry when Setup exits. Never bypass a certificate warning.")
 	if *remote {
-		fmt.Printf("Remote mode is enabled on IPv4 address %s only. Restrict TCP %s in the VM/network firewall to the administrator workstation; anyone with the complete access URL can control this Setup session.\n", host, listener.Addr().(*net.TCPAddr).Port)
+		fmt.Printf("Remote mode is enabled on IPv4 address %s only. Restrict TCP %d in the VM/network firewall to the administrator workstation; anyone with the complete access URL can control this Setup session.\n", host, listener.Addr().(*net.TCPAddr).Port)
 		fmt.Println("The access token is carried in the URL fragment, is not sent in HTTP requests or referrers, and is retained only in this browser tab's session storage.")
 	} else {
 		fmt.Println("The UI is bound to loopback only. The remote Debian server is managed through SSH.")
