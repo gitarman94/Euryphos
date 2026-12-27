@@ -103,7 +103,7 @@ For a one-NIC/one-IPv4 deployment, bind NATS WSS to `SERVER_IP:443` and Master H
 For a disposable VM test where you do not need to verify the bundle checksums, the following downloads the public build and launches Setup directly. It assumes `curl` and `unzip` are installed:
 
 ```bash
-curl -fL "https://nightly.link/gitarman94/Euryphos/suites/140956229719/artifacts/17986247314" -o euryphos-setup.zip && unzip -o euryphos-setup.zip && chmod +x euryphos-setup-linux-amd64 && ./euryphos-setup-linux-amd64
+curl -fL "https://nightly.link/gitarman94/Euryphos/suites/140956229719/artifacts/17986247314" -o euryphos-setup.zip && unzip -o euryphos-setup.zip && chmod +x euryphos-setup-linux-amd64 && ./euryphos-setup-linux-amd64 --remote
 ```
 
 This is a convenience path for testing, not the recommended supply-chain verification procedure. Run Setup as the workstation account that will own the Setup journal and SSH credentials.
@@ -113,7 +113,7 @@ This is a convenience path for testing, not the recommended supply-chain verific
 Run Setup as the normal administrator workstation user, **not with sudo**:
 
 ```bash
-curl -fL "https://nightly.link/gitarman94/Euryphos/suites/140956229719/artifacts/17986247314" -o euryphos-setup.zip && unzip -o euryphos-setup.zip && chmod +x euryphos-setup-linux-amd64 && ./euryphos-setup-linux-amd64 --remote
+./euryphos-setup-linux-amd64
 ```
 
 For a remote VM with exactly one active IPv4 address, `--remote` selects it automatically. When multiple addresses exist, Setup displays a numbered list and requires a selection before it starts. For a non-interactive start, use `--ipv4 VM_IP` instead. This assumes `curl` and `unzip` are installed.
