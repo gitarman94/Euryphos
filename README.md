@@ -103,7 +103,7 @@ For a one-NIC/one-IPv4 deployment, bind NATS WSS to `SERVER_IP:443` and Master H
 
 ### Quick launch for disposable testing
 
-For a disposable VM test where you do not need to verify the bundle checksums, the following downloads the public build and launches Setup directly. It assumes `curl` and `unzip` are installed:
+For a disposable Debian 13 VM test, first install the download prerequisites as root with `apt-get update && apt-get install -y curl unzip ca-certificates openssl`. Then run the following public download and launch command without checksum verification:
 
 ```bash
 curl -fL "https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966" -o euryphos-setup.zip && unzip -o euryphos-setup.zip && chmod +x euryphos-setup-linux-amd64 && ./euryphos-setup-linux-amd64 --remote
