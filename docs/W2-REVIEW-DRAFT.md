@@ -4,7 +4,7 @@ This proposal does not amend the operator runbook's approval register. Owner
 workstation W1 must pass first. W2 requires the owner, an independent maintainer,
 a disposable target snapshot and working out-of-band console. CI is not W2.
 
-1. Pin Setup to the existing candidate source `fb829a5a1760c7d841981454899b30e2b79f3f39`
+1. Pin Setup to the current remote-enabled candidate source `ee974d57363b49e8ceb43a1b1e42d86c74d84d16` (artifact `17993746966`, run `52153005198`)
    and verify its artifact and internal hashes. Record actual workstation/browser,
    target image, console, snapshot and exact SSH host/port/account/fingerprint.
    Confirm the procedure against this candidate, not a later diagnostic source.
