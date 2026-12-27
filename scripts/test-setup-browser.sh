@@ -73,7 +73,7 @@ read_setup_identity() {
   local log_file="$1"
   local attempt
   for attempt in $(seq 1 100); do
-    if grep -Fq "Open this HTTPS address in your browser:" "$log_file" &&
+    if grep -Fq "Open this complete HTTPS address from the browser workstation:" "$log_file" &&
        grep -Fq "Temporary Setup root CA SHA-256 fingerprint:" "$log_file" &&
        grep -Fq "Temporary public Setup root CA certificate file:" "$log_file"; then
       break
@@ -85,13 +85,19 @@ read_setup_identity() {
     sleep 0.1
   done
 
-  SETUP_URL="$(sed -n 's/^Open this HTTPS address in your browser: //p' "$log_file" | tail -n 1)"
+  SETUP_URL="$(sed -n 's/^Open this complete HTTPS address from the browser workstation: //p' "$log_file" | tail -n 1)"
   ROOT_FINGERPRINT="$(sed -n 's/^Temporary Setup root CA SHA-256 fingerprint: //p' "$log_file" | tail -n 1)"
   ROOT_PEM="$(sed -n 's/^Temporary public Setup root CA certificate file: //p' "$log_file" | tail -n 1)"
 
-  [[ "$SETUP_URL" =~ ^https://127\.0\.0\.1:[0-9]+/$ ]] || {
+  [[ "$SETUP_URL" =~ ^https://[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+/#access=[a-f0-9]{64}$ ]] || {
     cat "$log_file" >&2
-    fail "Setup did not bind its browser UI to an ephemeral IPv4 loopback port"
+    fail "Setup did not print an IPv4 HTTPS URL with a 256-bit token fragment"
+  }
+  actual_url_host="${SETUP_URL#https://}"
+  actual_url_host="${actual_url_host%%:*}"
+  [[ "$actual_url_host" == "$expected_setup_ipv4" ]] || {
+    cat "$log_file" >&2
+    fail "Setup bound to $actual_url_host; expected $expected_setup_ipv4"
   }
   [[ "$ROOT_FINGERPRINT" =~ ^[a-f0-9]{64}$ ]] || fail "Setup printed an invalid root fingerprint"
   [[ -f "$ROOT_PEM" && ! -L "$ROOT_PEM" ]] || fail "temporary Setup root PEM is missing or is not a regular file"
