@@ -22,6 +22,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,18 +36,28 @@ func main() {
 	}
 }
 
-// run dispatches a Setup command or starts the local Setup interface.
+// run dispatches a Setup command or starts the Setup interface.
 func run() error {
-	listenAddr := flag.String("listen", "127.0.0.1:0", "local browser UI listen address (loopback only)")
+	listenAddr := flag.String("listen", "127.0.0.1:0", "IPv4 address and TCP port for the Setup HTTPS listener")
+	remote := flag.Bool("remote", false, "enable authenticated browser access from a remote workstation")
 	noBrowser := flag.Bool("no-browser", false, "do not open the local Setup UI in the default browser")
 	flag.Parse()
 
-	if err := validateSetupListenAddress(*listenAddr); err != nil { return err }
+	if *remote && *listenAddr == "127.0.0.1:0" {
+		address, err := discoverSetupIPv4Address()
+		if err != nil {
+			return err
+		}
+		*listenAddr = net.JoinHostPort(address, "0")
+	}
+	if err := validateSetupListenAddress(*listenAddr, *remote); err != nil {
+		return err
+	}
 	host, _, _ := net.SplitHostPort(*listenAddr)
 
 	tokenBytes := make([]byte, 32)
 	if _, err := rand.Read(tokenBytes); err != nil {
-		return fmt.Errorf("generate local setup token: %w", err)
+		return fmt.Errorf("generate Setup access token: %w", err)
 	}
 	app := newSetupApp(hex.EncodeToString(tokenBytes))
 
@@ -56,15 +67,19 @@ func run() error {
 	}
 	app.knownHostsPath = knownHostsPath
 
-	listener, err := net.Listen("tcp", *listenAddr)
+	listener, err := net.Listen("tcp4", *listenAddr)
 	if err != nil {
-		return fmt.Errorf("listen for local Setup UI: %w", err)
+		return fmt.Errorf("listen for Setup UI: %w", err)
 	}
 	defer listener.Close()
 	setupTLSConfig, setupRootCertificatePEM, setupFingerprint, err := generateSetupHTTPSIdentity(host, time.Now().UTC())
-	if err != nil { return fmt.Errorf("create local Setup HTTPS identity: %w", err) }
+	if err != nil {
+		return fmt.Errorf("create Setup HTTPS identity: %w", err)
+	}
 	certificateFile, err := writeTemporarySetupRootCertificate(setupRootCertificatePEM)
-	if err != nil { return fmt.Errorf("prepare local Setup trust certificate: %w", err) }
+	if err != nil {
+		return fmt.Errorf("prepare temporary Setup trust certificate: %w", err)
+	}
 	defer func() {
 		if err := removeTemporarySetupRootCertificate(certificateFile); err != nil {
 			log.Printf("WARNING: could not remove the temporary public Setup root CA file %q; remove it manually after verifying the path: %v", filepath.Clean(certificateFile), err)
@@ -73,25 +88,30 @@ func run() error {
 
 	mux := newSetupMux(app)
 	server := &http.Server{
-		Handler:           app.localOnly(requireHTTPS(mux)),
+		Handler:           app.accessControl(listener.Addr().String(), *remote, requireHTTPS(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Minute,
 		WriteTimeout:      30 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 	}
 
-	fmt.Println("Euryphos Setup is running on this workstation.")
-	fmt.Printf("Open this HTTPS address in your browser: https://%s/\n", listener.Addr().String())
+	setupURL := "https://" + listener.Addr().String() + "/#access=" + app.token
+	fmt.Println("Euryphos Setup is running.")
+	fmt.Printf("Open this complete HTTPS address from the browser workstation: %s\n", setupURL)
 	fmt.Printf("Temporary Setup root CA SHA-256 fingerprint: %s\n", setupFingerprint)
 	fmt.Printf("Temporary public Setup root CA certificate file: %s\n", certificateFile)
-	fmt.Println("Import only the temporary public Setup root CA into the browser's local trust store after comparing its SHA-256 fingerprint with this value. Remove that trust entry when Setup exits. Never bypass a certificate warning.")
-	setupURL := "https://" + listener.Addr().String() + "/"
-	if !*noBrowser {
+	fmt.Println("Copy the public root certificate to the browser workstation and import it only after comparing its SHA-256 fingerprint with this value. Remove that trust entry when Setup exits. Never bypass a certificate warning.")
+	if *remote {
+		fmt.Printf("Remote mode is enabled on IPv4 address %s only. Restrict TCP %s in the VM/network firewall to the administrator workstation; anyone with the complete access URL can control this Setup session.\n", host, listener.Addr().(*net.TCPAddr).Port)
+		fmt.Println("The access token is carried in the URL fragment, is not sent in HTTP requests or referrers, and is retained only in this browser tab's session storage.")
+	} else {
+		fmt.Println("The UI is bound to loopback only. The remote Debian server is managed through SSH.")
+	}
+	if !*remote && !*noBrowser {
 		if err := openSetupBrowser(setupURL); err != nil {
 			fmt.Printf("Could not open a browser automatically; open this URL manually: %s\n", setupURL)
 		}
 	}
-	fmt.Println("The UI is bound to loopback only. The remote Debian server is managed through SSH; no remote desktop or pre-existing Master URL is required.")
 	fmt.Printf("Local SSH known-hosts file: %s\n", filepath.Clean(knownHostsPath))
 	if runtime.GOOS == "windows" {
 		fmt.Println("Keep this terminal open while using Setup.")
@@ -107,8 +127,6 @@ func run() error {
 	return nil
 }
 
-
- 
 // newSetupMux constructs all local Setup UI routes. Keeping registration in one
 // testable constructor prevents duplicate Go 1.22+ ServeMux patterns from
 // panicking only when the workstation process starts.
@@ -225,20 +243,76 @@ func removeTemporarySetupRootCertificate(path string) error {
 	return nil
 }
 
-// validateSetupListenAddress validates the address used by the local Setup listener.
-func validateSetupListenAddress(listenAddr string) error {
+// discoverSetupIPv4Address selects a unique active non-loopback IPv4 address.
+func discoverSetupIPv4Address() (string, error) {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return "", fmt.Errorf("list network interfaces: %w", err)
+	}
+	addresses := make(map[string]struct{})
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		ifaceAddresses, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, address := range ifaceAddresses {
+			var ip net.IP
+			switch value := address.(type) {
+			case *net.IPNet:
+				ip = value.IP
+			case *net.IPAddr:
+				ip = value.IP
+			}
+			ip = ip.To4()
+			if ip == nil || !ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+				continue
+			}
+			addresses[ip.String()] = struct{}{}
+		}
+	}
+	candidates := make([]string, 0, len(addresses))
+	for address := range addresses {
+		candidates = append(candidates, address)
+	}
+	sort.Strings(candidates)
+	switch len(candidates) {
+	case 0:
+		return "", errors.New("remote Setup needs an active non-loopback IPv4 address; assign one or use --remote --listen <VM_IP>:0")
+	case 1:
+		return candidates[0], nil
+	default:
+		return "", fmt.Errorf("multiple active IPv4 addresses found (%s); select the administrator-facing interface with --remote --listen <VM_IP>:0", strings.Join(candidates, ", "))
+	}
+}
+
+// validateSetupListenAddress validates the IPv4 address used by the Setup listener.
+func validateSetupListenAddress(listenAddr string, remote bool) error {
 	host, portText, err := net.SplitHostPort(listenAddr)
-	if err != nil { return fmt.Errorf("invalid listen address: %w", err) }
+	if err != nil {
+		return fmt.Errorf("invalid listen address: %w", err)
+	}
 	port, err := strconv.Atoi(portText)
 	if err != nil || port < 0 || port > 65535 {
 		return errors.New("Setup HTTPS listener port must be between 0 and 65535")
 	}
 	if port == 80 {
-		return errors.New("TCP port 80 is prohibited; Setup requires HTTPS on a non-80 loopback port")
+		return errors.New("TCP port 80 is prohibited; Setup requires HTTPS on a non-80 port")
 	}
-	ip := net.ParseIP(strings.Trim(host,"[]"))
-	if ip == nil || !ip.IsLoopback() {
-		return errors.New("Euryphos Setup only listens on a loopback address; remote administration is performed through SSH")
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil || ip.To4() == nil {
+		return errors.New("Setup must bind to a numeric IPv4 address")
+	}
+	if remote {
+		if ip.IsLoopback() || !ip.IsGlobalUnicast() || ip.IsLinkLocalUnicast() {
+			return errors.New("remote Setup must bind to a specific, active, non-loopback unicast IPv4 address; wildcard addresses are prohibited")
+		}
+		return nil
+	}
+	if !ip.IsLoopback() {
+		return errors.New("non-loopback Setup access requires the explicit --remote option")
 	}
 	return nil
 }
@@ -255,19 +329,16 @@ func requireHTTPS(next http.Handler) http.Handler {
 }
 
 // generateSetupHTTPSIdentity creates the temporary HTTPS identity used by Setup.
-func generateSetupHTTPSIdentity(loopbackHost string, now time.Time) (*tls.Config, []byte, string, error) {
+func generateSetupHTTPSIdentity(bindHost string, now time.Time) (*tls.Config, []byte, string, error) {
 	if now.IsZero() {
 		return nil, nil, "", errors.New("certificate generation time is required")
 	}
-	host := strings.Trim(strings.TrimSpace(loopbackHost), "[]")
+	host := strings.Trim(strings.TrimSpace(bindHost), "[]")
 	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() {
-		return nil, nil, "", errors.New("Setup HTTPS identity must be bound to a loopback IP address")
+	if ip == nil || ip.To4() == nil || (!ip.IsLoopback() && (!ip.IsGlobalUnicast() || ip.IsLinkLocalUnicast())) {
+		return nil, nil, "", errors.New("Setup HTTPS identity requires a specific IPv4 unicast address")
 	}
 
-	// Use a private, short-lived ML-DSA-44 root CA and a separate ML-DSA-44
-	// localhost server leaf. The operator imports only the public root into
-	// the browser's local trust store; the CA private key never leaves memory.
 	rootKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("generate temporary Setup root CA key: %w", err)
@@ -296,16 +367,16 @@ func generateSetupHTTPSIdentity(loopbackHost string, now time.Time) (*tls.Config
 	}
 
 	rootTemplate := &x509.Certificate{
-		SignatureAlgorithm:  x509.MLDSA44,
-		SerialNumber:        rootSerial,
-		Subject:             pkix.Name{CommonName: "Euryphos Temporary Setup Root " + rootSerial.Text(16)},
-		NotBefore:           now.Add(-5 * time.Minute),
-		NotAfter:            now.Add(24 * time.Hour),
-		KeyUsage:            x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		SignatureAlgorithm: x509.MLDSA44,
+		SerialNumber: rootSerial,
+		Subject: pkix.Name{CommonName: "Euryphos Temporary Setup Root " + rootSerial.Text(16)},
+		NotBefore: now.Add(-5 * time.Minute),
+		NotAfter: now.Add(24 * time.Hour),
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 		BasicConstraintsValid: true,
-		IsCA:                true,
-		MaxPathLen:          0,
-		MaxPathLenZero:      true,
+		IsCA: true,
+		MaxPathLen: 0,
+		MaxPathLenZero: true,
 	}
 	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, rootKey.Public(), rootKey)
 	if err != nil {
@@ -316,19 +387,29 @@ func generateSetupHTTPSIdentity(loopbackHost string, now time.Time) (*tls.Config
 		return nil, nil, "", fmt.Errorf("parse temporary Setup root CA certificate: %w", err)
 	}
 
+	commonName := "Euryphos Temporary Setup " + ip.String()
+	dnsNames := []string(nil)
+	ipAddresses := []net.IP{ip.To4()}
+	if ip.IsLoopback() {
+		commonName = "localhost"
+		dnsNames = []string{"localhost"}
+		if !ip.Equal(net.ParseIP("127.0.0.1")) {
+			ipAddresses = append(ipAddresses, net.ParseIP("127.0.0.1"))
+		}
+	}
 	leafTemplate := &x509.Certificate{
-		SignatureAlgorithm:  x509.MLDSA44,
-		SerialNumber:        leafSerial,
-		Subject:             pkix.Name{CommonName: "localhost"},
-		NotBefore:           now.Add(-5 * time.Minute),
-		NotAfter:            now.Add(24 * time.Hour),
-		KeyUsage:            x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:         []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames:             []string{"localhost"},
-		IPAddresses:          []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1"), ip},
+		SignatureAlgorithm: x509.MLDSA44,
+		SerialNumber: leafSerial,
+		Subject: pkix.Name{CommonName: commonName},
+		NotBefore: now.Add(-5 * time.Minute),
+		NotAfter: now.Add(24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames: dnsNames,
+		IPAddresses: ipAddresses,
 		BasicConstraintsValid: true,
-		IsCA:                false,
-		AuthorityKeyId:      rootCert.SubjectKeyId,
+		IsCA: false,
+		AuthorityKeyId: rootCert.SubjectKeyId,
 	}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, rootCert, leafKey.Public(), rootKey)
 	if err != nil {
@@ -361,11 +442,11 @@ func generateSetupHTTPSIdentity(loopbackHost string, now time.Time) (*tls.Config
 
 	fingerprint := sha256.Sum256(rootDER)
 	config := &tls.Config{
-		MinVersion:     tls.VersionTLS13,
-		MaxVersion:     tls.VersionTLS13,
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
 		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
-		Certificates:   []tls.Certificate{pair},
-		NextProtos:     []string{"http/1.1"},
+		Certificates: []tls.Certificate{pair},
+		NextProtos: []string{"http/1.1"},
 	}
 	return config, rootCertificatePEM, hex.EncodeToString(fingerprint[:]), nil
 }
