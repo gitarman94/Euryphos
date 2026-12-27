@@ -147,7 +147,7 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-For a PR test candidate, use the artifact `euryphos-setup-test-candidate` attached to the **current exact-head PR Go workflow**. Do not download an artifact from an earlier run or use a moving-branch binary.
+For owner alpha testing, use only the exact-main `euryphos-setup-test-candidate` linked above from the current-main Go/installer workflow. Do not use an earlier artifact or a moving-branch binary.
 
 After downloading and extracting the artifact:
 
@@ -158,12 +158,12 @@ file euryphos-setup-linux-amd64
 ./euryphos-setup-linux-amd64 -h
 ```
 
-Confirm the source SHA in BUILD-INFO.txt equals the immutable source SHA recorded for the selected candidate in the Alpha Test Plan (`486fbd2bd96d8acdd409700833408a78cf036236` for artifact `17658446350`). Do not substitute the superseded `fb829a5a` candidate, a moving-branch build or an unverified binary. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This artifact is unsigned and is not a tagged release or production-approved installer.
+Confirm the source SHA in BUILD-INFO.txt equals the immutable source SHA recorded for the selected candidate in the Alpha Test Plan (`f04e00dc75bcdccbddb37f90a93ec5b6026ab890` for artifact `17986247314`). Do not substitute the superseded `fb829a5a` candidate, a moving-branch build or an unverified binary. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This artifact is unsigned and is not a tagged release or production-approved installer.
 
 For a local build, pin the exact reviewed PR commit. Do not use a moving branch or omit the linker pin:
 
 ```bash
-SOURCE_SHA="486fbd2bd96d8acdd409700833408a78cf036236" # exact alpha candidate source pin
+SOURCE_SHA="f04e00dc75bcdccbddb37f90a93ec5b6026ab890" # exact alpha candidate source pin
 git clone https://github.com/gitarman94/Euryphos.git
 cd Euryphos
 git checkout --detach "$SOURCE_SHA"
@@ -497,7 +497,7 @@ Current state:
 - PR #190 is merged to `main` as `b01436660bb398701aef135eeb3dd0265e383f25`; its numeric NATS/Master listener-port collision regression passed exact-head CI.
 - PR #192 is merged into `main` as `ac9dc419aca4eb577fabba177a8d456b46a95dcc`; its installer/source checkpoint is `fb829a5a1760c7d841981454899b30e2b79f3f39`.
 - Installer source-head push [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live NATS [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) passed.
-- Exact-source Setup test candidate: current-main workflow [#51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327), artifact [17658446350](https://github.com/gitarman94/Euryphos/actions/runs/51321058327/artifacts/17658446350). It is source-pinned to `486fbd2bd96d8acdd409700833408a78cf036236`; archive digest and internal checksum instructions are recorded above.
+- Exact-source Setup test candidate: current-main workflow [#52133968961](https://github.com/gitarman94/Euryphos/actions/runs/52133968961), artifact [17986247314](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17986247314). It is source-pinned to `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`; archive digest and internal checksum instructions are recorded above.
 - The controlled owner sequence is in [docs/ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md). First target is one full Debian 13 systemd VM or bare-metal host with Master + local SQLite + mandatory co-located NATS, no separate Agent.
 
 **Alpha execution order:**
@@ -518,12 +518,12 @@ Current state:
 
 **Current known limits:** No owner-workstation alpha result or owner full-system host result has been recorded yet. Hosted Debian 13/systemd container CI is useful automation evidence but is not the full-system VM/bare-metal test. Production execution is not authorized.
 
-## Approval and qualification evidence register — 2026-12-22
+## Approval and qualification evidence register — 2026-12-27
 
 | Gate | Required evidence | Status | Reviewer / evidence reference |
 |---|---|---|---|
-| Source-pinned Setup candidate | Exact current-main source pin, clean build, internal checksums, formats, Linux help | **PASS — UNSIGNED ALPHA CANDIDATE** | Push [#51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327), artifact [17658446350](https://github.com/gitarman94/Euryphos/actions/runs/51321058327/artifacts/17658446350); source `486fbd2`; ZIP digest `sha256:0d455650bf98f935945bdbdcf84b68db9b37cccd8737054e613055a5ac06ad4d`. |
-| Installer source-head automation | Go/vet, supply-chain, Setup browser trust lifecycle, hybrid/composite SSH, seven minimal-image prerequisites, Debian 13/systemd installer integration | **PASS — HOSTED CI ONLY** | Current-main push [#51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327), paired NATS [#51321058588](https://github.com/gitarman94/Euryphos/actions/runs/51321058588). This does not replace owner workstation or full-VM qualification. |
+| Source-pinned Setup candidate | Exact current-main source pin, clean build, internal checksums, formats, Linux help | **PASS — UNSIGNED ALPHA CANDIDATE** | Push [#52133968961](https://github.com/gitarman94/Euryphos/actions/runs/52133968961), artifact [17986247314](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17986247314); source `f04e00d`; ZIP digest `sha256:f15047b48548677dd031c0f59cc779b20c4d411b2ed5deb3eeb5fcc2c2463383`. |
+| Installer source-head automation | Go/vet, supply-chain, Setup browser trust lifecycle, hybrid/composite SSH, installer prerequisites, Debian 13/systemd install, Setup-over-SSH and SSH-loss recovery | **PASS — HOSTED CI ONLY** | Current-main push [#52133968961](https://github.com/gitarman94/Euryphos/actions/runs/52133968961), paired NATS [#52133968957](https://github.com/gitarman94/Euryphos/actions/runs/52133968957). This does not replace owner workstation or full-VM qualification. |
 | Owner workstation alpha | Browser trust import/removal, fingerprint, Setup restart/reconnect | **PENDING — ALPHA** | Owner test; record results. |
 | Full Debian 13/systemd Server | Full-system VM/bare metal, SELinux Enforcing, activation/failure/rollback/interruption and reboot/recovery | **PENDING — ISSUE #22** | Hosted container CI is not a substitute. |
 | Independent review and production runbook approval | Review #190 then #192; approve exact source/runbook for production use | **DEFERRED UNTIL AFTER ALPHA** | No independent review submitted. |
