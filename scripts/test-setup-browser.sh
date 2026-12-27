@@ -129,7 +129,9 @@ PY
 
 start_setup() {
   local log_file="$1"
-  "$setup_bin" --listen=127.0.0.1:0 --no-browser >"$log_file" 2>&1 &
+  expected_setup_ipv4="$2"
+  shift 2
+  "$setup_bin" "$@" --no-browser >"$log_file" 2>&1 &
   setup_pid="$!"
   read_setup_identity "$log_file"
 }
@@ -200,7 +202,15 @@ with sync_playwright() as playwright:
         body = page.locator("body").inner_text(timeout=5000)
         if "Install to a remote server" not in body:
             raise SystemExit("Chrome did not render the expected Setup UI body")
-        print("PASS: Chrome loaded the local Setup UI with the exact ML-DSA root trusted")
+        expected_token = url.partition("#access=")[2]
+        if not expected_token or page.url.find("#access=") >= 0:
+            raise SystemExit("Setup did not remove the access token fragment from the address bar")
+        stored_token = page.evaluate("sessionStorage.getItem(\'euryphosSetupAccessToken\')")
+        if stored_token != expected_token:
+            raise SystemExit("Setup did not retain the session token in this browser tab")
+        if expected_token in page.content():
+            raise SystemExit("Setup page source exposes the session token")
+        print("PASS: Chrome loaded Setup with the exact ML-DSA root trusted and kept the token out of page source")
     finally:
         context.close()
 PY
