@@ -94,24 +94,52 @@ func run() error {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	setupURL := "https://" + listener.Addr().String() + "/#access=" + app.token
-	fmt.Println("Euryphos Setup is running.")
-	fmt.Printf("Open this complete HTTPS address from the browser workstation: %s\n", setupURL)
-	fmt.Printf("Temporary Setup root CA SHA-256 fingerprint: %s\n", setupFingerprint)
-	fmt.Printf("Temporary public Setup root CA certificate file: %s\n", certificateFile)
-	fmt.Println("Copy the public root certificate to the browser workstation and import it only after comparing its SHA-256 fingerprint with this value. Remove that trust entry when Setup exits. Never bypass a certificate warning.")
-	if *remote {
-		fmt.Printf("Remote mode is enabled on IPv4 address %s only. Restrict TCP %d in the VM/network firewall to the administrator workstation; anyone with the complete access URL can control this Setup session.\n", host, listener.Addr().(*net.TCPAddr).Port)
-		fmt.Println("The access token is carried in the URL fragment, is not sent in HTTP requests or referrers, and is retained only in this browser tab's session storage.")
-	} else {
-		fmt.Println("The Setup UI is bound to IPv4 loopback only. The remote Debian server is managed through SSH.")
+	bootstrapServer, bootstrapListener, err := newSetupTrustBootstrapServer(host)
+	if err != nil {
+		return err
 	}
+	defer bootstrapServer.Close()
+	go func() {
+		if err := bootstrapServer.Serve(bootstrapListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("Setup certificate helper stopped unexpectedly: %v", err)
+		}
+	}()
+
+	setupURL := "https://" + listener.Addr().String() + "/#access=" + app.token
+	trustBootstrapURL := setupTrustBootstrapURL(bootstrapListener)
+	httpsPort := listener.Addr().(*net.TCPAddr).Port
+	helperPort := bootstrapListener.Addr().(*net.TCPAddr).Port
+
+	fmt.Println()
+	fmt.Println("EURYPHOS SETUP — READY")
+	fmt.Println()
+	fmt.Println("STEP 1 — Prepare browser trust (no SSH or file transfer required)")
+	fmt.Printf("Open this temporary certificate helper on the browser workstation: %s\n", trustBootstrapURL)
+	fmt.Println("Copy the complete PUBLIC CERTIFICATE block below into that page and download it.")
+	fmt.Printf("Expected root certificate SHA-256 fingerprint: %s\n", setupFingerprint)
+	fmt.Println("Verify the downloaded certificate fingerprint on the browser workstation before importing it.")
+	fmt.Println("Import it only as a CA for TLS server authentication. Never bypass a certificate warning.")
+	fmt.Println()
+	fmt.Println("----- PUBLIC SETUP ROOT CERTIFICATE — COPY THE CERTIFICATE BLOCK -----")
+	fmt.Print(string(setupRootCertificatePEM))
+	fmt.Println("----- END PUBLIC SETUP ROOT CERTIFICATE -----")
+	fmt.Println()
+	fmt.Println("STEP 2 — Open the secure Setup page after trust is installed")
+	fmt.Printf("Complete HTTPS Setup address (keep the #access token): %s\n", setupURL)
+	fmt.Println("Treat this complete address as a password; anyone who has it can control this temporary Setup session.")
+	if *remote {
+		fmt.Printf("Remote Setup binds only to %s. Restrict TCP %d (certificate helper) and TCP %d (HTTPS Setup) to the administrator workstation.\n", host, helperPort, httpsPort)
+	} else {
+		fmt.Printf("Setup is bound to IPv4 loopback only. Certificate helper port: %d; HTTPS Setup port: %d.\n", helperPort, httpsPort)
+		fmt.Println("The target server is managed only after you choose the SSH connection action in the browser.")
+	}
+	fmt.Println("The HTTP helper accepts only the public certificate and cannot access Setup APIs or the session token.")
+	fmt.Println("SSH is not used to open Setup or establish browser trust. SSH is used only for target management after you press Connect.")
 	if !*remote && !*noBrowser {
-		if err := openSetupBrowser(setupURL); err != nil {
-			fmt.Printf("Could not open a browser automatically; open this URL manually: %s\n", setupURL)
+		if err := openSetupBrowser(trustBootstrapURL); err != nil {
+			fmt.Printf("Could not open the certificate helper automatically; open this address manually: %s\n", trustBootstrapURL)
 		}
 	}
-	fmt.Printf("Local SSH known-hosts file: %s\n", filepath.Clean(knownHostsPath))
 	if runtime.GOOS == "windows" {
 		fmt.Println("Keep this terminal open while using Setup.")
 	}
@@ -121,6 +149,11 @@ func run() error {
 	defer signal.Stop(signals)
 	if err := serveSetupUI(server, tls.NewListener(listener, setupTLSConfig), app, signals); err != nil {
 		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := bootstrapServer.Shutdown(ctx); err != nil {
+		return fmt.Errorf("stop Setup certificate helper: %w", err)
 	}
 	fmt.Println("Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared.")
 	return nil
