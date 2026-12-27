@@ -298,7 +298,7 @@ func listSetupIPv4Interfaces() ([]setupIPv4Interface, error) {
 		return candidates[i].Name < candidates[j].Name
 	})
 	if len(candidates) == 0 {
-		return nil, errors.New("remote Setup needs an active non-loopback IPv4 address; assign one or specify --remote --listen <VM_IP>:0")
+		return nil, errors.New("remote Setup needs an active non-loopback IPv4 address; assign one or specify --ipv4 <VM_IP>")
 	}
 	return candidates, nil
 }
