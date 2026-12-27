@@ -132,7 +132,7 @@ Setup uses the only active non-loopback IPv4 address automatically. If more than
 ./euryphos-setup-linux-amd64 --ipv4 192.168.1.50
 ```
 
-The `--ipv4` switch implies remote mode and chooses an available TCP port. It accepts only a numeric IPv4 address assigned to this VM. Do not combine it with `--listen`. The equivalent explicit remote form is `--remote --listen 192.168.1.50:0`. Replace the example address with the VM's actual IPv4 address. Wildcard binds are rejected.
+The `--ipv4` switch implies remote mode and chooses an available TCP port. It accepts only a numeric IPv4 address assigned to an active interface on this VM. Do not combine it with `--listen`. The equivalent explicit remote form is `--remote --listen 192.168.1.50:0`. Replace the example address with the VM's actual IPv4 address. Wildcard binds are rejected.
 
 The temporary root PEM exists on the machine running Setup. Copy it to the browser workstation over verified SSH, compare its SHA-256 fingerprint with the value printed by Setup, then import only that temporary public root CA into the browser's TLS server trust store. Never bypass a certificate warning. Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP. After stopping Setup, remove the trust entry and verify the temporary PEM was deleted.
 
