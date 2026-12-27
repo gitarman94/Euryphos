@@ -78,6 +78,57 @@ func TestSetupPlanDigestIncludesManagementHTTPSBind(t *testing.T) {
 	if first == second { t.Fatal("changing the management HTTPS bind must change the approved plan digest") }
 }
 
+func TestChooseSetupIPv4InterfaceDefaultsWhenOnlyOneCandidateExists(t *testing.T) {
+	candidates := []setupIPv4Interface{{Name: "ens18", Address: "192.168.10.20"}}
+	var output bytes.Buffer
+	got, err := chooseSetupIPv4Interface(candidates, strings.NewReader(""), &output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "192.168.10.20" {
+		t.Fatalf("selected address = %q, want %q", got, "192.168.10.20")
+	}
+	if !strings.Contains(output.String(), "ens18") || strings.Contains(output.String(), "Select the interface") {
+		t.Fatalf("single-interface selection should announce the default without prompting: %q", output.String())
+	}
+}
+
+func TestChooseSetupIPv4InterfacePromptsAndUsesNumberedSelection(t *testing.T) {
+	candidates := []setupIPv4Interface{
+		{Name: "ens18", Address: "192.168.10.20"},
+		{Name: "ens19", Address: "10.20.30.40"},
+		{Name: "enp1s0", Address: "172.16.0.5"},
+	}
+	var output bytes.Buffer
+	got, err := chooseSetupIPv4Interface(candidates, strings.NewReader("bad\n4\n2\n"), &output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "10.20.30.40" {
+		t.Fatalf("selected address = %q, want %q", got, "10.20.30.40")
+	}
+	text := output.String()
+	for _, required := range []string{"1) ens18 — 192.168.10.20", "2) ens19 — 10.20.30.40", "3) enp1s0 — 172.16.0.5", "Enter a number from 1 to 3.", "Selected ens19 (10.20.30.40)"} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("interface selection output is missing %q: %s", required, text)
+		}
+	}
+	if strings.Count(text, "Select the interface") != 3 {
+		t.Fatalf("invalid selections should reprompt before startup: %s", text)
+	}
+}
+
+func TestChooseSetupIPv4InterfaceFailsClosedOnEOF(t *testing.T) {
+	candidates := []setupIPv4Interface{
+		{Name: "ens18", Address: "192.168.10.20"},
+		{Name: "ens19", Address: "10.20.30.40"},
+	}
+	var output bytes.Buffer
+	if _, err := chooseSetupIPv4Interface(candidates, strings.NewReader(""), &output); err == nil {
+		t.Fatal("missing interface selection must prevent Setup startup")
+	}
+}
+
 func TestSetupListenAddressRequiresExplicitRemoteMode(t *testing.T) {
 	for _, address := range []string{"127.0.0.1:80","0.0.0.0:443","192.0.2.1:443","localhost:443","[::1]:8443"} {
 		if err := validateSetupListenAddress(address, false); err == nil {
