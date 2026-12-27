@@ -39,13 +39,13 @@ The canonical requirements, dependencies and current work queue are in the [Impl
 
 From the repository root, using the Go toolchain pinned by go.mod:
 
-\`\`\`bash
+```bash
 go test ./...
 go vet ./...
 mkdir -p bin
 go build -trimpath -o bin/euryphos-server ./cmd/euryphos-server
 go build -trimpath -o bin/euryphos-setup ./cmd/euryphos-setup
-\`\`\`
+```
 
 Use exact-head CI as the branch validation record. Unit tests, CI and container fixtures do not establish host qualification.
 
@@ -120,15 +120,15 @@ Keep the terminal open. By default, Setup binds only to IPv4 loopback and prints
 
 When Setup runs on a VM or remote Linux workstation and the browser is on another computer, explicitly enable remote browser access:
 
-\`\`\`bash
+```bash
 ./euryphos-setup-linux-amd64 --remote
-\`\`\`
+```
 
 Setup uses the only active non-loopback IPv4 address automatically. If more than one is available, it lists the interfaces and asks you to choose by number before starting the listener. It binds only the selected address. To select an address without the prompt, pass it explicitly:
 
-\`\`\`bash
+```bash
 ./euryphos-setup-linux-amd64 --remote --listen 192.168.1.50:0
-\`\`\`
+```
 
 Replace the example address with an IPv4 address assigned to the VM. Wildcard binds are rejected. Setup prints the complete HTTPS URL with a temporary access token in its URL fragment. Open that complete URL only in the administrator's browser; the token is not sent in HTTP requests or referrers and is held in that browser tab's session storage. Anyone possessing the full URL can control that Setup session.
 
