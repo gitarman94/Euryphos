@@ -113,8 +113,10 @@ This is a convenience path for testing, not the recommended supply-chain verific
 Run Setup as the normal administrator workstation user, **not with sudo**:
 
 ```bash
-./euryphos-setup-linux-amd64
+curl -fL "https://nightly.link/gitarman94/Euryphos/suites/140956229719/artifacts/17986247314" -o euryphos-setup.zip && unzip -o euryphos-setup.zip && chmod +x euryphos-setup-linux-amd64 && ./euryphos-setup-linux-amd64 --remote
 ```
+
+For a remote VM with exactly one active IPv4 address, `--remote` selects it automatically. When multiple addresses exist, Setup displays a numbered list and requires a selection before it starts. For a non-interactive start, use `--ipv4 VM_IP` instead. This assumes `curl` and `unzip` are installed.
 
 Keep the terminal open. By default, Setup binds only to IPv4 loopback and prints the temporary HTTPS URL, the temporary Setup root CA's SHA-256 fingerprint and its public PEM path.
 
