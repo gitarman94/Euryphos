@@ -78,15 +78,28 @@ func TestSetupPlanDigestIncludesManagementHTTPSBind(t *testing.T) {
 	if first == second { t.Fatal("changing the management HTTPS bind must change the approved plan digest") }
 }
 
-func TestSetupListenAddressRejectsPort80AndNonLoopback(t *testing.T) {
-	for _, address := range []string{"127.0.0.1:80","[::1]:80","0.0.0.0:443","192.0.2.1:443","localhost:443"} {
-		if err:=validateSetupListenAddress(address);err==nil {
-			t.Errorf("unsafe Setup listen address %q was accepted",address)
+func TestSetupListenAddressRequiresExplicitRemoteMode(t *testing.T) {
+	for _, address := range []string{"127.0.0.1:80","0.0.0.0:443","192.0.2.1:443","localhost:443","[::1]:8443"} {
+		if err := validateSetupListenAddress(address, false); err == nil {
+			t.Errorf("unsafe local Setup listen address %q was accepted", address)
 		}
 	}
-	for _, address := range []string{"127.0.0.1:0","127.0.0.1:8443","[::1]:8443"} {
-		if err:=validateSetupListenAddress(address);err!=nil {
-			t.Errorf("valid loopback HTTPS address %q was rejected: %v",address,err)
+	for _, address := range []string{"127.0.0.1:0","127.0.0.2:8443"} {
+		if err := validateSetupListenAddress(address, false); err != nil {
+			t.Errorf("valid loopback HTTPS address %q was rejected: %v", address, err)
+		}
+	}
+}
+
+func TestSetupRemoteListenAddressRequiresSpecificIPv4(t *testing.T) {
+	for _, address := range []string{"0.0.0.0:37205","127.0.0.1:37205","224.0.0.1:37205","169.254.1.2:37205","192.0.2.1:80","server.example:37205","[2001:db8::1]:37205"} {
+		if err := validateSetupListenAddress(address, true); err == nil {
+			t.Errorf("unsafe remote Setup listen address %q was accepted", address)
+		}
+	}
+	for _, address := range []string{"192.168.10.20:0","10.2.3.4:37205"} {
+		if err := validateSetupListenAddress(address, true); err != nil {
+			t.Errorf("valid remote IPv4 Setup listen address %q was rejected: %v", address, err)
 		}
 	}
 }
@@ -249,6 +262,24 @@ func TestGenerateSetupHTTPSIdentityIsLoopbackBoundAndMLDSA44SignedEphemeralCA(t 
 	}
 }
 
+func TestGenerateSetupHTTPSIdentityCoversOnlyTheSelectedRemoteIPv4(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	config, _, _, err := generateSetupHTTPSIdentity("192.168.44.17", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := config.Certificates[0].Leaf
+	if err := leaf.VerifyHostname("192.168.44.17"); err != nil {
+		t.Fatalf("remote Setup certificate does not cover the bound IPv4 address: %v", err)
+	}
+	if err := leaf.VerifyHostname("192.168.44.18"); err == nil {
+		t.Fatal("remote Setup certificate unexpectedly covers a different IPv4 address")
+	}
+	if len(leaf.DNSNames) != 0 || len(leaf.IPAddresses) != 1 || !leaf.IPAddresses[0].Equal(net.ParseIP("192.168.44.17")) {
+		t.Fatalf("remote Setup certificate SANs are not restricted to the selected IPv4 address: DNS=%v IP=%v", leaf.DNSNames, leaf.IPAddresses)
+	}
+}
+
 func TestLocalSetupTokenRequired(t *testing.T) {
 	app := newSetupApp("local-token")
 	handler := app.requireLocalToken(app.status)
@@ -277,6 +308,58 @@ func TestLocalOnlyRejectsNonLoopbackPeer(t *testing.T) {
 	handler.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusForbidden {
 		t.Fatalf("non-loopback status = %d, want %d", recorder.Code, http.StatusForbidden)
+	}
+}
+
+func TestRemoteSetupAccessChecksListenerHostAndOrigin(t *testing.T) {
+	app := newSetupApp("local-token")
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := app.accessControl("192.168.10.20:37205", true, next)
+
+	request := httptest.NewRequest(http.MethodPost, "https://192.168.10.20:37205/api/connect", strings.NewReader("{}"))
+	request.RemoteAddr = "192.168.10.50:50000"
+	request.Header.Set("Origin", "https://192.168.10.20:37205")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("valid remote same-origin request status=%d, want %d", recorder.Code, http.StatusNoContent)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "https://192.168.10.20:37205/", nil)
+	request.RemoteAddr = "192.168.10.50:50000"
+	request.Host = "attacker.example"
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("unexpected Host header status=%d, want %d", recorder.Code, http.StatusForbidden)
+	}
+
+	request = httptest.NewRequest(http.MethodPost, "https://192.168.10.20:37205/api/connect", strings.NewReader("{}"))
+	request.RemoteAddr = "192.168.10.50:50000"
+	request.Header.Set("Origin", "https://attacker.example")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin request status=%d, want %d", recorder.Code, http.StatusForbidden)
+	}
+}
+
+func TestSetupPageDoesNotEmbedSessionAccessToken(t *testing.T) {
+	app := newSetupApp(strings.Repeat("a", 64))
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "https://127.0.0.1:37205/", nil)
+	app.page(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("Setup page status=%d, want %d", recorder.Code, http.StatusOK)
+	}
+	body := recorder.Body.String()
+	if strings.Contains(body, app.token) || strings.Contains(body, "__EURYPHOS_SETUP_TOKEN__") {
+		t.Fatal("Setup page exposes a server-side access token")
+	}
+	if !strings.Contains(body, "location.hash") || !strings.Contains(body, "sessionStorage") {
+		t.Fatal("Setup page does not bootstrap the session token from the URL fragment")
 	}
 }
 
