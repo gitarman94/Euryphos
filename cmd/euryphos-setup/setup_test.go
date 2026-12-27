@@ -761,8 +761,10 @@ func TestSetupUIExplainsLocalControllerAndSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := string(page)
-	if !strings.Contains(content, "loopback") || !strings.Contains(content, "SSH") {
-		t.Fatal("Setup UI must explain the local controller and initial SSH channel")
+	for _, required := range []string{"loopback", "--remote", "SSH"} {
+		if !strings.Contains(content, required) {
+			t.Fatalf("Setup UI must explain local/remote browser access and SSH management; missing %q", required)
+		}
 	}
 	if !strings.Contains(content, "value=\"custom\" disabled") {
 		t.Fatal("unsupported Custom topology must be disabled in the Setup UI")
