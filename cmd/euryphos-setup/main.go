@@ -40,10 +40,10 @@ func main() {
 
 // run dispatches a Setup command or starts the Setup interface.
 func run() error {
-	listenAddr := flag.String("listen", "127.0.0.1:0", "IPv4 address and TCP port for the Setup HTTPS listener")
+	listenAddr := flag.String("listen", "127.0.0.1:0", "local or remote IPv4 address and TCP port for the Setup HTTPS listener")
 	ipv4 := flag.String("ipv4", "", "bind remote Setup to this specific local IPv4 address (implies --remote)")
 	remote := flag.Bool("remote", false, "enable authenticated browser access from a remote workstation")
-	noBrowser := flag.Bool("no-browser", false, "do not open the local Setup UI in the default browser")
+	noBrowser := flag.Bool("no-browser", false, "do not open the Setup UI in the default browser")
 	flag.Parse()
 
 	resolvedListenAddr, remoteMode, err := resolveSetupListenAddress(*listenAddr, *ipv4, *remote, os.Stdin, os.Stdout)
@@ -104,7 +104,7 @@ func run() error {
 		fmt.Printf("Remote mode is enabled on IPv4 address %s only. Restrict TCP %d in the VM/network firewall to the administrator workstation; anyone with the complete access URL can control this Setup session.\n", host, listener.Addr().(*net.TCPAddr).Port)
 		fmt.Println("The access token is carried in the URL fragment, is not sent in HTTP requests or referrers, and is retained only in this browser tab's session storage.")
 	} else {
-		fmt.Println("The UI is bound to loopback only. The remote Debian server is managed through SSH.")
+		fmt.Println("The Setup UI is bound to IPv4 loopback only. The remote Debian server is managed through SSH.")
 	}
 	if !*remote && !*noBrowser {
 		if err := openSetupBrowser(setupURL); err != nil {
@@ -213,17 +213,17 @@ func serveSetupUI(server *http.Server, listener net.Listener, app *setupApp, sig
 
 	select {
 	case sig := <-signals:
-		log.Printf("Received %s; stopping local Setup UI.", sig)
+		log.Printf("Received %s; stopping Setup UI.", sig)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := server.Shutdown(ctx); err != nil {
 			_ = server.Close()
-			return fmt.Errorf("stop local Setup UI: %w", err)
+			return fmt.Errorf("stop Setup UI: %w", err)
 		}
 	case err := <-serverErrors:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			_ = server.Close()
-			return fmt.Errorf("local Setup UI stopped unexpectedly: %w", err)
+			return fmt.Errorf("Setup UI stopped unexpectedly: %w", err)
 		}
 	}
 	return nil
