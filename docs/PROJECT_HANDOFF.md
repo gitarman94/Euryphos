@@ -23,7 +23,7 @@
 - Debian 13 evidence artifacts: [systemd installer #17993446442](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993446442), [Setup-over-SSH #17993517785](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993517785), [SSH-loss recovery #17993561922](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993561922). These are hosted container/CI results, not full-system VM qualification.
 - Artifact #17993746966 is the previous candidate. It includes the remote Setup correction but does not include the terminal-copy certificate helper; do not use it for the current no-SSH browser trust test.
 - Server PR [#208](https://github.com/gitarman94/Euryphos/pull/208) adds the isolated HTTP paste helper, copyable terminal PEM, explicit browser-only UI path and updated directions. Exact-source validation is running; no replacement artifact is available yet.
-- The replacement candidate must be produced from PR #208's exact source head after all CI jobs pass. A browser-only UI test can stop at the Connect screen without SSH; target installation/management still uses hybrid/composite SSH.
+- The replacement candidate must be produced from PR #208's exact source head after all CI jobs pass. A browser-only UI test stops at the Setup browser session page with the optional target-connection section left collapsed; no SSH is opened. Target installation/management still uses hybrid/composite SSH.
 
 ## Delivery order
 
