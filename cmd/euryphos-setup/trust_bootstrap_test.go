@@ -51,7 +51,7 @@ func TestSetupTrustBootstrapServesOnlyThePasteHelper(t *testing.T) {
 }
 
 func TestSetupTrustBootstrapRejectsUnexpectedHostMethodsAndPaths(t *testing.T) {
-	handler := setupTrustBootstrapHandlerForTest("192.0.2.18:43123")
+	handler := setupTrustBootstrapHandler("192.0.2.18:43123")
 	tests := []struct {
 		name string
 		method string
@@ -95,7 +95,7 @@ func TestSetupTrustBootstrapBindsOnlyTheSelectedIPv4(t *testing.T) {
 		t.Fatal("trust bootstrap listener did not receive an ephemeral port")
 	}
 	for _, invalid := range []string{"", "0.0.0.0", "192.0.2.1", "::1", "localhost"} {
-				if _, _, err := newSetupTrustBootstrapServer(invalid); err == nil {
+		if _, _, err := newSetupTrustBootstrapServer(invalid); err == nil {
 			t.Errorf("invalid trust bootstrap bind address %q was accepted", invalid)
 		}
 	}
