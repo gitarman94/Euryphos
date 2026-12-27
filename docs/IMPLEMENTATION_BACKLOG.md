@@ -45,7 +45,7 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 
 **Dependencies/owner:** Merged PRs #192 and #207 plus the terminal-copy helper branch and its exact-source CI candidate; actual owner workstation/browser. A disposable target and hybrid/composite SSH are needed only for the later restart/reconnect portion. Independent review and production runbook approval are not alpha prerequisites.
 
-**Acceptance evidence:** Redacted OS/browser versions, Setup binary/source SHA, fingerprints, trust import/removal, restart/reconnect logs and pass/fail record on owning issue.
+**Acceptance evidence:** Redacted OS/browser versions, Setup binary/source SHA, helper/HTTPS addresses, fingerprints, trust import/removal, browser restart logs and browser-only pass/fail record on owning issue. Record SSH restart/reconnect evidence separately when that test is authorized.
 
 **Next:** Full-system Server qualification #22.
 
