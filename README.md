@@ -121,7 +121,7 @@ Run Setup as the normal administrator workstation user, **not with sudo**:
 
 For a remote VM with exactly one active IPv4 address, `--remote` selects it automatically. When multiple addresses exist, Setup displays a numbered list and requires a selection before it starts. For a non-interactive start, use `--ipv4 VM_IP` instead.
 
-Keep the terminal open. By default, Setup binds only to IPv4 loopback and prints the temporary HTTPS URL, the temporary Setup root CA's SHA-256 fingerprint and its public PEM path.
+Keep the terminal open. Setup prints a temporary certificate-helper URL, the public root certificate as a copyable PEM block, its DER SHA-256 fingerprint, and the authenticated HTTPS Setup URL. No SSH connection or VM-to-workstation file transfer is needed to establish browser trust or review the Setup page.
 
 When Setup runs on a VM or remote Linux workstation and the browser is on another computer, explicitly enable remote browser access:
 
@@ -137,11 +137,12 @@ Setup uses the only active non-loopback IPv4 address automatically. If more than
 
 The `--ipv4` switch implies remote mode and chooses an available TCP port. It accepts only a numeric IPv4 address assigned to an active interface on this VM. Do not combine it with `--listen`. The equivalent explicit remote form is `--remote --listen 192.168.1.50:0`. Replace the example address with the VM's actual IPv4 address. Wildcard binds are rejected.
 
-The temporary root PEM exists on the machine running Setup. Copy it to the browser workstation over verified SSH, compare its SHA-256 fingerprint with the value printed by Setup, then import only that temporary public root CA into the browser's TLS server trust store. Never bypass a certificate warning. Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP. After stopping Setup, remove the trust entry and verify the temporary PEM was deleted.
+The temporary root PEM stays on the machine running Setup. The terminal prints the public certificate block so you can copy/paste it; no SCP, SSH, shared folder or VM file copy is needed for browser trust.
 
-1. Open the printed URL in a supported workstation browser. Verify the root CA fingerprint exactly as printed before importing that temporary public root for TLS server authentication. Never bypass a browser certificate warning or trust a certificate with a different fingerprint.
-2. Follow the browser-specific trust and cleanup instructions in [Installer Operator Runbook §4](docs/INSTALLER_OPERATOR_RUNBOOK.md#4-build-and-start-setup-on-the-workstation). Remove the temporary root from the browser trust store after Setup exits.
-3. In Setup, enter the Debian target address, SSH port and administrator account. Select the approved authentication method. Independently verify the target SSH host-key fingerprint through its console or another trusted channel before accepting it.
+1. Open the printed **HTTP certificate helper** URL on the browser workstation. Copy only the complete `BEGIN CERTIFICATE` … `END CERTIFICATE` block from the VM terminal, paste it into the helper and download the PEM locally. The helper is not an authenticated Setup session; it has no token or Setup API access and accepts only the public certificate.
+2. On the browser workstation, calculate the downloaded certificate's DER SHA-256 fingerprint with a trusted local tool. It must exactly match the fingerprint printed in the VM terminal. Only then import it as a CA for TLS server authentication. Never bypass a browser certificate warning or trust a certificate with a different fingerprint.
+3. Open the complete HTTPS Setup URL from the VM terminal, including its `#access=` token. Restrict both the helper and HTTPS TCP ports in the VM/network firewall to the administrator workstation. Follow the browser-specific trust and cleanup instructions in [Installer Operator Runbook §4](docs/INSTALLER_OPERATOR_RUNBOOK.md#4-build-and-start-setup-on-the-workstation), then remove the temporary root from the browser trust store after Setup exits.
+4. To test only browser access and the Setup interface, stop at the first Connect screen. **No SSH connection is made until you click “Connect over SSH and inspect server.”** Installing or managing the Debian target does require SSH in the current implementation. Independently verify the target SSH host-key fingerprint through its console or another trusted channel before accepting it.
 4. Run the target preflight and resolve any issue before proceeding. Select **Basic · single-node Master + SQLite + required NATS**. Enter the explicit Master HTTPS management IPv4 and port; do not use a wildcard bind.
 5. Review the generated plan, including target identity, pinned source, installer digest, network bindings and actions. Approve only the plan you verified.
 6. Let Setup transfer and run the pinned installer over the verified SSH connection. This base installation is not yet Ready.
