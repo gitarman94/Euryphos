@@ -22,6 +22,7 @@ const (
 	HealthProbeSubject                = "euryphos.v1.health.probe"
 	BootstrapSubject                  = "euryphos.v1.bootstrap.enroll"
 	authCalloutAccount                = "EURYPHOS_AUTH"
+	brokerControlAccount               = "EURYPHOS_SYSTEM"
 	serverCertificate                 = "/etc/euryphos/pki/services/nats-internal_service_server/tls.crt"
 	serverPrivateKey                  = "/etc/euryphos/pki/services/nats-internal_service_server/tls.key"
 	trustedRoots                      = "/etc/euryphos/pki/trust/trust-roots.pem"
@@ -120,6 +121,60 @@ func ValidateMaterialsForIngress(
 	)
 }
 
+// ValidateNATSControlIdentity validates the separately scoped broker-control
+// client certificate. It is not interchangeable with the auth-callout identity.
+func ValidateNATSControlIdentity(
+	serverIdentity pki.Identity,
+	controlCertificatePEM, controlKeyPEM, trustBundlePEM []byte,
+	now time.Time,
+) error {
+	if err := serverIdentity.Validate(); err != nil {
+		return fmt.Errorf("validate NATS server identity for control certificate: %w", err)
+	}
+	controlIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-control",
+		DeploymentID: serverIdentity.DeploymentID,
+		NodeID: serverIdentity.NodeID,
+	}
+	if _, err := pki.ValidateIdentityCertificate(controlCertificatePEM, controlKeyPEM, trustBundlePEM, controlIdentity, now); err != nil {
+		return fmt.Errorf("validate dedicated NATS broker-control client identity: %w", err)
+	}
+	return nil
+}
+
+// RenderValidatedForIngressWithControl renders production NATS configuration
+// only after every client identity, including the separate KICK control
+// identity, has been validated against the approved trust bundle.
+func RenderValidatedForIngressWithControl(
+	serverIdentity pki.Identity,
+	serverCertificatePEM, serverKeyPEM []byte,
+	masterCertificatePEM, masterKeyPEM []byte,
+	authCertificatePEM, authKeyPEM []byte,
+	controlCertificatePEM, controlKeyPEM []byte,
+	trustBundlePEM []byte,
+	authIssuerPublicKey, authXKeyPublicKey string,
+	now time.Time,
+) ([]byte, error) {
+	listenAddress, err := AgentWSSListenAddress(serverIdentity)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateMaterialsForIngress(
+		serverIdentity,
+		serverCertificatePEM, serverKeyPEM,
+		masterCertificatePEM, masterKeyPEM,
+		authCertificatePEM, authKeyPEM,
+		trustBundlePEM, now,
+	); err != nil {
+		return nil, err
+	}
+	if err := ValidateNATSControlIdentity(serverIdentity, controlCertificatePEM, controlKeyPEM, trustBundlePEM, now); err != nil {
+		return nil, err
+	}
+	return renderValidatedWithControl(serverIdentity.DeploymentID, serverIdentity.NodeID, listenAddress, authIssuerPublicKey, authXKeyPublicKey, true)
+}
+
 func validateMaterialsForIdentity(
 	serverIdentity pki.Identity,
 	serverCertificatePEM, serverKeyPEM []byte,
@@ -181,6 +236,41 @@ func RenderValidated(
 	return renderValidated(deploymentID, nodeID, AgentWSSLoopbackFixtureListenAddr, authIssuerPublicKey, authXKeyPublicKey)
 }
 
+// RenderValidatedWithControl renders the loopback-only live-broker fixture
+// with a separate, validated broker-control client identity. It is intended
+// for integration tests; production Setup uses RenderValidatedForIngressWithControl.
+func RenderValidatedWithControl(
+	deploymentID, nodeID string,
+	serverCertificatePEM, serverKeyPEM []byte,
+	masterCertificatePEM, masterKeyPEM []byte,
+	authCertificatePEM, authKeyPEM []byte,
+	controlCertificatePEM, controlKeyPEM []byte,
+	trustBundlePEM []byte,
+	authIssuerPublicKey, authXKeyPublicKey string,
+	now time.Time,
+) ([]byte, error) {
+	serverIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer,
+		Service: "nats",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+		IPAddresses: []string{"127.0.0.1"},
+	}
+	if err := ValidateMaterials(
+		deploymentID, nodeID,
+		serverCertificatePEM, serverKeyPEM,
+		masterCertificatePEM, masterKeyPEM,
+		authCertificatePEM, authKeyPEM,
+		trustBundlePEM, now,
+	); err != nil {
+		return nil, err
+	}
+	if err := ValidateNATSControlIdentity(serverIdentity, controlCertificatePEM, controlKeyPEM, trustBundlePEM, now); err != nil {
+		return nil, err
+	}
+	return renderValidatedWithControl(deploymentID, nodeID, AgentWSSLoopbackFixtureListenAddr, authIssuerPublicKey, authXKeyPublicKey, true)
+}
+
 // RenderValidatedForIngress renders the production configuration only after
 // validating the SAN-bound public identity and the operational client roles.
 func RenderValidatedForIngress(
@@ -209,6 +299,12 @@ func RenderValidatedForIngress(
 }
 
 func renderValidated(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey string) ([]byte, error) {
+	return renderValidatedWithControl(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey, false)
+}
+
+// renderValidatedWithControl adds the separate system-account identity used
+// only for broker-directed KICK requests. The auth-callout identity is unchanged.
+func renderValidatedWithControl(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey string, includeBrokerControl bool) ([]byte, error) {
 	if !nkeys.IsValidPublicAccountKey(authIssuerPublicKey) {
 		return nil, errors.New("NATS auth-callout issuer must be a valid dedicated account public NKey")
 	}
@@ -218,7 +314,7 @@ func renderValidated(deploymentID, nodeID, websocketListenAddress, authIssuerPub
 	if _, err := nkeys.FromPublicKey(authXKeyPublicKey); err != nil {
 		return nil, fmt.Errorf("NATS auth-callout encryption key is invalid: %w", err)
 	}
-	return renderWithWSSListenAddress(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey)
+	return renderWithWSSListenAddressAndControl(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey, includeBrokerControl)
 }
 
 // render is retained for isolated loopback broker tests only. Production code
@@ -230,6 +326,10 @@ func render(deploymentID, nodeID, authIssuerPublicKey, authXKeyPublicKey string)
 // renderWithWSSListenAddress returns the fixed fail-closed configuration after
 // its caller has established the certificate and auth-callout key preconditions.
 func renderWithWSSListenAddress(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey string) ([]byte, error) {
+	return renderWithWSSListenAddressAndControl(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey, false)
+}
+
+func renderWithWSSListenAddressAndControl(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey string, includeBrokerControl bool) ([]byte, error) {
 	authIdentity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceClient,
 		Service: "nats-auth",
@@ -255,8 +355,22 @@ func renderWithWSSListenAddress(deploymentID, nodeID, websocketListenAddress, au
 		return nil, fmt.Errorf("invalid NATS Agent WSS listen address: %w", err)
 	}
 	authUser := "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats-auth"
+	if includeBrokerControl {
+		controlIdentity := pki.Identity{
+			Purpose: pki.PurposeInternalServiceClient,
+			Service: "nats-control",
+			DeploymentID: deploymentID,
+			NodeID: nodeID,
+		}
+		if err := controlIdentity.Validate(); err != nil {
+			return nil, fmt.Errorf("invalid NATS broker-control identity: %w", err)
+		}
+	}
 
 	var b strings.Builder
+	if includeBrokerControl {
+		fmt.Fprintf(&b, "system_account: %s\n", brokerControlAccount)
+	}
 	fmt.Fprintf(&b, "listen: %s\n", strconv.Quote(ListenAddress))
 	b.WriteString("max_payload: 2MB\n")
 	b.WriteString("jetstream {\n")
@@ -300,6 +414,11 @@ func renderWithWSSListenAddress(deploymentID, nodeID, websocketListenAddress, au
 	b.WriteString("      }\n")
 	b.WriteString("    ]\n")
 	b.WriteString("  }\n")
+	if includeBrokerControl {
+		// The account must exist for auth-callout JWT placement, but must not
+		// define a static user: nats-control must pass through CRL validation.
+		fmt.Fprintf(&b, "  %s: {}\n", brokerControlAccount)
+	}
 	b.WriteString("}\n")
 	b.WriteString("authorization {\n")
 	b.WriteString("  timeout: 2\n")
@@ -307,6 +426,9 @@ func renderWithWSSListenAddress(deploymentID, nodeID, websocketListenAddress, au
 	fmt.Fprintf(&b, "    account: %s\n", strconv.Quote(authCalloutAccount))
 	fmt.Fprintf(&b, "    issuer: %s\n", strconv.Quote(authIssuerPublicKey))
 	b.WriteString("    auth_users: [" + strconv.Quote(authUser) + "]\n")
+	if includeBrokerControl {
+		b.WriteString("    allowed_accounts: [" + strconv.Quote(brokerControlAccount) + "]\n")
+	}
 	fmt.Fprintf(&b, "    xkey: %s\n", strconv.Quote(authXKeyPublicKey))
 	b.WriteString("  }\n")
 	b.WriteString("}\n")

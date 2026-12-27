@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	CertificateIdentityDevice = "device"
-	CertificateIdentityMaster = "master"
+	CertificateIdentityDevice  = "device"
+	CertificateIdentityMaster  = "master"
+	CertificateIdentityControl = "control"
 )
 
 // CertificateSession is the non-secret identity binding produced by a
@@ -58,7 +59,7 @@ func (s CertificateSession) Validate() error {
 			return fmt.Errorf("certificate session client name: %w", err)
 		}
 	}
-	if s.IdentityType != CertificateIdentityDevice && s.IdentityType != CertificateIdentityMaster {
+	if s.IdentityType != CertificateIdentityDevice && s.IdentityType != CertificateIdentityMaster && s.IdentityType != CertificateIdentityControl {
 		return errors.New("certificate session has an unsupported identity type")
 	}
 	if err := validateSessionText(s.IdentityID, 256); err != nil {
@@ -91,6 +92,11 @@ func (s CertificateSession) Validate() error {
 		hex.EncodeToString(issuerHash[:]) != s.IssuerFingerprintSHA256 ||
 		strings.ToLower(leaf.SerialNumber.Text(16)) != s.CertificateSerialHex {
 		return errors.New("certificate session identity does not match its verified chain")
+	}
+	if s.IdentityType == CertificateIdentityControl {
+		if !HasNATSControlServiceIdentity(leaf) || leaf.URIs[0].String() != s.IdentityID {
+			return errors.New("broker-control session identity does not match its verified certificate")
+		}
 	}
 	var chainExpiry time.Time
 	for _, certificate := range s.VerifiedChain {

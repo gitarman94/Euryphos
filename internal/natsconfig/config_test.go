@@ -180,10 +180,10 @@ func TestRenderValidatedForIngressBindsDedicatedIPOn443(t *testing.T) {
 		DNSNames: []string{"nats.example.test"},
 		IPAddresses: []string{"127.0.0.1", "192.0.2.20"},
 	}
-	serverChain, serverKey, masterChain, masterKey, authChain, authKey, trust := testNATSMaterialsForIdentity(t, identity, now)
-	rendered, err := RenderValidatedForIngress(
+	serverChain, serverKey, masterChain, masterKey, authChain, authKey, trust, controlChain, controlKey := testNATSMaterialsForIdentity(t, identity, now)
+	rendered, err := RenderValidatedForIngressWithControl(
 		identity, serverChain, serverKey, masterChain, masterKey,
-		authChain, authKey, trust, issuer, xkey, now,
+		authChain, authKey, controlChain, controlKey, trust, issuer, xkey, now,
 	)
 	if err != nil {
 		t.Fatalf("render validated direct Agent ingress config: %v", err)
@@ -200,9 +200,9 @@ func TestRenderValidatedForIngressBindsDedicatedIPOn443(t *testing.T) {
 	}
 	wrongIdentity := identity
 	wrongIdentity.IPAddresses = []string{"127.0.0.1", "192.0.2.21"}
-	if _, err := RenderValidatedForIngress(
+	if _, err := RenderValidatedForIngressWithControl(
 		wrongIdentity, serverChain, serverKey, masterChain, masterKey,
-		authChain, authKey, trust, issuer, xkey, now,
+		authChain, authKey, controlChain, controlKey, trust, issuer, xkey, now,
 	); err == nil {
 		t.Fatal("certificate with a different ingress SAN was accepted")
 	}
@@ -212,7 +212,7 @@ func TestValidateMaterialsAndRenderValidated(t *testing.T) {
 	issuer := newTestAuthIssuerPublicKey(t)
 	xkey := newTestAuthXKeyPublicKey(t)
 	now := time.Now().UTC().Truncate(time.Second)
-	serverChain, serverKey, masterChain, masterKey, authChain, authKey, trust := testNATSMaterials(t, "127.0.0.1", now)
+	serverChain, serverKey, masterChain, masterKey, authChain, authKey, trust, _, _ := testNATSMaterials(t, "127.0.0.1", now)
 	if err := ValidateMaterials("deployment-01", "master-01",
 		serverChain, serverKey, masterChain, masterKey, authChain, authKey, trust, now); err != nil {
 		t.Fatalf("valid NATS TLS identities were rejected: %v", err)
@@ -253,14 +253,14 @@ func TestValidateMaterialsAndRenderValidated(t *testing.T) {
 
 func TestValidateMaterialsRejectsNonLoopbackNATSServerSAN(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	serverChain, serverKey, masterChain, masterKey, authChain, authKey, trust := testNATSMaterials(t, "127.0.0.2", now)
+	serverChain, serverKey, masterChain, masterKey, authChain, authKey, trust, _, _ := testNATSMaterials(t, "127.0.0.2", now)
 	if err := ValidateMaterials("deployment-01", "master-01",
 		serverChain, serverKey, masterChain, masterKey, authChain, authKey, trust, now); err == nil {
 		t.Fatal("NATS server certificate without the required loopback SAN was accepted")
 	}
 }
 
-func testNATSMaterials(t *testing.T, serverIP string, now time.Time) ([]byte, []byte, []byte, []byte, []byte, []byte, []byte) {
+func testNATSMaterials(t *testing.T, serverIP string, now time.Time) ([]byte, []byte, []byte, []byte, []byte, []byte, []byte, []byte, []byte) {
 	identity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceServer, Service: "nats",
 		DeploymentID: "deployment-01", NodeID: "master-01",
@@ -269,7 +269,7 @@ func testNATSMaterials(t *testing.T, serverIP string, now time.Time) ([]byte, []
 	return testNATSMaterialsForIdentity(t, identity, now)
 }
 
-func testNATSMaterialsForIdentity(t *testing.T, serverIdentity pki.Identity, now time.Time) ([]byte, []byte, []byte, []byte, []byte, []byte, []byte) {
+func testNATSMaterialsForIdentity(t *testing.T, serverIdentity pki.Identity, now time.Time) ([]byte, []byte, []byte, []byte, []byte, []byte, []byte, []byte, []byte) {
 	t.Helper()
 	root, err := pki.GenerateRootCA(now)
 	if err != nil {
@@ -320,10 +320,25 @@ func testNATSMaterialsForIdentity(t *testing.T, serverIdentity pki.Identity, now
 	if err != nil {
 		t.Fatal(err)
 	}
+	controlIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-control",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+	}
+	controlRequest, err := pki.GenerateServiceCSR(controlIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlLeaf, err := pki.IssueServiceCertificate(intermediateCertificate, intermediateRequest.PrivateKeyPEM, controlRequest.CSRPEM, controlIdentity, now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	serverChain := append(append([]byte(nil), serverLeaf...), intermediateCertificate...)
 	masterChain := append(append([]byte(nil), masterLeaf...), intermediateCertificate...)
 	authChain := append(append([]byte(nil), authLeaf...), intermediateCertificate...)
-	return serverChain, serverRequest.PrivateKeyPEM, masterChain, masterRequest.PrivateKeyPEM, authChain, authRequest.PrivateKeyPEM, root.CertificatePEM
+	controlChain := append(append([]byte(nil), controlLeaf...), intermediateCertificate...)
+	return serverChain, serverRequest.PrivateKeyPEM, masterChain, masterRequest.PrivateKeyPEM, authChain, authRequest.PrivateKeyPEM, root.CertificatePEM, controlChain, controlRequest.PrivateKeyPEM
 }
 
 func newTestAuthIssuerPublicKey(t *testing.T) string {
@@ -355,4 +370,71 @@ func newTestAuthXKeyPublicKey(t *testing.T) string {
 		t.Fatal("generated NATS auth-callout XKey is invalid")
 	}
 	return publicKey
+}
+
+
+func TestBrokerControlAccountIsIsolatedFromAuthCallout(t *testing.T) {
+	issuer := newTestAuthIssuerPublicKey(t)
+	xkey := newTestAuthXKeyPublicKey(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer,
+		Service: "nats",
+		DeploymentID: "deployment-01",
+		NodeID: "master-01",
+		DNSNames: []string{"nats.example.test"},
+		IPAddresses: []string{"127.0.0.1", "192.0.2.20"},
+	}
+	serverChain, serverKey, masterChain, masterKey, authChain, authKey, trust, controlChain, controlKey := testNATSMaterialsForIdentity(t, identity, now)
+	rendered, err := RenderValidatedForIngressWithControl(
+		identity, serverChain, serverKey, masterChain, masterKey,
+		authChain, authKey, controlChain, controlKey, trust, issuer, xkey, now,
+	)
+	if err != nil {
+		t.Fatalf("render control-enabled NATS configuration: %v", err)
+	}
+	config := string(rendered)
+	if !strings.Contains(config, "system_account: EURYPHOS_SYSTEM") ||
+		!strings.Contains(config, "EURYPHOS_SYSTEM: {}") ||
+		!strings.Contains(config, "auth_users: [\"spiffe://euryphos/deployment-01/master-01/nats-auth\"]") ||
+		!strings.Contains(config, "allowed_accounts: [\"EURYPHOS_SYSTEM\"]") {
+		t.Fatalf("dedicated broker-control account or CRL-aware auth-callout boundary is incomplete: %s", config)
+	}
+	if strings.Contains(config, "spiffe://euryphos/deployment-01/master-01/nats-control") {
+		t.Fatalf("broker-control identity must not be configured as a static NATS user: %s", config)
+	}
+	authStart := strings.Index(config, "EURYPHOS_AUTH: {")
+	systemStart := strings.Index(config, "EURYPHOS_SYSTEM: {")
+	if authStart < 0 || systemStart < 0 || authStart > systemStart {
+		t.Fatalf("expected distinct auth-callout and system-control accounts: %s", config)
+	}
+	authBlock := config[authStart:systemStart]
+	if strings.Contains(authBlock, "KICK") || strings.Contains(authBlock, "nats-control") {
+		t.Fatalf("EURYPHOS_AUTH received broker-control privileges: %s", authBlock)
+	}
+	if strings.Contains(config, "auth_users: [\"spiffe://euryphos/deployment-01/master-01/nats-auth\",") ||
+		strings.Count(config, "auth_users:") != 1 {
+		t.Fatalf("the auth responder must be the sole auth-callout bypass: %s", config)
+	}
+}
+
+func TestRenderValidatedForIngressWithControlRejectsWrongControlKey(t *testing.T) {
+	issuer := newTestAuthIssuerPublicKey(t)
+	xkey := newTestAuthXKeyPublicKey(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer,
+		Service: "nats",
+		DeploymentID: "deployment-01",
+		NodeID: "master-01",
+		DNSNames: []string{"nats.example.test"},
+		IPAddresses: []string{"127.0.0.1", "192.0.2.20"},
+	}
+	serverChain, serverKey, masterChain, masterKey, authChain, authKey, trust, controlChain, _ := testNATSMaterialsForIdentity(t, identity, now)
+	if _, err := RenderValidatedForIngressWithControl(
+		identity, serverChain, serverKey, masterChain, masterKey,
+		authChain, authKey, controlChain, []byte("not a private key"), trust, issuer, xkey, now,
+	); err == nil {
+		t.Fatal("NATS broker-control identity with a mismatched key was accepted")
+	}
 }

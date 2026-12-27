@@ -134,6 +134,35 @@ func TestNewTLSConfigSupportsDedicatedNATSAuthResponderIdentity(t *testing.T) {
 	}
 }
 
+func TestNewTLSConfigSupportsDedicatedNATSBrokerControlIdentity(t *testing.T) {
+	material := makeClientMaterialForService(t, "deployment-01", "master-01", "nats-control")
+	clientConfig := Config{
+		DeploymentID: "deployment-01",
+		NodeID: "master-01",
+		ClientService: "nats-control",
+		ServerURL: "tls://192.0.2.10:4222",
+		ServerName: "nats.example.test",
+		BrokerIdentities: []string{"spiffe://euryphos/deployment-01/nats-01/nats"},
+		ClientCertificatePEM: material.certificate,
+		ClientPrivateKeyPEM: material.privateKey,
+		TrustedRootsPEM: material.roots,
+		ReadRevocationMaterial: func() ([]byte, []byte, error) { return material.issuer, material.crl, nil },
+	}
+	if _, err := NewTLSConfig(clientConfig); err != nil {
+		t.Fatalf("valid dedicated NATS broker-control identity rejected: %v", err)
+	}
+	masterMaterial := makeClientMaterial(t, "deployment-01", "master-01")
+	clientConfig.ClientCertificatePEM = masterMaterial.certificate
+	clientConfig.ClientPrivateKeyPEM = masterMaterial.privateKey
+	clientConfig.TrustedRootsPEM = masterMaterial.roots
+	clientConfig.ReadRevocationMaterial = func() ([]byte, []byte, error) {
+		return masterMaterial.issuer, masterMaterial.crl, nil
+	}
+	if _, err := NewTLSConfig(clientConfig); err == nil {
+		t.Fatal("Master identity was accepted as dedicated broker-control identity")
+	}
+}
+
 func TestVerifyBrokerCertificateRequiresExactProvisionedSPIFFEIdentity(t *testing.T) {
 	chain, rootsPEM := makeValidBrokerChain(t, "deployment-01", "nats-01")
 	roots, err := parseTrustBundle(rootsPEM)

@@ -279,6 +279,80 @@ func TestSetupNATSActivationHelperOperationsAreAllowlisted(t *testing.T) {
 	}
 }
 
+func TestSetupNATSConfigurationReceiptRequiresCRLScopedControlIdentity(t *testing.T) {
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer,
+		Service: "nats",
+		DeploymentID: "deployment-01",
+		NodeID: "master-01",
+		DNSNames: []string{"nats.example.test"},
+		IPAddresses: []string{"127.0.0.1", "192.0.2.20"},
+	}
+	receipt := setupNATSConfigurationReceipt{
+		Ready: true,
+		ConfigPath: "/etc/euryphos/nats/nats.conf",
+		Listen: "127.0.0.1:4222",
+		Authentication: "mutual_tls_uri_san_mapping",
+		WebsocketAuthentication: "mutual_tls_uri_san_mapping",
+		WebsocketListen: "192.0.2.20:443",
+		WebsocketURL: "wss://nats.example.test",
+		WebsocketExposure: "direct_nats_tls",
+		BrokerControlIdentity: "spiffe://euryphos/deployment-01/master-01/nats-control",
+		BrokerControlPermissions: []string{"$SYS.REQ.SERVER.<current-server-id>.KICK"},
+		AllowedSubjects: []string{"euryphos.v1.health.probe"},
+	}
+	payload, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded setupNATSConfigurationReceipt
+	if err := decodeSetupPKIJSON(strings.NewReader(string(payload)), &decoded); err != nil {
+		t.Fatalf("decode current NATS config receipt: %v", err)
+	}
+	if err := decoded.validate(identity, "192.0.2.20:443"); err != nil {
+		t.Fatalf("validate current NATS config receipt: %v", err)
+	}
+
+	for _, test := range []struct {
+		name string
+		mutate func(*setupNATSConfigurationReceipt)
+	}{
+		{
+			name: "wrong control identity",
+			mutate: func(value *setupNATSConfigurationReceipt) {
+				value.BrokerControlIdentity = "spiffe://euryphos/deployment-01/master-01/master"
+			},
+		},
+		{
+			name: "wildcard KICK permission",
+			mutate: func(value *setupNATSConfigurationReceipt) {
+				value.BrokerControlPermissions = []string{"$SYS.REQ.SERVER.*.KICK"}
+			},
+			},
+		{
+			name: "additional control permission",
+			mutate: func(value *setupNATSConfigurationReceipt) {
+				value.BrokerControlPermissions = append(value.BrokerControlPermissions, "_INBOX.>")
+			},
+			},
+		{
+			name: "missing control identity",
+			mutate: func(value *setupNATSConfigurationReceipt) {
+				value.BrokerControlIdentity = ""
+			},
+			},
+		} {
+		 t.Run(test.name, func(t *testing.T) {
+			 invalid := decoded
+			 invalid.BrokerControlPermissions = append([]string(nil), decoded.BrokerControlPermissions...)
+			 test.mutate(&invalid)
+			 if err := invalid.validate(identity, "192.0.2.20:443"); err == nil {
+				 t.Fatal("invalid broker-control receipt was accepted")
+			 }
+		 })
+	}
+}
+
 func TestSetupNATSActivationRequestRequiresDedicatedIngressIdentity(t *testing.T) {
 	valid := setupPKIServiceIdentityRequest{
 		Service: "nats", Purpose: pki.PurposeInternalServiceServer,

@@ -733,6 +733,8 @@ func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *
 		"websocket_listen": wssListen,
 		"websocket_url": "wss://nats.example.test",
 		"websocket_exposure": "direct_nats_tls",
+		"broker_control_identity": "spiffe://euryphos/deployment-1/node-1/nats-control",
+		"broker_control_permissions": []string{"$SYS.REQ.SERVER.<current-server-id>.KICK"},
 		"allowed_subjects": []string{"euryphos.v1.health.probe"},
 		"service_started": false,
 	})
@@ -1087,6 +1089,8 @@ func TestConfigureNATSValidatesInternalAndWebsocketAuthenticationReceipt(t *test
 		"websocket_listen": websocketListen,
 		"websocket_url": "wss://" + identity.DNSNames[0],
 		"websocket_exposure": "direct_nats_tls",
+		"broker_control_identity": "spiffe://euryphos/deployment-01/master-01/nats-control",
+		"broker_control_permissions": []string{"$SYS.REQ.SERVER.<current-server-id>.KICK"},
 		"allowed_subjects": []string{"euryphos.v1.health.probe"},
 		"service_started": false,
 	}

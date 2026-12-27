@@ -56,6 +56,39 @@ type setupPKIOutput struct {
 	CSRPEM string `json:"csr_pem"`
 }
 
+type setupNATSConfigurationReceipt struct {
+	Ready                     bool     `json:"ready"`
+	ConfigPath                string   `json:"config_path"`
+	Listen                    string   `json:"listen"`
+	Authentication            string   `json:"authentication"`
+	WebsocketAuthentication   string   `json:"websocket_authentication"`
+	WebsocketListen           string   `json:"websocket_listen"`
+	WebsocketURL              string   `json:"websocket_url"`
+	WebsocketExposure         string   `json:"websocket_exposure"`
+	BrokerControlIdentity     string   `json:"broker_control_identity"`
+	BrokerControlPermissions  []string `json:"broker_control_permissions"`
+	AllowedSubjects           []string `json:"allowed_subjects"`
+	ServiceStarted            bool     `json:"service_started"`
+}
+
+func (r setupNATSConfigurationReceipt) validate(identity pki.Identity, expectedWSSListen string) error {
+	expectedControlIdentity := "spiffe://euryphos/" + identity.DeploymentID + "/" + identity.NodeID + "/nats-control"
+	if !r.Ready || r.ConfigPath != "/etc/euryphos/nats/nats.conf" ||
+		r.Listen != "127.0.0.1:4222" || r.Authentication != "mutual_tls_uri_san_mapping" ||
+		r.WebsocketAuthentication != "mutual_tls_uri_san_mapping" ||
+		r.WebsocketListen != expectedWSSListen ||
+		r.WebsocketURL != "wss://" + identity.DNSNames[0] ||
+		r.WebsocketExposure != "direct_nats_tls" ||
+		r.BrokerControlIdentity != expectedControlIdentity ||
+		len(r.BrokerControlPermissions) != 1 ||
+		r.BrokerControlPermissions[0] != "$SYS.REQ.SERVER.<current-server-id>.KICK" ||
+		r.ServiceStarted || len(r.AllowedSubjects) != 1 ||
+		r.AllowedSubjects[0] != "euryphos.v1.health.probe" {
+		return errors.New("remote helper returned an unexpected NATS configuration receipt")
+	}
+	return nil
+}
+
 type boundedSetupPKIBuffer struct {
 	buffer bytes.Buffer
 	limit  int
@@ -808,30 +841,13 @@ func (a *setupApp) configureNATS(w http.ResponseWriter, r *http.Request) {
 		writeSetupPKIError(w, http.StatusBadGateway, err)
 		return
 	}
-	var result struct {
-		Ready           bool     `json:"ready"`
-		ConfigPath      string   `json:"config_path"`
-		Listen          string   `json:"listen"`
-		Authentication       string   `json:"authentication"`
-		WebsocketAuthentication string `json:"websocket_authentication"`
-		WebsocketListen      string   `json:"websocket_listen"`
-		WebsocketURL         string   `json:"websocket_url"`
-		WebsocketExposure    string   `json:"websocket_exposure"`
-		AllowedSubjects      []string `json:"allowed_subjects"`
-		ServiceStarted       bool     `json:"service_started"`
-	}
+	var result setupNATSConfigurationReceipt
 	if err := decodeSetupPKIJSON(bytes.NewReader(output), &result); err != nil {
 		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote helper returned invalid NATS configuration receipt: %w", err))
 		return
 	}
-	if !result.Ready || result.ConfigPath != "/etc/euryphos/nats/nats.conf" ||
-		result.Listen != "127.0.0.1:4222" || result.Authentication != "mutual_tls_uri_san_mapping" ||
-		result.WebsocketAuthentication != "mutual_tls_uri_san_mapping" ||
-		result.WebsocketListen != expectedWSSListen ||
-		result.WebsocketURL != "wss://" + identity.DNSNames[0] ||
-		result.WebsocketExposure != "direct_nats_tls" ||
-		result.ServiceStarted || len(result.AllowedSubjects) != 1 || result.AllowedSubjects[0] != "euryphos.v1.health.probe" {
-		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned an unexpected NATS configuration receipt"))
+	if err := result.validate(identity, expectedWSSListen); err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
 		return
 	}
 	writeSetupPKIJSON(w, http.StatusOK, result)

@@ -127,6 +127,7 @@ func (s *ProtectedStore) EnsureLayout() error {
 		{filepath.Join(servicesDirectory, "nats-internal_service_server"), s.rootUID, s.rootGID, 0755},
 		{filepath.Join(servicesDirectory, "nats-internal_service_client"), s.rootUID, s.rootGID, 0755},
 		{filepath.Join(servicesDirectory, "nats-auth-internal_service_client"), s.rootUID, s.serviceGID, 0750},
+		{filepath.Join(servicesDirectory, "nats-control-internal_service_client"), s.rootUID, s.serviceGID, 0750},
 	} {
 		path := filepath.Join(s.rootPath, directory.name)
 		var err error
@@ -202,6 +203,7 @@ func (s *ProtectedStore) verifyServiceLayout() error {
 		{filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_server"), s.rootGID, 0755},
 		{filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_client"), s.rootGID, 0755},
 		{filepath.Join(s.rootPath, servicesDirectory, "nats-auth-internal_service_client"), s.serviceGID, 0750},
+		{filepath.Join(s.rootPath, servicesDirectory, "nats-control-internal_service_client"), s.serviceGID, 0750},
 	} {
 		if err := ensureDirectory(directory.path, s.rootUID, directory.gid, directory.mode); err != nil {
 			return fmt.Errorf("verify PKI service-readable directory %s: %w", directory.path, err)
@@ -531,7 +533,7 @@ func (s *ProtectedStore) identityPublicFileMode(identity Identity) (uint32, erro
 	if identity.Service == "nats" {
 		return 0644, nil
 	}
-	if identity.Service == "master" || identity.Service == "agent" || identity.Service == "nats-auth" {
+	if identity.Service == "master" || identity.Service == "agent" || identity.Service == "nats-auth" || identity.Service == "nats-control" {
 		return 0640, nil
 	}
 	return 0, errors.New("unknown internal service identity")
@@ -545,7 +547,7 @@ func (s *ProtectedStore) identityGroup(identity Identity) (uint32, error) {
 	if identity.Service == "nats" {
 		return s.natsGID, nil
 	}
-	if identity.Service == "master" || identity.Service == "agent" || identity.Service == "nats-auth" {
+	if identity.Service == "master" || identity.Service == "agent" || identity.Service == "nats-auth" || identity.Service == "nats-control" {
 		return s.serviceGID, nil
 	}
 	return 0, errors.New("unknown internal service identity")

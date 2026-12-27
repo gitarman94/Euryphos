@@ -138,6 +138,21 @@ func runActivateNATS(args []string) error {
 	if err != nil {
 		return fmt.Errorf("read protected NATS auth-callout responder certificate: %w", err)
 	}
+	controlIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-control",
+		DeploymentID: identity.DeploymentID,
+		NodeID: identity.NodeID,
+	}
+	controlKey, err := store.ReadIdentityKey(controlIdentity)
+	if err != nil {
+		return fmt.Errorf("read protected NATS broker-control private key: %w", err)
+	}
+	defer zero(controlKey)
+	controlCertificate, err := store.ReadIdentityCertificate(controlIdentity)
+	if err != nil {
+		return fmt.Errorf("read protected NATS broker-control certificate: %w", err)
+	}
 	crl, err := store.ReadCertificateRevocationList()
 	if err != nil {
 		return fmt.Errorf("read required internal CA revocation list: %w", err)
@@ -148,6 +163,9 @@ func runActivateNATS(args []string) error {
 	}
 	if _, _, err := pki.ValidateIdentityCertificateWithCRL(authCertificate, authKey, trustBundle, crl, authIdentity, now); err != nil {
 		return fmt.Errorf("NATS auth-callout responder identity failed current CRL validation: %w", err)
+	}
+	if _, _, err := pki.ValidateIdentityCertificateWithCRL(controlCertificate, controlKey, trustBundle, crl, controlIdentity, now); err != nil {
+		return fmt.Errorf("NATS broker-control identity failed current CRL validation: %w", err)
 	}
 	if _, err := natsclient.NewTLSConfig(natsclient.Config{
 		DeploymentID: identity.DeploymentID,
@@ -164,11 +182,12 @@ func runActivateNATS(args []string) error {
 	if err != nil { return fmt.Errorf("read protected NATS auth-callout issuer: %w", err) }
 	authXKeyPublicKey, err := loadNATSAuthEncryptionPublicKey(store)
 	if err != nil { return fmt.Errorf("read protected NATS auth-callout encryption key: %w", err) }
-	expectedConfig, err := natsconfig.RenderValidatedForIngress(
+	expectedConfig, err := natsconfig.RenderValidatedForIngressWithControl(
 		identity,
 		serverCertificate, serverKey,
 		clientCertificate, clientKey,
 		authCertificate, authKey,
+		controlCertificate, controlKey,
 		trustBundle, authIssuerPublicKey, authXKeyPublicKey, now,
 	)
 	if err != nil {

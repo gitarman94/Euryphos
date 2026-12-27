@@ -38,11 +38,13 @@ type Server struct {
 	db                      *sql.DB
 	natsConn                *nats.Conn
 	natsAuthConn            *nats.Conn
+	natsControlConn         *nats.Conn
 	natsReceiptSubscription *nats.Subscription
 	natsWorkReceiptReplyOverride func(*nats.Msg, []byte) error // Test-only response seam; production leaves nil.
 	natsAuthIssuerKey       nkeys.KeyPair
 	natsAuthEncryptionKey   nkeys.KeyPair
 	masterNATSAuthenticator func(context.Context, []*x509.Certificate) error
+	natsControlAuthenticator func(context.Context, []*x509.Certificate) error
 	natsAuthStoreLoader func() (*pki.ProtectedStore, error) // Test-only protected-store seam; production uses the system store.
 	natsAuthSubscription       *nats.Subscription
 	natsBootstrapSubscription  *nats.Subscription
@@ -171,6 +173,7 @@ func run() error {
 	}
 	var natsConnection *nats.Conn
 	var natsAuthConnection *nats.Conn
+	var natsControlConnection *nats.Conn
 	var natsAuthEncryptionKey nkeys.KeyPair
 
 	graceSeconds, err := config.Int(ctx, "devices.online_grace_seconds")
@@ -236,15 +239,16 @@ func run() error {
 		return errors.New("EURYPHOS_AGENT_MTLS_LISTEN must use an address separate from the mandatory HTTPS application listener")
 	}
 	if natsEnabled {
-		// Complete all remaining configuration checks before opening the
-		// responder connection, so an early startup failure cannot leak it.
+		// Establish the responder transport first. The operational broker-control
+		// certificate must pass through the callback, so its connection cannot
+		// be opened until the responder subscription is active.
 		natsAuthConnection, natsAuthEncryptionKey, err = loadNATSAuthResponderConnection(defaultDeploymentManifestPath)
 		if err != nil {
 			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the isolated auth responder mTLS connection failed: %w", err)
 		}
 		log.Printf("Dedicated NATS auth responder connected with its own mTLS identity")
 	}
-	s := &Server{db: db, natsConn: nil, natsAuthConn: natsAuthConnection,
+	s := &Server{db: db, natsConn: nil, natsAuthConn: natsAuthConnection, natsControlConn: nil,
 		natsAuthEncryptionKey: natsAuthEncryptionKey, dbPath: dbPath,
 		agentBootstrapTokenHash: func() string { if bootstrapToken == "" { return "" }; return hash(bootstrapToken) }(),
 		backupDir: env("EURYPHOS_BACKUP_DIR", "/var/lib/euryphos/backups"),
@@ -255,15 +259,34 @@ func run() error {
 		cookieSecure: true,
 		uiPort: httpsPort,
 		startedAt: time.Now().UTC()}
-	defer s.stopNATSAuthCallout()
-
+	if natsAuthConnection != nil {
+		defer natsAuthConnection.Close()
+	}
 	if natsEnabled {
-		// Start and flush the isolated auth responder before the operational
-		// Master client connects. Master authentication is now enforced by
-		// the responder rather than a static NATS auth_users exemption.
+		// Start and flush the isolated auth responder before opening any client
+		// identity that is delegated to it, including the broker-control client.
 		if err := s.startNATSAuthCallout(); err != nil {
 			return fmt.Errorf("start isolated NATS authorization responder: %w", err)
 		}
+		// Stop the responder after dependent client connections are closed,
+		// but before closing the underlying responder transport.
+		defer s.stopNATSAuthCallout()
+		natsControlConnection, err = loadNATSControlConnection(defaultDeploymentManifestPath)
+		if err != nil {
+			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the separate broker-control mTLS authorization failed: %w", err)
+		}
+		s.natsControlConn = natsControlConnection
+		defer natsControlConnection.Close()
+		log.Printf("Dedicated NATS broker-control connection established through CRL-aware callback authorization")
+
+		crlWatchContext, cancelCRLWatch := context.WithCancel(context.Background())
+		defer cancelCRLWatch()
+		if err := s.startNATSCRLSessionWatcher(crlWatchContext); err != nil {
+			return fmt.Errorf("start protected CRL session enforcement watcher: %w", err)
+		}
+
+		// The protected revocation watcher is active before the operational
+		// Master session starts, and no identity bypasses auth-callout validation.
 		natsConnection, err = loadMasterNATSConnection(defaultDeploymentManifestPath)
 		if err != nil {
 			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the Master mTLS authorization/probe failed: %w", err)
@@ -1474,7 +1497,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			broker_server_id TEXT NOT NULL,
 			connection_id TEXT NOT NULL CHECK(length(connection_id) BETWEEN 1 AND 20 AND connection_id NOT GLOB '*[^0-9]*'),
 			client_name TEXT NOT NULL,
-			identity_type TEXT NOT NULL CHECK(identity_type IN ('device','master')),
+			identity_type TEXT NOT NULL CHECK(identity_type IN ('device','master','control')),
 			identity_id TEXT NOT NULL,
 			certificate_fingerprint_sha256 TEXT NOT NULL CHECK(length(certificate_fingerprint_sha256)=64 AND certificate_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'),
 			issuer_fingerprint_sha256 TEXT NOT NULL CHECK(length(issuer_fingerprint_sha256)=64 AND issuer_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'),
@@ -1691,7 +1714,75 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
+	if err := migrateNATSControlSessionIdentity(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO schema_migrations(version) VALUES (35)`); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// migrateNATSControlSessionIdentity expands the protected session registry's
+// identity CHECK constraint without discarding existing Agent or Master rows.
+func migrateNATSControlSessionIdentity(ctx context.Context, tx *sql.Tx) error {
+	if ctx == nil || tx == nil {
+		return errors.New("NATS session identity migration requires a transaction and context")
+	}
+	var createSQL string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT sql FROM sqlite_master WHERE type='table' AND name='nats_authenticated_sessions'`,
+	).Scan(&createSQL); err != nil {
+		return fmt.Errorf("read NATS session registry schema for control identity migration: %w", err)
+	}
+	normalized := strings.Join(strings.Fields(strings.ToLower(createSQL)), " ")
+	if strings.Contains(normalized, "'control'") {
+		return nil
+	}
+	if !strings.Contains(normalized, "check(identity_type in ('device','master'))") {
+		return errors.New("NATS session registry has an unrecognized identity_type constraint; refusing an unsafe schema rebuild")
+	}
+	statements := []string{
+		`DROP TABLE IF EXISTS nats_authenticated_sessions_new`,
+		`CREATE TABLE nats_authenticated_sessions_new (
+			broker_server_id TEXT NOT NULL,
+			connection_id TEXT NOT NULL CHECK(length(connection_id) BETWEEN 1 AND 20 AND connection_id NOT GLOB '*[^0-9]*'),
+			client_name TEXT NOT NULL,
+			identity_type TEXT NOT NULL CHECK(identity_type IN ('device','master','control')),
+			identity_id TEXT NOT NULL,
+			certificate_fingerprint_sha256 TEXT NOT NULL CHECK(length(certificate_fingerprint_sha256)=64 AND certificate_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'),
+			issuer_fingerprint_sha256 TEXT NOT NULL CHECK(length(issuer_fingerprint_sha256)=64 AND issuer_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'),
+			certificate_serial_hex TEXT NOT NULL CHECK(length(certificate_serial_hex) BETWEEN 1 AND 512 AND certificate_serial_hex NOT GLOB '*[^0-9a-f]*'),
+			certificate_not_after_unix INTEGER NOT NULL,
+			user_jwt_expires_unix INTEGER NOT NULL,
+			authenticated_at_unix INTEGER NOT NULL,
+			session_tag TEXT NOT NULL,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY(broker_server_id, connection_id),
+			CHECK(user_jwt_expires_unix < certificate_not_after_unix)
+		) WITHOUT ROWID`,
+		`INSERT INTO nats_authenticated_sessions_new (
+			broker_server_id, connection_id, client_name, identity_type, identity_id,
+			certificate_fingerprint_sha256, issuer_fingerprint_sha256, certificate_serial_hex,
+			certificate_not_after_unix, user_jwt_expires_unix, authenticated_at_unix, session_tag, created_at
+		)
+		SELECT broker_server_id, connection_id, client_name, identity_type, identity_id,
+			certificate_fingerprint_sha256, issuer_fingerprint_sha256, certificate_serial_hex,
+			certificate_not_after_unix, user_jwt_expires_unix, authenticated_at_unix, session_tag, created_at
+		FROM nats_authenticated_sessions`,
+		`DROP TABLE nats_authenticated_sessions`,
+		`ALTER TABLE nats_authenticated_sessions_new RENAME TO nats_authenticated_sessions`,
+		`CREATE INDEX idx_nats_authenticated_sessions_certificate
+			ON nats_authenticated_sessions(issuer_fingerprint_sha256, certificate_serial_hex, user_jwt_expires_unix)`,
+		`CREATE INDEX idx_nats_authenticated_sessions_expiry
+			ON nats_authenticated_sessions(user_jwt_expires_unix)`,
+	}
+	for _, statement := range statements {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("upgrade NATS session registry for broker-control identities: %w", err)
+		}
+	}
+	return nil
 }
 
 // ensureDeviceColumn ensures a device table column exists.

@@ -117,6 +117,21 @@ func runActivateMasterNATS(args []string) error {
 	if err != nil { return fmt.Errorf("read protected NATS auth-callout responder certificate: %w", err) }
 	_, _, err = pki.ValidateIdentityCertificateWithCRL(authCert, authKey, trust, crl, authIdentity, now)
 	if err != nil { return fmt.Errorf("validate NATS auth-callout responder certificate and key: %w", err) }
+
+	controlIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-control",
+		DeploymentID: serverIdentity.DeploymentID,
+		NodeID: serverIdentity.NodeID,
+	}
+	controlKey, err := store.ReadIdentityKey(controlIdentity)
+	if err != nil { return fmt.Errorf("read protected NATS broker-control key: %w", err) }
+	defer zero(controlKey)
+	controlCert, err := store.ReadIdentityCertificate(controlIdentity)
+	if err != nil { return fmt.Errorf("read protected NATS broker-control certificate: %w", err) }
+	_, _, err = pki.ValidateIdentityCertificateWithCRL(controlCert, controlKey, trust, crl, controlIdentity, now)
+	if err != nil { return fmt.Errorf("validate NATS broker-control certificate and key: %w", err) }
+
 	clientMeta, _, err := pki.ValidateIdentityCertificateWithCRL(clientCert, clientKey, trust, crl, clientIdentity, now)
 	if err != nil { return fmt.Errorf("validate Master NATS client certificate and key: %w", err) }
 	if !validMasterNATSFingerprint(request.ConfirmClientFingerprint, clientMeta.FingerprintSHA256) {
@@ -133,9 +148,10 @@ func runActivateMasterNATS(args []string) error {
 	authXKeyPublicKey, err := loadNATSAuthEncryptionPublicKey(store)
 	if err != nil { return fmt.Errorf("read protected NATS auth-callout encryption key: %w", err) }
 
-	expectedConfig, err := natsconfig.RenderValidatedForIngress(
+	expectedConfig, err := natsconfig.RenderValidatedForIngressWithControl(
 		serverIdentity,
 		serverCert, serverKey, clientCert, clientKey, authCert, authKey,
+		controlCert, controlKey,
 		trust, authIssuerPublicKey, authXKeyPublicKey, now,
 	)
 	if err != nil { return fmt.Errorf("revalidate NATS identities and configuration: %w", err) }
