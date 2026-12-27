@@ -1,17 +1,15 @@
 ## Current source-pinned Setup alpha candidate
 
-Use only the fresh exact-main candidate from push validation [#51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327):
-- Exact Setup source commit: `486fbd2bd96d8acdd409700833408a78cf036236`.
-- GitHub Actions artifact: `euryphos-setup-test-candidate`, [ID `17658446350`](https://github.com/gitarman94/Euryphos/actions/runs/51321058327/artifacts/17658446350).
-- GitHub artifact ZIP SHA-256: `0d455650bf98f935945bdbdcf84b68db9b37cccd8737054e613055a5ac06ad4d`; 25,587,100 bytes; expires 2027-03-23.
-- The build metadata pins the installer source and Go VCS revision to that exact clean commit. Linux amd64 was built natively; Windows amd64 and macOS arm64 were cross-compiled only.
-- Current-source Go/installer validation [#51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327) passed all jobs, including Go tests/vet, supply-chain, Setup browser trust lifecycle, Debian 13/systemd container installer integration, hybrid/composite SSH and seven minimal-image prerequisite jobs. Paired live NATS integration [#51321058588](https://github.com/gitarman94/Euryphos/actions/runs/51321058588) passed.
-- The workflow verified the Setup VCS revision/clean-tree state, internal executable `SHA256SUMS`, binary formats and Linux `-h`. This is a disposable test candidate, not a signed release or production-approved installer. It supersedes artifact `17453811376` / source `fb829a5a`.
+Use only the fresh exact-main candidate from push validation [run #52133968961](https://github.com/gitarman94/Euryphos/actions/runs/52133968961):
+- Exact Setup source commit: `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`.
+- GitHub Actions artifact: `euryphos-setup-test-candidate`, [ID `17986247314`](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17986247314).
+- GitHub artifact ZIP SHA-256: `f15047b48548677dd031c0f59cc779b20c4d411b2ed5deb3eeb5fcc2c2463383`; 25,586,902 bytes; expires 2027-03-27.
+- Linux amd64 executable SHA-256: `9c2245bd3af00d3b382a7d9d3deeee7989dd3f44de07edd878d06e52fc44971c`. Windows amd64 and macOS arm64 executables are cross-compiled only.
+- Build metadata pins the installer source and Go VCS revision to the exact clean Server main commit above.
+- Current-main Go/installer validation [#52133968961](https://github.com/gitarman94/Euryphos/actions/runs/52133968961) passed, including Debian 13/systemd first-install, Setup-over-verified-SSH and SSH-loss/read-only recovery. Paired live NATS/Agent integration [#52133968957](https://github.com/gitarman94/Euryphos/actions/runs/52133968957) and Agent Go validation [#52133973379](https://github.com/gitarman94/Euryphos-Agent/actions/runs/52133973379) also passed.
+- Retained Debian 13 test artifacts: [installer](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17985574691), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17985891651), [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17986017067).
 
-The digest is GitHub's artifact archive digest, not an individual executable checksum. Verify the included `SHA256SUMS` before running the binary. Obtain the candidate only through the linked GitHub Actions run; no local or chat-supplied binary is canonical.
-
-See [the P0-A Alpha Test Plan](ALPHA_TEST_PLAN.md) for the controlled first-host sequence and exit criteria.
-
+The workflow verified the Setup VCS revision/clean-tree state, internal executable `SHA256SUMS`, binary formats and Linux help output. Verify the downloaded ZIP digest and internal executable checksums before running. The archive digest is not an individual executable checksum. This is a disposable alpha test candidate, not a signed release or production-approved installer. It supersedes the older artifact 17658446350 / source 486fbd2bd96d8acdd409700833408a78cf036236.
 # Euryphos Server — First-install qualification runbook
 
 **Status: ALPHA TEST ONLY — LIMITED OWNER EXECUTION ON DISPOSABLE TEST SYSTEMS; NOT APPROVED FOR PRODUCTION**
