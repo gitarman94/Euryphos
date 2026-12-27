@@ -37,7 +37,7 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 
 ## 1.1 Owner-workstation Setup trust and restart/reconnect
 
-**Next action:** Run the browser-only trust and interface check on the actual owner Linux amd64 workstation/browser with the terminal-copy helper candidate. The browser-only pass does not require SSH. Perform the separate SSH journal/reconnect portion only when target-management testing is authorized.
+**Next action:** Run the browser-only trust and interface check on the actual owner Linux amd64 workstation/browser with the terminal-copy helper candidate. The browser-only pass does not require SSH; leave the optional target-connection section collapsed on the Setup browser session page. Perform the separate SSH journal/reconnect portion only when target-management testing is authorized.
 
 **Missing:** No owner-workstation record exists. The prior candidate requires a VM-side PEM file-transfer path; the new branch adds terminal copy/paste and local download, but still needs exact-source CI and owner browser testing. Headless Chromium CI does not prove the real browser/OS trust manager or profile cleanup.
 
