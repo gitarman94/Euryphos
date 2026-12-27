@@ -455,7 +455,8 @@ func TestSetupPageDoesNotEmbedSessionAccessToken(t *testing.T) {
 		"Browser-only test:",
 		"No SSH session is opened",
 		"Connect over SSH and inspect server",
-		"Optional: connect to a target server",
+		"Setup browser session",
+		"Connect to a target for installation or management (SSH required)",
 		"Browser-only Setup access and interface review require none of these",
 	} {
 		if !strings.Contains(body, required) {
