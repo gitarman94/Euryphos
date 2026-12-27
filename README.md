@@ -116,7 +116,23 @@ Run Setup as the normal administrator workstation user, **not with sudo**:
 ./euryphos-setup-linux-amd64
 ```
 
-Keep the terminal open. Setup prints a temporary loopback HTTPS URL, the temporary Setup root CA's SHA-256 fingerprint and its public PEM path, and the local SSH known-hosts path.
+Keep the terminal open. By default, Setup binds only to IPv4 loopback and prints the temporary HTTPS URL, the temporary Setup root CA's SHA-256 fingerprint and its public PEM path.
+
+When Setup runs on a VM or remote Linux workstation and the browser is on another computer, explicitly enable remote browser access:
+
+\`\`\`bash
+./euryphos-setup-linux-amd64 --remote
+\`\`\`
+
+Setup uses the only active non-loopback IPv4 address automatically. If more than one is available, it lists the interfaces and asks you to choose by number before starting the listener. It binds only the selected address. To select an address without the prompt, pass it explicitly:
+
+\`\`\`bash
+./euryphos-setup-linux-amd64 --remote --listen 192.168.1.50:0
+\`\`\`
+
+Replace the example address with an IPv4 address assigned to the VM. Wildcard binds are rejected. Setup prints the complete HTTPS URL with a temporary access token in its URL fragment. Open that complete URL only in the administrator's browser; the token is not sent in HTTP requests or referrers and is held in that browser tab's session storage. Anyone possessing the full URL can control that Setup session.
+
+The temporary root PEM exists on the machine running Setup. Copy it to the browser workstation over verified SSH, compare its SHA-256 fingerprint with the value printed by Setup, then import only that temporary public root CA into the browser's TLS server trust store. Never bypass a certificate warning. Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP. After stopping Setup, remove the trust entry and verify the temporary PEM was deleted.
 
 1. Open the printed URL in a supported workstation browser. Verify the root CA fingerprint exactly as printed before importing that temporary public root for TLS server authentication. Never bypass a browser certificate warning or trust a certificate with a different fingerprint.
 2. Follow the browser-specific trust and cleanup instructions in [Installer Operator Runbook §4](docs/INSTALLER_OPERATOR_RUNBOOK.md#4-build-and-start-setup-on-the-workstation). Remove the temporary root from the browser trust store after Setup exits.
