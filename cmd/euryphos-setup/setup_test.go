@@ -130,12 +130,20 @@ func TestChooseSetupIPv4InterfaceFailsClosedOnEOF(t *testing.T) {
 }
 
 func TestResolveSetupListenAddressWithExplicitIPv4(t *testing.T) {
-	got, remote, err := resolveSetupListenAddress("127.0.0.1:0", "192.168.10.20", false, strings.NewReader(""), &bytes.Buffer{})
+	interfaces, err := listSetupIPv4Interfaces()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !remote || got != "192.168.10.20:0" {
-		t.Fatalf("resolved listener = %q remote=%v, want 192.168.10.20:0 remote=true", got, remote)
+	if len(interfaces) == 0 {
+		t.Skip("no active non-loopback IPv4 interface is available")
+	}
+	address := interfaces[0].Address
+	got, remote, err := resolveSetupListenAddress("127.0.0.1:0", address, false, strings.NewReader(""), &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !remote || got != net.JoinHostPort(address, "0") {
+		t.Fatalf("resolved listener = %q remote=%v, want %s remote=true", got, remote, net.JoinHostPort(address, "0"))
 	}
 }
 
@@ -166,6 +174,12 @@ func TestSetupListenAddressRequiresExplicitRemoteMode(t *testing.T) {
 		if err := validateSetupListenAddress(address, false); err != nil {
 			t.Errorf("valid loopback HTTPS address %q was rejected: %v", address, err)
 		}
+	}
+}
+
+func TestResolveSetupListenAddressRejectsIPv4NotAssignedToAnActiveInterface(t *testing.T) {
+	if _, _, err := resolveSetupListenAddress("127.0.0.1:0", "192.0.2.254", false, strings.NewReader(""), &bytes.Buffer{}); err == nil {
+		t.Fatal("remote Setup accepted an IPv4 address not assigned to an active interface")
 	}
 }
 
