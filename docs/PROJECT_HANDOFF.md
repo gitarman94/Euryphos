@@ -13,7 +13,7 @@
 - The VM terminal prints the temporary public root PEM as a copyable block and launches a separate HTTP certificate helper on the selected IPv4. The browser workstation pastes the public block into that static helper to create a local PEM download; the pasted text is not posted to the VM, and the helper has no Setup token or API access. Verify the downloaded file's DER SHA-256 locally against the value in the VM terminal before importing only that root for TLS server authentication. Restrict both helper and HTTPS ports to the administrator workstation and remove the browser trust entry when Setup exits. No SSH/SCP or VM file copy is needed for browser trust.
 - Manual runtime smoke test on a disposable Linux container verified the selected IPv4 listener, TLS certificate IP SAN, token absence from HTML, 401 without token, 200 for a valid same-origin token, 403 for incorrect Origin/Host, and temporary PEM cleanup. This is not the owner's VM or a separate physical workstation test.
 
-## Current install-test candidate
+## Previous install-test candidate — superseded for clipboard trust
 
 - [Direct anonymous Setup download](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966) — [artifact #17993746966](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993746966).
 - [Exact-source validation run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) — passed Go tests/vet, supply chain, Setup browser trust tests for loopback and remote IPv4, cross-platform Setup builds, OpenSSH hybrid/composite interoperability, Debian 13/systemd container installation, Setup-over-SSH and injected SSH-loss/read-only recovery.
@@ -21,7 +21,9 @@
 - Setup ZIP SHA-256: `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`; Linux amd64 executable SHA-256: `d0fc33d5fa2ad349b3ba424c3627b63ce8ed838f7eff2e636b46ec4610da88e6`.
 - Artifact size 25,637,360 bytes; expires 2027-03-27. Candidate is unsigned and for disposable alpha testing only.
 - Debian 13 evidence artifacts: [systemd installer #17993446442](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993446442), [Setup-over-SSH #17993517785](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993517785), [SSH-loss recovery #17993561922](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993561922). These are hosted container/CI results, not full-system VM qualification.
-- The existing candidate includes the remote Setup correction but not the terminal-copy certificate helper. The new candidate under review adds a separate static helper and copyable terminal PEM block. A browser-only UI test can stop at the Connect screen without SSH; target installation/management still uses hybrid/composite SSH.
+- Artifact #17993746966 is the previous candidate. It includes the remote Setup correction but does not include the terminal-copy certificate helper; do not use it for the current no-SSH browser trust test.
+- Server PR [#208](https://github.com/gitarman94/Euryphos/pull/208) adds the isolated HTTP paste helper, copyable terminal PEM, explicit browser-only UI path and updated directions. Exact-source validation is running; no replacement artifact is available yet.
+- The replacement candidate must be produced from PR #208's exact source head after all CI jobs pass. A browser-only UI test can stop at the Connect screen without SSH; target installation/management still uses hybrid/composite SSH.
 
 ## Delivery order
 
