@@ -95,12 +95,12 @@ func TestChooseSetupIPv4InterfaceDefaultsWhenOnlyOneCandidateExists(t *testing.T
 
 func TestChooseSetupIPv4InterfacePromptsAndUsesNumberedSelection(t *testing.T) {
 	candidates := []setupIPv4Interface{
+		{Name: "enp1s0", Address: "172.16.0.5"},
 		{Name: "ens18", Address: "192.168.10.20"},
 		{Name: "ens19", Address: "10.20.30.40"},
-		{Name: "enp1s0", Address: "172.16.0.5"},
 	}
 	var output bytes.Buffer
-	got, err := chooseSetupIPv4Interface(candidates, strings.NewReader("bad\n4\n2\n"), &output)
+	got, err := chooseSetupIPv4Interface(candidates, strings.NewReader("bad\n4\n3\n"), &output)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestChooseSetupIPv4InterfacePromptsAndUsesNumberedSelection(t *testing.T) {
 		t.Fatalf("selected address = %q, want %q", got, "10.20.30.40")
 	}
 	text := output.String()
-	for _, required := range []string{"1) ens18 — 192.168.10.20", "2) ens19 — 10.20.30.40", "3) enp1s0 — 172.16.0.5", "Enter a number from 1 to 3.", "Selected ens19 (10.20.30.40)"} {
+	for _, required := range []string{"1) enp1s0 — 172.16.0.5", "2) ens18 — 192.168.10.20", "3) ens19 — 10.20.30.40", "Enter a number from 1 to 3.", "Selected ens19 (10.20.30.40)"} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("interface selection output is missing %q: %s", required, text)
 		}
