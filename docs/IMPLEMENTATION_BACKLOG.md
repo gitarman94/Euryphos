@@ -1,32 +1,33 @@
 # Euryphos — Pending Work Queue
 
-**Status date:** 2026-12-23
+**Updated:** 2026-12-27. This file contains active work only; it is not a history or implementation diary.
 
-**Purpose:** This document contains only unfinished work. It is not a progress report, implementation inventory or CI diary. Completed tasks are removed from this queue; durable evidence belongs on the owning GitHub issue/PR. The current repository snapshot and the one next action belong in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).
-
-**Required reading:** [AGENTS.md](../AGENTS.md), [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md), then the owning issue/PR and referenced architecture document. At the beginning of every session, verify GitHub's live branch and PR state before selecting the first pending task.
+**How to use:** Start with the first actionable item. Open only its linked issue, code and canonical design/test references. Keep this queue ordered by dependency and delivery value.
 
 ## Execution rules
 
-Every task must state: **Next action**, **Missing**, **Dependencies/owner**, **Relevant locations**, **Validation**, **Acceptance evidence**, and **Next task**. Do not add completed/implemented lists, historical CI runs, past commit narratives or status tables. Remove a task once its acceptance criteria are met. Do not ask the owner to repeat documented requirements. Do not advance a dependent phase to work around a blocker.
+- Tasks may be large. Complete a coherent end-to-end increment; do not create artificial micro-tasks or add process steps without a clear need.
+- Each item should state the expected outcome, next action, actual blocker/owner, proportionate validation and tangible deliverable. Detailed security or host acceptance belongs in the relevant test plan or issue.
+- Run focused tests for changed behavior. Broader validation is required when the changed surface or an explicit security/release gate justifies it, not automatically for every edit.
+- A task is not delivered by a passing unit test or CI run alone. Prefer an integrated build/package the owner can install and evaluate.
+- Preserve owner-approved architecture and security controls. Keep alpha limitations distinct from production acceptance.
+- Remove completed work. Put durable evidence on its owning issue/PR; do not duplicate historical CI results or decisions in this queue.
 
 ---
 
 ## 0. First installer and Server product test — P0-A alpha
 
-**Next action:** Run the current source-pinned Workstation Setup candidate through the owner workstation check (W1), then install Euryphos on one disposable full Debian 13/systemd Server and complete issue #22. The exact-source candidate is available from [current-main push run #51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327), artifact [#17658446350](https://github.com/gitarman94/Euryphos/actions/runs/51321058327/artifacts/17658446350). It pins Setup to source `486fbd2bd96d8acdd409700833408a78cf036236`; GitHub's artifact ZIP SHA-256 is `0d455650bf98f935945bdbdcf84b68db9b37cccd8737054e613055a5ac06ad4d`. The candidate is unsigned and for disposable alpha only.
+**Next action:** Use the current-main Setup candidate in the [Project Handoff](PROJECT_HANDOFF.md) for the first real disposable Debian 13 install and owner feedback. Follow section 1 below and the [Alpha Test Plan](ALPHA_TEST_PLAN.md).
 
-**Missing:** Current-main Go/supply-chain, Setup browser-trust, hybrid/composite SSH, seven prerequisite-image and Debian 13/systemd container installer jobs passed in [run #51321058327](https://github.com/gitarman94/Euryphos/actions/runs/51321058327); paired NATS passed in [#51321058588](https://github.com/gitarman94/Euryphos/actions/runs/51321058588). These are CI/container results. No owner workstation trust lifecycle or full-system Debian 13 VM/bare-metal install, activation, failure recovery and actual reboot evidence has been recorded. The earlier artifact `17453811376` / source `fb829a5a` is superseded because main later corrected numeric NATS/Master listener-port validation.
+**Current candidate:** Server source `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`; [artifact #17710003444](https://github.com/gitarman94/Euryphos/actions/runs/51447244572/artifacts/17710003444); SHA-256 `962af8a1be5144763123e387b1b797c94100a1fbff3952928b8073e7c8990abd`. Exact-main Go validation and paired NATS/Agent integration passed. This is disposable alpha evidence, not full-system host qualification or production approval.
 
-**Dependencies/owner:** Owner Linux amd64 workstation and disposable full Debian 13/systemd VM or bare-metal host with SELinux Enforcing, snapshot and console recovery. Use only the exact artifact above and its internal `SHA256SUMS`. Do not test on production. The Agent DEC-086 license disposition and independent source reviews are not prerequisites to the Server-only installer test; they apply at the later accepted-Agent-package and release/integration stages.
+**Missing:** Owner workstation trust/restart and full Debian 13/systemd/SELinux-Enforcing host installation, activation, recovery and reboot evidence.
 
-**Relevant locations:** [Alpha Test Plan](ALPHA_TEST_PLAN.md), [Installer Operator Runbook](INSTALLER_OPERATOR_RUNBOOK.md), [Server #22](https://github.com/gitarman94/Euryphos/issues/22), and the artifact/run links above.
+**Dependencies/owner:** Owner workstation and disposable full-system Debian 13 VM/bare-metal host with snapshot and console recovery. Do not use production.
 
-**Validation:** Follow Alpha Test Plan order W1 → full Server #22. Verify the original ZIP digest and internal hashes, run Setup's Linux help, check temporary browser-root fingerprint/import/removal and Setup restart/reconnect; then perform the actual Master + local SQLite + co-located NATS install, activation/readiness, negative/failure/rollback/interruption, SSH-loss/read-only recovery, service restart and actual reboot matrix. Keep NATS native TCP loopback-only and Agent WSS on the selected local IPv4/TCP 443. Do not begin Agent #53 until #22 is accepted.
+**Acceptance:** Record exact artifact/source, actual install result, first-admin/readiness result, failures and recovery/reboot behavior on Server #22. Container CI does not close #22.
 
-**Acceptance evidence:** W1 records actual workstation/browser, source pin, trust import/removal and Setup restart/reconnect. #22 records exact VM/bare-metal image/source, SELinux Enforcing, complete install/activation/failure/recovery matrix and actual reboot. CI is not substituted for either host record.
-
-**Next:** After #22 passes, resolve the Agent DEC-086 package gate and execute one separate-host Agent, then five separate Agents, under #53. Independent reviews remain post-alpha/pre-production gates, not prerequisites to W1 or #22.
+**Next:** Fix blockers found in the first real installation. After #22 passes, proceed to one then five separate Agents under #53.
 
 ---
 
