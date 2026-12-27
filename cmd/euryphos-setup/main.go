@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/mldsa"
 	"crypto/rand"
@@ -17,6 +18,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -44,7 +46,7 @@ func run() error {
 	flag.Parse()
 
 	if *remote && *listenAddr == "127.0.0.1:0" {
-		address, err := discoverSetupIPv4Address()
+		address, err := selectSetupIPv4Address(os.Stdin, os.Stdout)
 		if err != nil {
 			return err
 		}
@@ -243,22 +245,36 @@ func removeTemporarySetupRootCertificate(path string) error {
 	return nil
 }
 
-// discoverSetupIPv4Address selects a unique active non-loopback IPv4 address.
-func discoverSetupIPv4Address() (string, error) {
+type setupIPv4Interface struct {
+	Name    string
+	Address string
+}
+
+// selectSetupIPv4Address chooses the only active IPv4 address or prompts before Setup starts.
+func selectSetupIPv4Address(input io.Reader, output io.Writer) (string, error) {
+	interfaces, err := listSetupIPv4Interfaces()
+	if err != nil {
+		return "", err
+	}
+	return chooseSetupIPv4Interface(interfaces, input, output)
+}
+
+func listSetupIPv4Interfaces() ([]setupIPv4Interface, error) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
-		return "", fmt.Errorf("list network interfaces: %w", err)
+		return nil, fmt.Errorf("list network interfaces: %w", err)
 	}
-	addresses := make(map[string]struct{})
+	candidates := make([]setupIPv4Interface, 0)
+	seen := make(map[string]struct{})
 	for _, iface := range interfaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		ifaceAddresses, err := iface.Addrs()
+		addresses, err := iface.Addrs()
 		if err != nil {
 			continue
 		}
-		for _, address := range ifaceAddresses {
+		for _, address := range addresses {
 			var ip net.IP
 			switch value := address.(type) {
 			case *net.IPNet:
@@ -270,21 +286,57 @@ func discoverSetupIPv4Address() (string, error) {
 			if ip == nil || !ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 				continue
 			}
-			addresses[ip.String()] = struct{}{}
+			key := iface.Name + "\x00" + ip.String()
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			candidates = append(candidates, setupIPv4Interface{Name: iface.Name, Address: ip.String()})
 		}
 	}
-	candidates := make([]string, 0, len(addresses))
-	for address := range addresses {
-		candidates = append(candidates, address)
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].Name == candidates[j].Name {
+			return candidates[i].Address < candidates[j].Address
+		}
+		return candidates[i].Name < candidates[j].Name
+	})
+	if len(candidates) == 0 {
+		return nil, errors.New("remote Setup needs an active non-loopback IPv4 address; assign one or specify --remote --listen <VM_IP>:0")
 	}
-	sort.Strings(candidates)
-	switch len(candidates) {
-	case 0:
-		return "", errors.New("remote Setup needs an active non-loopback IPv4 address; assign one or use --remote --listen <VM_IP>:0")
-	case 1:
-		return candidates[0], nil
-	default:
-		return "", fmt.Errorf("multiple active IPv4 addresses found (%s); select the administrator-facing interface with --remote --listen <VM_IP>:0", strings.Join(candidates, ", "))
+	return candidates, nil
+}
+
+// chooseSetupIPv4Interface never guesses when multiple active interfaces are available.
+func chooseSetupIPv4Interface(candidates []setupIPv4Interface, input io.Reader, output io.Writer) (string, error) {
+	if len(candidates) == 0 {
+		return "", errors.New("no active non-loopback IPv4 interfaces are available for remote Setup")
+	}
+	if len(candidates) == 1 {
+		fmt.Fprintf(output, "Using the only active IPv4 interface: %s (%s).\n", candidates[0].Name, candidates[0].Address)
+		return candidates[0].Address, nil
+	}
+
+	fmt.Fprintln(output, "Multiple active IPv4 interfaces are available:")
+	for i, candidate := range candidates {
+		fmt.Fprintf(output, "  %d) %s — %s\n", i+1, candidate.Name, candidate.Address)
+	}
+	reader := bufio.NewReader(input)
+	for {
+		fmt.Fprintf(output, "Select the interface for remote Setup access [1-%d]: ", len(candidates))
+		line, readErr := reader.ReadString('\n')
+		selection, parseErr := strconv.Atoi(strings.TrimSpace(line))
+		if parseErr == nil && selection >= 1 && selection <= len(candidates) {
+			chosen := candidates[selection-1]
+			fmt.Fprintf(output, "Selected %s (%s). Setup will bind only this IPv4 address.\n", chosen.Name, chosen.Address)
+			return chosen.Address, nil
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				return "", errors.New("no valid interface selection was received; Setup was not started")
+			}
+			return "", fmt.Errorf("read Setup interface selection: %w", readErr)
+		}
+		fmt.Fprintf(output, "Enter a number from 1 to %d.\n", len(candidates))
 	}
 }
 
