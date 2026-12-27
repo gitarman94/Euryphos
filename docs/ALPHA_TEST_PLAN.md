@@ -4,7 +4,7 @@
 
 **Integration order:** Owner direction requires the CI-green P0-A implementation to be integrated before owner-host deployment testing. Server PR #190 and P0-A PR #192 are merged. The current product-code baseline is Server `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`; the fresh Setup test candidate is built from exact current `main` source `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`. This includes the later NATS listener port-normalization correction in `cmd/euryphos-pki/nats_topology.go`; the earlier `fb829a5a` candidate is superseded. Current-main CI [#52133968961](https://github.com/gitarman94/Euryphos/actions/runs/52133968961) and paired live NATS [#52133968957](https://github.com/gitarman94/Euryphos/actions/runs/52133968957) passed. This integrated build is for disposable alpha testing only, not production authorization.
 
-**Current source:** Server `main` at exact candidate source `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`. The candidate pins this exact clean source tree. Product-code baseline is `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`; later changes between that baseline and the candidate are documentation-only.
+**Candidate source:** Server main commit `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`. The candidate pins this exact clean source tree. Reviewed product-code baseline is `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`; commits after that baseline and after the candidate build update workflow/handoff documentation only.
 
 ## Intended topology
 
