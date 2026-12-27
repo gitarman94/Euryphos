@@ -43,7 +43,7 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 
 **Validation:** Verify default listener remains loopback-only; test `--remote` auto-selection with one active IPv4 and numbered interface selection when multiple addresses exist, confirming selection completes before listener startup, and direct `--ipv4` selection without interactive input/output; verify only the selected IPv4 is bound and present in the TLS SAN; test Host/origin checks, 256-bit URL-fragment token authentication, token absence from served HTML/HTTP referrer, TLS 1.3 hybrid/ML-DSA, temporary-root fingerprint/import/removal and PEM cleanup on normal/forced exit. Connect to disposable Debian 13 using approved hybrid/composite SSH and exact host fingerprint; interrupt/restart Setup in initial-CRL journal flow; verify fresh proof rotation, no bearer persistence, same-host/account/fingerprint reconnect, correct reconciliation and no blind install replay.
 
-**Dependencies/owner:** Merged PR #192 and exact-source Setup candidate; actual owner workstation/browser; disposable target for the restart/reconnect portion. Independent review and production runbook approval are not alpha prerequisites.
+**Dependencies/owner:** Merged PRs #192 and #207 and the exact-source remote-enabled Setup candidate; actual owner workstation/browser; disposable target for the restart/reconnect portion. Independent review and production runbook approval are not alpha prerequisites.
 
 **Acceptance evidence:** Redacted OS/browser versions, Setup binary/source SHA, fingerprints, trust import/removal, restart/reconnect logs and pass/fail record on owning issue.
 
