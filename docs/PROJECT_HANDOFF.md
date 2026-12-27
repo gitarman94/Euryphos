@@ -3,7 +3,7 @@
 **Updated:** 2026-12-27  
 **Reviewed Server code baseline:** `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`  
 **Reviewed Agent code baseline:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`  
-Live main heads: Server `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`; Agent `7edad852a9ee781b086d6d5cb51ecdfe0aebe812`. Server PR #206 and Agent PR #103 were documentation/workflow-only; the reviewed product-code baselines remain Server `38106330d6cbf999dea4b786b35f8c7e9e2ebe89` and Agent `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`.
+The Setup bundle below was built from Server main commit `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`, with reviewed Server product-code baseline `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`. The Agent product-code baseline remains `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`; later commits in both repositories update workflow/handoff documentation only.
 
 ## Current install-test candidate
 
