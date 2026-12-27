@@ -39,13 +39,15 @@ The default command binds Setup to `127.0.0.1` only. Keep that mode when the bro
 ./euryphos-setup-linux-amd64 --remote
 ```
 
-Remote mode enumerates active, non-loopback IPv4 addresses. If exactly one is available, Setup selects it automatically. If more than one is available, Setup prints a numbered list of interface names and IPv4 addresses and waits for the operator to select one before it creates the listener. An invalid selection is rejected and prompted again; EOF or interruption does not start Setup. The operator can avoid the prompt by selecting the address explicitly:
+Remote mode enumerates active, non-loopback IPv4 addresses. If exactly one is available, Setup selects it automatically. If more than one is available, Setup prints a numbered list of interface names and IPv4 addresses and waits for the operator to select one before it creates the listener. Invalid selections are rejected and prompted again; EOF or interruption does not start Setup.
+
+For a non-interactive launch or a system where terminal input/output is unavailable, pass the desired local IPv4 address directly:
 
 ```bash
-./euryphos-setup-linux-amd64 --remote --listen 192.168.1.50:0
+./euryphos-setup-linux-amd64 --ipv4 192.168.1.50
 ```
 
-Replace the example with an IPv4 address assigned to the VM. Do not use `0.0.0.0` or a wildcard address. Setup chooses an available TCP port, includes the selected IPv4 address in the temporary ML-DSA-44 TLS server certificate SAN, and prints the complete HTTPS URL. The URL includes a 256-bit random session token after `#access=`. The fragment is processed by the browser and is not sent in the HTTP request or referrer. The page does not contain the server token; the browser retains it in tab-scoped session storage after removing the fragment from the address bar. A browser that opens the bare IP URL without the complete token URL cannot use the Setup API. Treat the complete URL as a bearer secret and share it only with the administrator.
+The `--ipv4` option implies remote mode, selects an available TCP port, and accepts only a numeric IPv4 address assigned to the VM. Do not combine it with `--listen`. The equivalent explicit form is `--remote --listen 192.168.1.50:0`. Replace the example with the VM's actual IPv4 address.
 
 The temporary public root CA PEM is created on the VM. Copy that file to the browser workstation over the verified SSH channel (using the exact path printed by Setup), compare its DER SHA-256 fingerprint with the value printed by Setup, then import only that CA for TLS server authentication. Never bypass a certificate warning. Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP; do not expose Setup to an entire subnet or the public Internet. Setup does not create firewall rules. Stop Setup as soon as the operation is complete, remove the temporary CA trust entry from the browser workstation and verify the temporary PEM was removed from the VM.
 
@@ -262,8 +264,8 @@ The CI script `scripts/test-setup-browser.sh` deliberately replaces `HOME` and `
 
 Perform this procedure on the actual administrator workstation, under the normal desktop account (never with `sudo`):
 
-1. Build the exact reviewed Setup source revision in Section 4 and launch it from a terminal that remains open. Record the printed HTTPS loopback URL, temporary root-CA DER SHA-256 fingerprint and public PEM path. Confirm that the PEM is mode 0600 and contains only the public certificate.
-2. Before importing trust, open the printed URL in the actual supported browser profile. It must reject the connection as an untrusted root. Do not click through a warning.
+1. Build the exact reviewed Setup source revision in Section 4. Verify that the default command binds only to `127.0.0.1`. Then launch `--remote` on the VM; confirm the sole non-loopback IPv4 is selected automatically, or that a numbered interface prompt is completed before listener startup when multiple interfaces exist. Separately verify that `--ipv4 <address>` selects the specified local address without interactive selection. Record the URL, selected interface/address/port, temporary root-CA DER SHA-256 fingerprint and public PEM path. Confirm the PEM is mode 0600 and contains only the public certificate.
+2. From the separate administrator browser workstation, open the complete URL printed by remote Setup. Before importing trust, the browser must reject the connection as an untrusted root. Do not click through a warning.
 3. Import only the printed root CA into the actual browser/OS trust store, for TLS server authentication only. Compare the imported certificate's DER SHA-256 fingerprint to the exact value printed by Setup. Restart the real browser process and verify that the Setup UI loads. Do not import the leaf, enable email/object-signing trust, or add a classical fallback.
 4. Stop Setup normally. Verify the printed temporary PEM path no longer exists. Remove the exact root entry from the same browser profile/OS trust store. Restart the browser and verify the former Setup URL is rejected again. Record the browser version, trust-store/profile used, fingerprint, import result, removal result and restart evidence.
 5. Restart Setup under the same OS account and profile. Verify the new root fingerprint differs from the previous run and that the removed root does not trust it. Import the new root, restart the real browser, and verify the UI loads. Stop Setup, verify PEM cleanup, remove the new root, restart the browser and verify the URL is rejected.
