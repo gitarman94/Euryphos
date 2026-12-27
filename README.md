@@ -57,7 +57,8 @@ Use exact-head CI as the branch validation record. Unit tests, CI and container 
 
 The current unsigned Linux amd64 Setup bundle is published as a GitHub Actions artifact:
 
-- [Download `euryphos-setup-test-candidate` — build run #52133968961](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17986247314)
+- [Direct anonymous download — `euryphos-setup-test-candidate.zip`](${nightly}) (no GitHub account required)
+- [Build run #52133968961 and CI results](https://github.com/gitarman94/Euryphos/actions/runs/52133968961)
 - Setup source commit: `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`
 - ZIP SHA-256: `f15047b48548677dd031c0f59cc779b20c4d411b2ed5deb3eeb5fcc2c2463383`
 - Linux amd64 executable SHA-256: `9c2245bd3af00d3b382a7d9d3deeee7989dd3f44de07edd878d06e52fc44971c`
@@ -96,6 +97,16 @@ Before connecting, prepare:
 - Firewall access to TCP 443 only from intended Agent networks. Keep native NATS TCP 4222 loopback-only; do not expose it publicly.
 
 For a one-NIC/one-IPv4 deployment, bind NATS WSS to `SERVER_IP:443` and Master HTTPS to the same IP on a different port, such as `8443`. Both services cannot bind the same IP and port. A second local IPv4 is only needed when both services must use port 443.
+
+### Quick launch for disposable testing
+
+For a disposable VM test where you do not need to verify the bundle checksums, the following downloads the public build and launches Setup directly. It assumes `curl` and `unzip` are installed:
+
+```bash
+curl -fL "https://nightly.link/gitarman94/Euryphos/suites/140956229719/artifacts/17986247314" -o euryphos-setup.zip && unzip -o euryphos-setup.zip && chmod +x euryphos-setup-linux-amd64 && ./euryphos-setup-linux-amd64
+```
+
+This is a convenience path for testing, not the recommended supply-chain verification procedure. Run Setup as the workstation account that will own the Setup journal and SSH credentials.
 
 ### Run Setup and install the single-node profile
 
