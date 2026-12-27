@@ -3,15 +3,17 @@
 **Updated:** 2026-12-27  
 **Reviewed Server code baseline:** `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`  
 **Reviewed Agent code baseline:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`  
-The latest main commits also include documentation-only workflow updates (Server PR #206 and Agent PR #103). Verify live main heads before development.
+Live main heads: Server `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`; Agent `7edad852a9ee781b086d6d5cb51ecdfe0aebe812`. Server PR #206 and Agent PR #103 were documentation/workflow-only; the reviewed product-code baselines remain Server `38106330d6cbf999dea4b786b35f8c7e9e2ebe89` and Agent `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`.
 
 ## Current install-test candidate
 
-- [Setup test candidate](https://github.com/gitarman94/Euryphos/actions/runs/51447244572/artifacts/17710003444)
-- [Exact-main validation](https://github.com/gitarman94/Euryphos/actions/runs/51447244572) — passed on the reviewed Server code baseline.
-- [Paired Agent/NATS integration](https://github.com/gitarman94/Euryphos/actions/runs/51447244544) — passed on the same Server code baseline.
-- Artifact SHA-256: `962af8a1be5144763123e387b1b797c94100a1fbff3952928b8073e7c8990abd`.
-- This is an unsigned disposable alpha candidate. CI/container success is not owner-workstation or full-system host acceptance.
+- [Setup test candidate](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17986247314) — exact live-main source f04e00dc75bcdccbddb37f90a93ec5b6026ab890.
+- [Exact-main Go/installer validation](https://github.com/gitarman94/Euryphos/actions/runs/52133968961) — passed, including the disposable Debian 13/systemd installer integration.
+- [Paired Agent/NATS integration](https://github.com/gitarman94/Euryphos/actions/runs/52133968957) — passed on the same Server main head.
+- [Agent Go validation](https://github.com/gitarman94/Euryphos-Agent/actions/runs/52133973379) — passed on Agent main 7edad852a9ee781b086d6d5cb51ecdfe0aebe812.
+- Setup bundle SHA-256: `f15047b48548677dd031c0f59cc779b20c4d411b2ed5deb3eeb5fcc2c2463383`; Linux amd64 executable SHA-256: `9c2245bd3af00d3b382a7d9d3deeee7989dd3f44de07edd878d06e52fc44971c`.
+- Debian 13 integration evidence: [systemd installer](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17985574691), [Setup over SSH](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17985891651), [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17986017067).
+- This is an unsigned disposable alpha candidate. The Debian 13/systemd job is a hosted container test, not a full-system VM/bare-metal installation. Owner-workstation trust/restart and full-system Debian 13 with SELinux Enforcing and actual reboot/recovery remain unqualified.
 
 ## Delivery order
 
