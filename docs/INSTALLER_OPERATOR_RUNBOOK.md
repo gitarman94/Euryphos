@@ -1,6 +1,6 @@
-## Current source-pinned Setup alpha candidate
+## Previous Setup alpha candidate — superseded for clipboard trust
 
-Use only the remote-enabled Setup candidate from exact-source validation [run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198):
+**Do not use artifact `17993746966` for the current browser-only test.** It predates the terminal-copy certificate helper and still assumes a VM-side PEM file-transfer path. Server PR [#208](https://github.com/gitarman94/Euryphos/pull/208) contains the replacement workflow; exact-source validation is pending and no replacement artifact is published yet. The following details are retained as historical evidence only:
 - Binary source pin: `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`; its Git tree is identical to merged Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`.
 - GitHub Actions artifact: `euryphos-setup-test-candidate`, [ID `17993746966`](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993746966), [anonymous download](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966).
 - GitHub artifact ZIP SHA-256: `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`; 25,637,360 bytes; expires 2027-03-27.
@@ -8,7 +8,7 @@ Use only the remote-enabled Setup candidate from exact-source validation [run #5
 - Exact-source CI [#52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) passed Go/vet, supply chain, Setup browser trust for loopback and remote IPv4, cross-platform Setup builds, hybrid/composite OpenSSH, Debian 13/systemd container first install, Setup-over-SSH and SSH-loss/read-only recovery.
 - Retained Debian 13 test artifacts: [installer](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993446442), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993517785), [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993561922).
 
-The workflow verified the Setup VCS revision/clean-tree state, internal executable `SHA256SUMS`, binary formats and Linux help output. Verify the downloaded ZIP digest and internal executable checksums before running. The archive digest is not an individual executable checksum. This is a disposable alpha test candidate, not a signed release or production-approved installer. It supersedes the loopback-only artifact `17986247314` for remote browser testing.
+The historical workflow verified that older candidate's Setup VCS revision/clean-tree state, internal executable `SHA256SUMS`, binary formats and Linux help output. Its checksums do not apply to PR #208. Do not execute that older artifact for the clipboard trust test. The replacement must be built from PR #208's exact source head after every required CI job passes; it remains a disposable alpha test candidate, not a signed release or production-approved installer.
 # Euryphos Server — First-install qualification runbook
 
 **Status: ALPHA TEST ONLY — LIMITED OWNER EXECUTION ON DISPOSABLE TEST SYSTEMS; NOT APPROVED FOR PRODUCTION**
@@ -19,7 +19,7 @@ PR #190 merged as `b01436660bb398701aef135eeb3dd0265e383f25`; P0-A PR #192 merge
 
 The validated source checkpoint `fb829a5a` passed push Go [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR Go [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live Agent/NATS lifecycle [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796). Before this documentation synchronization, branch tip `7c4e00763e6034ea81d4aa5b99dce18d1365293e` also passed exact-head push Go [#50868874445](https://github.com/gitarman94/Euryphos/actions/runs/50868874445), PR Go [#50868886487](https://github.com/gitarman94/Euryphos/actions/runs/50868886487) and paired live Agent/NATS lifecycle [#50868886288](https://github.com/gitarman94/Euryphos/actions/runs/50868886288). Hosted CI covered Go tests/vet, supply-chain, hybrid/composite OpenSSH, seven installer-lock images, clean-source Setup build, Debian 13/systemd container first install/readiness, Setup-over-SSH and SSH-loss/read-only recovery. These are hosted CI/container results only; they do not qualify an owner workstation or full-system host. Independent review remains deferred as the owner directed.
 
-- Setup remote-workstation PR #207 merged into `main` as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`. The remote-enabled candidate is artifact `17993746966` from exact-source run [#52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198), source-pinned to `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`. It adds numbered active-interface selection, `--ipv4` non-interactive selection, IP-SAN TLS identity and token-authenticated remote browser access. Its CI browser/installer results are in the candidate section above; owner workstation and full-system host testing remain pending.
+- Setup remote-workstation PR #207 is merged into `main` as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`. PR #208 adds terminal-copy certificate trust and the browser-only/no-SSH test path. The earlier artifact `17993746966` contains only the #207 behavior; it is superseded for the current browser test. Wait for a new exact-source artifact from #208 before resuming owner testing.
 
 The first real-host test is **one full Debian 13 systemd VM or bare-metal Server**, with Master + local SQLite + co-located NATS. This is also the intended small-fleet topology: separate Agents connect outbound to the NATS WSS listener on that same Server; they do not need a separate broker host. The merged Server `main` implementation already provides the explicit local-interface WSS bind on TCP4/443. First pass the Server install/activation/readiness stage, then qualify the selected DNS, firewall/routing and remote Agent connection under [#53](https://github.com/gitarman94/Euryphos/issues/53). The merged direct-ingress code is implemented; external host/network qualification remains outstanding. Do not hand-edit the generated NATS config or use a wildcard bind.
 
@@ -171,37 +171,11 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-For owner alpha testing, use only the exact-main `euryphos-setup-test-candidate` linked above from the current-main Go/installer workflow. Do not use an earlier artifact or a moving-branch binary.
+**No Setup binary containing PR #208 is published yet.** Do not use artifact `17993746966` or build the older source pin `ee974d57363b49e8ceb43a1b1e42d86c74d84d16` for the current no-SSH browser-trust test. PR #208 is undergoing exact-source validation. Once its full CI run passes, this section must be updated with that run's immutable source SHA, artifact link and checksums before owner retesting.
 
-After downloading and extracting the artifact:
+The older candidate's checksums and build instructions are retained in [the candidate archive](SETUP_TEST_CANDIDATE_ARCHIVE.md) for historical reference only. Do not infer that a candidate is current because it is the latest artifact with the same filename.
 
-```bash
-cat BUILD-INFO.txt
-sha256sum --check SHA256SUMS
-file euryphos-setup-linux-amd64
-./euryphos-setup-linux-amd64 -h
-```
-
-Confirm the source SHA in BUILD-INFO.txt equals the immutable source SHA recorded for the selected candidate in the Alpha Test Plan (`ee974d57363b49e8ceb43a1b1e42d86c74d84d16` for artifact `17993746966`). Do not substitute the superseded loopback-only candidate or a moving-branch build. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This artifact is unsigned and is not a tagged release or production-approved installer.
-
-For a local build, pin the exact reviewed PR commit. Do not use a moving branch or omit the linker pin:
-
-```bash
-SOURCE_SHA="ee974d57363b49e8ceb43a1b1e42d86c74d84d16" # exact alpha candidate source pin
-git clone https://github.com/gitarman94/Euryphos.git
-cd Euryphos
-git checkout --detach "$SOURCE_SHA"
-test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-go version
-
-mkdir -p bin
-go build -trimpath \
-  -ldflags "-X main.setupInstallerSourceCommit=$SOURCE_SHA" \
-  -o bin/euryphos-setup ./cmd/euryphos-setup
-./bin/euryphos-setup
-```
-
-The linker variable is a security-relevant source pin: it makes the Setup deployment plan and target installer fetch the same immutable source commit used to build Setup. A binary with an empty `setupInstallerSourceCommit` may resolve from moving `main` and must not be used as the reviewed candidate.
+For any replacement artifact, verify its own `BUILD-INFO.txt`, `SHA256SUMS`, source pin and binary formats. Linux amd64 must be a native CI build; cross-compiled Windows/macOS outputs are not native runtime qualifications. All candidates remain unsigned disposable alpha builds, not tagged releases or production-approved installers.
 
 The repository pins Go toolchain 1.27.5. Build with that toolchain. A build may download the pinned Go toolchain and Go modules through the configured Go proxy; standard checksum-database verification remains enabled. The target installer follows the same pinned `go.mod` toolchain when source-building Server and PKI. The program prints a short, numbered startup procedure:
 
