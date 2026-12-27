@@ -1,6 +1,6 @@
 # Euryphos — Continuation Handoff
 
-**Snapshot:** 2026-12-27 (Server `main` at `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`; #204 open/draft at `6fabb1eeb8f519f3cedb19ca9e57c8634438028e`; #205 open/draft at `6838c872be6d4365920cfbe201177307c84fcfe3`; Agent `main` at `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`; exact-head Server push/PR Go, supply-chain, pinned-NATS, hybrid SSH and Debian 13/systemd installer workflows all passed; independent review and owner-host qualification remain outstanding). Read [AGENTS.md](../AGENTS.md) and the
+**Snapshot:** 2026-12-27 (Server `main` at `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`; #204 open/draft at `6fabb1eeb8f519f3cedb19ca9e57c8634438028e`; #205 PR branch at `fac6afb7059e8f58e4fa6f03711df540fe2ae4a7`, implementation/test source at `6838c872be6d4365920cfbe201177307c84fcfe3`; Agent `main` at `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`; exact-head implementation push/PR Go, supply-chain, pinned-NATS, hybrid SSH and Debian 13/systemd installer workflows all passed; documentation-head checks are running; independent review and owner-host qualification remain outstanding). Read [AGENTS.md](../AGENTS.md) and the
 [Implementation Backlog](IMPLEMENTATION_BACKLOG.md) before continuing. Live
 GitHub branches, PRs, issues and exact-head checks are authoritative.
 
