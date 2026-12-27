@@ -1,10 +1,10 @@
 # Euryphos P0-A — Single-server / small-fleet Alpha Test Plan
 
-**Status:** Alpha candidate available for controlled testing. This is not a production release or production-readiness approval.
+**Status:** The previous remote-enabled candidate is superseded for browser trust because it requires a VM-side file-transfer path. The terminal-copy helper in Server PR #208 is under exact-source validation; no replacement artifact is available until that run passes. This remains controlled alpha testing, not production authorization.
 
-**Integration order:** Server PR #190 and P0-A PR #192 are merged. Setup remote-workstation PR #207 is merged as Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`. The fresh remote-enabled Setup candidate is source-pinned to `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`; its Git tree is identical to the merged main tree. This is a disposable alpha build, not production authorization.
+**Integration order:** Server PR #190, P0-A PR #192 and remote-workstation PR #207 are merged. PR #208 adds the terminal-copy certificate helper and clarifies the browser-only / SSH boundary; its exact-source validation is pending. The previously published source pin `ee974d57363b49e8ceb43a1b1e42d86c74d84d16` does not include that helper and is not the candidate for the current browser-trust test.
 
-**Candidate source:** Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`; binary source pin `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`.
+**Current candidate source:** Pending PR #208 exact-source validation and replacement artifact publication. The previous product-code baseline is Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`.
 
 ## Intended topology
 
@@ -36,9 +36,9 @@ The owner alpha therefore needs to validate both:
 
 The remaining work is real network/host qualification and Agent installer/package acceptance, not adding a second NATS server.
 
-## Exact candidate and CI evidence
+## Previous candidate and CI evidence — superseded for browser-trust testing
 
-Use the remote-enabled Setup candidate from exact-source validation [run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198):
+The prior remote-enabled candidate from exact-source validation [run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) is retained for its test evidence but does not contain the terminal-copy helper. Do not use its artifact for the current no-SSH browser trust test:
 - GitHub Actions artifact: `euryphos-setup-test-candidate`, [artifact ID 17993746966](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993746966), [direct anonymous download](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966).
 - Binary source pin: `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`; the exact tree is merged to Server main as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`.
 - GitHub artifact ZIP SHA-256: `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`; 25,637,360 bytes; expires 2027-03-27.
@@ -88,7 +88,7 @@ This checklist is for the owner on disposable hosts, not authorization for this 
 
 | ID / owner | Execute using the unchanged runbook | Required evidence / successor |
 |---|---|---|
-| W1 — workstation owner | §4 and **Owner-workstation profile acceptance**: verify default mode binds loopback only; start `--remote` on the VM, confirm sole-IP auto-selection or numbered multi-interface selection occurs before bind; confirm only the selected IPv4 listens and the TLS SAN matches it; check Host/origin rejection, token-required API access and that served HTML does not expose the token; from the separate browser workstation, verify rejection before exact temporary-root import, acceptance after import, rejection after removal, normal/forced-exit PEM cleanup and a new root after restart. Never bypass certificate warnings. Restrict the remote port to the workstation IP. | OS/browser/binary/source/fingerprint, selected interface/address, listener/port, Host/origin/token checks and trust lifecycle record. |
+| W1 — workstation owner | §4 and **Owner-workstation profile acceptance**: verify default mode binds loopback only; start `--remote` on the VM, confirm sole-IP auto-selection or numbered multi-interface selection occurs before bind; confirm both the static HTTP helper and HTTPS Setup listeners bind only the selected IPv4; copy the public PEM block from the VM terminal into the browser helper, download locally and verify its DER SHA-256 against the terminal value before trust; check helper Host/method/path rejection, lack of Setup token/API, no certificate-text upload, HTTPS Host/origin rejection, token-required API access and token absence from served HTML; verify the browser rejects before import, accepts only after exact-root import, rejects after removal, checks normal/forced-exit PEM cleanup and accepts a new root only after its own verified import. This browser-only W1 test requires no SSH. Never bypass certificate warnings. Restrict both remote ports to the workstation IP. | OS/browser/binary/source, helper/HTTPS ports, fingerprint, selected interface/address, helper/Host/origin/token checks and trust lifecycle record. |
 | W2 — workstation owner | §5.2/owner restart case: interrupt at the documented initial-CRL transaction boundary on the disposable target; restart as same user; reconnect only to same host/port/account/fingerprint; read-only inspection, fresh proof rotation, no bearer persistence or consumed-plan replay. | Redacted operation ID, before/after receipt, restart/reconnect result; keep raw private journal local. W1/W2 acceptance permits S1, not Agents. |
 
 The separate [W2 interruption procedure review draft](W2-REVIEW-DRAFT.md) is **not approved and has not been executed**. It does not change the runbook approval register. The owner and an independent maintainer must approve the exact observer, process identity, synchronization boundary and stop/restart method before W2 begins.
