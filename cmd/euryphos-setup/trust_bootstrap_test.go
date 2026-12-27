@@ -9,7 +9,7 @@ import (
 )
 
 func TestSetupTrustBootstrapServesOnlyThePasteHelper(t *testing.T) {
-	handler := setupTrustBootstrapHandlerForTest("192.0.2.18:43123")
+	handler := setupTrustBootstrapHandler("192.0.2.18:43123")
 	request := httptest.NewRequest(http.MethodGet, "http://192.0.2.18:43123/", nil)
 	request.Host = "192.0.2.18:43123"
 	response := httptest.NewRecorder()
@@ -22,8 +22,8 @@ func TestSetupTrustBootstrapServesOnlyThePasteHelper(t *testing.T) {
 		"Paste that block into the box below",
 		"Download public certificate",
 		"DER SHA-256 fingerprint",
-		"does not have an access token",
-		"does not bypass a browser certificate warning",
+		"has no access token",
+		"Do not bypass a browser certificate warning.",
 	} {
 		if !strings.Contains(response.Body.String(), required) {
 			t.Fatalf("helper page is missing %q", required)
@@ -95,37 +95,8 @@ func TestSetupTrustBootstrapBindsOnlyTheSelectedIPv4(t *testing.T) {
 		t.Fatal("trust bootstrap listener did not receive an ephemeral port")
 	}
 	for _, invalid := range []string{"", "0.0.0.0", "192.0.2.1", "::1", "localhost"} {
-		if invalid == "192.0.2.1" {
-			continue
-		}
-		if _, _, err := newSetupTrustBootstrapServer(invalid); err == nil {
+				if _, _, err := newSetupTrustBootstrapServer(invalid); err == nil {
 			t.Errorf("invalid trust bootstrap bind address %q was accepted", invalid)
 		}
 	}
-}
-
-func setupTrustBootstrapHandlerForTest(expectedHost string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != expectedHost {
-			http.Error(w, "Invalid Setup certificate helper host", http.StatusForbidden)
-			return
-		}
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if r.URL.Path != "/" || r.URL.RawQuery != "" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-		_, _ = w.Write([]byte(setupTrustBootstrapHTML))
-	})
 }
