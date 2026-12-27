@@ -450,6 +450,16 @@ func TestSetupPageDoesNotEmbedSessionAccessToken(t *testing.T) {
 	if strings.Contains(body, app.token) || strings.Contains(body, "__EURYPHOS_SETUP_TOKEN__") {
 		t.Fatal("Setup page exposes a server-side access token")
 	}
+	for _, required := range []string{
+		"Opening and reviewing this page does not use SSH",
+		"Browser-only test:",
+		"No SSH session is opened",
+		"Connect over SSH and inspect server",
+	} {
+		if !strings.Contains(body, required) {
+			t.Fatalf("Setup UI does not explain the browser-only boundary: missing %q", required)
+		}
+	}
 	if !strings.Contains(body, "location.hash") || !strings.Contains(body, "sessionStorage") {
 		t.Fatal("Setup page does not bootstrap the session token from the URL fragment")
 	}
