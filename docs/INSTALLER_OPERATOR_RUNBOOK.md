@@ -26,10 +26,31 @@ The first real-host test is **one full Debian 13 systemd VM or bare-metal Server
 
 There are two different programs involved:
 
-- **Workstation Setup:** `cmd/euryphos-setup`, a temporary loopback-only HTTPS browser UI that runs on the administrator's workstation. It connects to the remote Linux server over SSH. It is not installed as a permanent service.
+- **Workstation Setup:** `cmd/euryphos-setup`, a temporary HTTPS browser UI that runs on the administrator's workstation or a remote Linux VM. It connects to the target Linux server over SSH. By default the UI is loopback-only; remote browser access is an explicit, token-authenticated mode described below. It is not installed as a permanent service.
 - **Target installer:** `scripts/install.sh`, which Setup transfers to the target over the verified SSH session. Setup pins the Server source commit and the exact installer-script SHA-256 in the reviewed plan. The target source-builds the Server.
 
 This is a development/qualification source-build workflow, not a signed downloadable release.
+
+### Running Setup on a VM with a remote browser
+
+The default command binds Setup to `127.0.0.1` only. Keep that mode when the browser runs on the same machine. When Setup runs on a headless VM or remote workstation and the operator's browser runs elsewhere, start it with explicit remote mode:
+
+```bash
+./euryphos-setup-linux-amd64 --remote
+```
+
+Remote mode enumerates active, non-loopback IPv4 addresses. If exactly one is available, Setup selects it automatically. If more than one is available, Setup prints a numbered list of interface names and IPv4 addresses and waits for the operator to select one before it creates the listener. An invalid selection is rejected and prompted again; EOF or interruption does not start Setup. The operator can avoid the prompt by selecting the address explicitly:
+
+```bash
+./euryphos-setup-linux-amd64 --remote --listen 192.168.1.50:0
+```
+
+Replace the example with an IPv4 address assigned to the VM. Do not use `0.0.0.0` or a wildcard address. Setup chooses an available TCP port, includes the selected IPv4 address in the temporary ML-DSA-44 TLS server certificate SAN, and prints the complete HTTPS URL. The URL includes a 256-bit random session token after `#access=`. The fragment is processed by the browser and is not sent in the HTTP request or referrer. The page does not contain the server token; the browser retains it in tab-scoped session storage after removing the fragment from the address bar. A browser that opens the bare IP URL without the complete token URL cannot use the Setup API. Treat the complete URL as a bearer secret and share it only with the administrator.
+
+The temporary public root CA PEM is created on the VM. Copy that file to the browser workstation over the verified SSH channel (using the exact path printed by Setup), compare its DER SHA-256 fingerprint with the value printed by Setup, then import only that CA for TLS server authentication. Never bypass a certificate warning. Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP; do not expose Setup to an entire subnet or the public Internet. Setup does not create firewall rules. Stop Setup as soon as the operation is complete, remove the temporary CA trust entry from the browser workstation and verify the temporary PEM was removed from the VM.
+
+Remote mode binds only to the selected IPv4 interface; it does not bind all interfaces or create a reverse proxy. The browser must connect directly to the selected VM IPv4 and port. Setup rejects unexpected Host headers and non-HTTPS/cross-origin browser origins. SSH remains the separate Setup-to-target management channel. Setup itself is not installed on the target by this mode.
+
 
 The clean-install path has two stages:
 
