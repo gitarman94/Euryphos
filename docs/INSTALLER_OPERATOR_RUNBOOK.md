@@ -47,7 +47,7 @@ For a non-interactive launch or a system where terminal input/output is unavaila
 ./euryphos-setup-linux-amd64 --ipv4 192.168.1.50
 ```
 
-The `--ipv4` option implies remote mode, selects an available TCP port, and accepts only a numeric IPv4 address assigned to the VM. Do not combine it with `--listen`. The equivalent explicit form is `--remote --listen 192.168.1.50:0`. Replace the example with the VM's actual IPv4 address.
+The `--ipv4` option implies remote mode, selects an available TCP port, and accepts only a numeric IPv4 address assigned to an active interface on the VM. Do not combine it with `--listen`. The equivalent explicit form is `--remote --listen 192.168.1.50:0`. Replace the example with the VM's actual IPv4 address.
 
 The temporary public root CA PEM is created on the VM. Copy that file to the browser workstation over the verified SSH channel (using the exact path printed by Setup), compare its DER SHA-256 fingerprint with the value printed by Setup, then import only that CA for TLS server authentication. Never bypass a certificate warning. Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP; do not expose Setup to an entire subnet or the public Internet. Setup does not create firewall rules. Stop Setup as soon as the operation is complete, remove the temporary CA trust entry from the browser workstation and verify the temporary PEM was removed from the VM.
 
