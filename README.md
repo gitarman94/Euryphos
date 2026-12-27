@@ -53,20 +53,9 @@ Use exact-head CI as the branch validation record. Unit tests, CI and container 
 
 **This is a controlled development/alpha installation, not a production release.** Use only a disposable full Debian 13 VM or bare-metal test machine with a recoverable snapshot and console access. Do not use production or a machine with an existing/partial Euryphos installation.
 
-### Previous Setup candidate — superseded for clipboard trust
+### Previous Setup candidate — superseded
 
-**Do not use this binary for the current browser-trust test.** It predates the terminal-copy certificate helper and still expects a VM-side certificate file transfer. It is retained below as a previous exact-source artifact:
-
-- [Direct anonymous download — `euryphos-setup-test-candidate.zip`](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966) (no GitHub account required)
-- [Exact-source validation run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) — passed.
-- Setup source pin: `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`; PR #207 was merged to `main` as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09` with an identical Git tree.
-- Artifact ID: `17993746966`; 25,637,360 bytes; expires 2027-03-27.
-- ZIP SHA-256: `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`.
-- Linux amd64 executable SHA-256: `d0fc33d5fa2ad349b3ba424c3627b63ce8ed838f7eff2e636b46ec4610da88e6`.
-
-The exact-source run passed Go tests/vet, supply-chain checks, Setup's headless Chrome trust lifecycle for both loopback and remote IPv4 access, Linux/macOS/Windows Setup builds, hybrid/composite OpenSSH interoperability, and Debian 13/systemd container install, Setup-over-SSH and SSH-loss recovery. This is an unsigned disposable alpha candidate, not a tagged release or production-approved build. The host integration is a container test, not full-system VM qualification. Server PR [#208](https://github.com/gitarman94/Euryphos/pull/208) adds the no-SSH terminal-copy trust flow. Exact-source validation is pending, and a replacement artifact is not available yet. The old artifact above does not contain that change.
-
-**Do not run this previous candidate.** It is retained only as historical build evidence. A replacement binary containing the terminal-copy certificate helper is not published until PR #208's exact-source CI passes. The new artifact link, source SHA and checksums will be recorded before owner retesting.
+The previous artifact `17993746966` does not include the terminal-copy certificate helper. It is retained only in the [candidate archive](docs/SETUP_TEST_CANDIDATE_ARCHIVE.md); do not download or run it for the current no-SSH browser test. Server PR [#208](https://github.com/gitarman94/Euryphos/pull/208) adds the replacement workflow. Its exact-source validation and new artifact publication are still pending.
 
 ### Prepare the Debian 13 target — only for later installation
 
@@ -108,7 +97,7 @@ Keep the terminal open. Setup prints two browser addresses, the public root cert
 
 ### Browser-only UI test (no SSH)
 
-Stop at the first Connect screen. Opening or reviewing Setup does not open SSH and does not change the target. Do not enter credentials or press **Connect over SSH and inspect server** for this test. Remove the temporary CA trust after Setup exits.
+Stop at the **Setup browser session** page. Leave **Connect to a target for installation or management (SSH required)** collapsed. Opening or reviewing Setup does not open SSH and does not contact or change the target. Remove the temporary CA trust after Setup exits.
 
 ### Optional: install the target (SSH required)
 
