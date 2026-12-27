@@ -24,7 +24,7 @@ On merged Server `main`, Setup and the PKI helper support the direct Agent-facin
 
 **One NIC and one IPv4 address are sufficient.** Recommended simple layout: NATS WSS on `SERVER_IP:443`; Master HTTPS Console on the same `SERVER_IP` using another port such as `8443`. Both services cannot bind the same `IP:443`. When Master HTTPS must also use TCP 443, assign a second local IPv4 to the same NIC (or another NIC) and bind each service to its own IP. This is an address/port separation requirement, not a requirement for two physical network adapters.
 
-The workstation Setup UI is a separate temporary HTTPS service. It binds to loopback by default; explicit `--remote` mode binds to one selected VM IPv4 address for access from the administrator's browser workstation. If more than one active IPv4 is present, Setup prompts for a numbered interface selection before opening the listener. This Setup access mode is independent of the NATS Agent-facing WSS listener.
+The workstation Setup UI is a separate temporary HTTPS service. It binds to loopback by default; explicit `--remote` mode binds to one selected VM IPv4 address for access from the administrator's browser workstation. If more than one active IPv4 is present, Setup prompts for a numbered interface selection before opening the listener; `--ipv4 <address>` selects a local address directly for non-interactive startup. This Setup access mode is independent of the NATS Agent-facing WSS listener.
 
 ## Implementation versus qualification
 
