@@ -21,7 +21,7 @@ func TestProtectedServerTLSListenersReloadCurrentCRLOnEveryHandshake(t *testing.
 	if _, err := loadBrowserTLSConfigFromStoreWithHandshakeRefresh(store, "console.example.test", now, true); err == nil {
 		t.Fatal("browser HTTPS listener accepted an internal certificate without a protected CRL")
 	}
-	if _, err := loadAgentAPIMTLSConfigFromStoreWithHandshakeRefresh(store, agentIdentity, now); err == nil {
+	if _, err := loadAgentAPIMTLSConfigFromStoreWithHandshakeRefresh(store, agentIdentity, now, true); err == nil {
 		t.Fatal("Agent API listener accepted an internal certificate without a protected CRL")
 	}
 
@@ -34,7 +34,7 @@ func TestProtectedServerTLSListenersReloadCurrentCRLOnEveryHandshake(t *testing.
 	if err != nil {
 		t.Fatalf("load browser TLS config with current protected CRL: %v", err)
 	}
-	agentTLS, err := loadAgentAPIMTLSConfigFromStoreWithHandshakeRefresh(store, agentIdentity, now)
+	agentTLS, err := loadAgentAPIMTLSConfigFromStoreWithHandshakeRefresh(store, agentIdentity, now, true)
 	if err != nil {
 		t.Fatalf("load Agent API TLS config with current protected CRL: %v", err)
 	}
