@@ -24,7 +24,7 @@ On merged Server `main`, Setup and the PKI helper support the direct Agent-facin
 
 **One NIC and one IPv4 address are sufficient.** Recommended simple layout: NATS WSS on `SERVER_IP:443`; Master HTTPS Console on the same `SERVER_IP` using another port such as `8443`. Both services cannot bind the same `IP:443`. When Master HTTPS must also use TCP 443, assign a second local IPv4 to the same NIC (or another NIC) and bind each service to its own IP. This is an address/port separation requirement, not a requirement for two physical network adapters.
 
-The workstation Setup UI is a separate temporary loopback-only HTTPS service on the administrator workstation. That loopback restriction applies to the Setup browser UI, not to the NATS Agent-facing WSS listener.
+The workstation Setup UI is a separate temporary HTTPS service. It binds to loopback by default; explicit `--remote` mode binds to one selected VM IPv4 address for access from the administrator's browser workstation. If more than one active IPv4 is present, Setup prompts for a numbered interface selection before opening the listener. This Setup access mode is independent of the NATS Agent-facing WSS listener.
 
 ## Implementation versus qualification
 
@@ -88,7 +88,7 @@ This checklist is for the owner on disposable hosts, not authorization for this 
 
 | ID / owner | Execute using the unchanged runbook | Required evidence / successor |
 |---|---|---|
-| W1 — workstation owner | §4 and **Owner-workstation profile acceptance**: start candidate, verify loopback listener and new public-root DER fingerprint; actual profile rejects before import, accepts after exact import, rejects after removal; normal/forced exit PEM cleanup; a restarted Setup uses a newly verified root. Never bypass certificate warnings. | OS/browser/binary/source/fingerprint and trust lifecycle record. |
+| W1 — workstation owner | §4 and **Owner-workstation profile acceptance**: verify default mode binds loopback only; start `--remote` on the VM, confirm sole-IP auto-selection or numbered multi-interface selection occurs before bind; confirm only the selected IPv4 listens and the TLS SAN matches it; check Host/origin rejection, token-required API access and that served HTML does not expose the token; from the separate browser workstation, verify rejection before exact temporary-root import, acceptance after import, rejection after removal, normal/forced-exit PEM cleanup and a new root after restart. Never bypass certificate warnings. Restrict the remote port to the workstation IP. | OS/browser/binary/source/fingerprint, selected interface/address, listener/port, Host/origin/token checks and trust lifecycle record. |
 | W2 — workstation owner | §5.2/owner restart case: interrupt at the documented initial-CRL transaction boundary on the disposable target; restart as same user; reconnect only to same host/port/account/fingerprint; read-only inspection, fresh proof rotation, no bearer persistence or consumed-plan replay. | Redacted operation ID, before/after receipt, restart/reconnect result; keep raw private journal local. W1/W2 acceptance permits S1, not Agents. |
 
 The separate [W2 interruption procedure review draft](W2-REVIEW-DRAFT.md) is **not approved and has not been executed**. It does not change the runbook approval register. The owner and an independent maintainer must approve the exact observer, process identity, synchronization boundary and stop/restart method before W2 begins.
