@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Euryphos Setup</title>
+<title>Euryphos Setup — Browser Session</title>
 <style>
 :root{color-scheme:dark;--bg:#10151c;--panel:#1a222d;--line:#303d4d;--text:#e7edf5;--muted:#9aabba;--accent:#76b7ff;--good:#72d3a2;--warn:#e7bb69;--bad:#ef8585}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -11,7 +11,7 @@ main{max-width:1050px;margin:42px auto;padding:0 22px}.brand{font-size:13px;lett
 .steps{display:flex;gap:8px;margin:24px 0}.step{border:1px solid var(--line);border-radius:9px;padding:8px 12px;color:var(--muted)}.step.active{border-color:var(--accent);color:var(--text)}
 section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;margin:14px 0}.hidden{display:none}h2{margin:0 0 8px;font-size:20px}p.help{color:var(--muted);margin:4px 0 16px}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.field{display:flex;flex-direction:column;gap:5px}.field.full{grid-column:1/-1}label{font-size:13px;color:#bfccda}input,select{width:100%;background:#111923;color:var(--text);border:1px solid #405064;border-radius:8px;padding:11px 12px;font:inherit}input:focus,select:focus{outline:2px solid #4b8dca;border-color:transparent}
-button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16px;font:600 14px system-ui;cursor:pointer}button.secondary{background:#303d4d}button:disabled{opacity:.4;cursor:not-allowed}.actions{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
+button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16px;font:600 14px system-ui;cursor:pointer}button.secondary{background:#303d4d}button:disabled{opacity:.4;cursor:not-allowed}.actions{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}details{border:1px solid var(--line);border-radius:10px;padding:0 14px;margin:14px 0}summary{cursor:pointer;color:var(--accent);font-weight:650;padding:14px 0}details[open] summary{border-bottom:1px solid var(--line);margin-bottom:14px}
 .notice{border:1px solid var(--line);border-radius:9px;padding:12px 14px;color:var(--muted);margin:14px 0}.notice.warn{border-color:#7d673c;color:#f0d8a9}.notice.good{border-color:#326d53;color:#b5e9ce}.notice.bad{border-color:#824747;color:#ffc2c2}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}.plan{display:grid;grid-template-columns:220px 1fr;gap:8px}.plan div{padding:8px 0;border-bottom:1px solid var(--line)}.muted{color:var(--muted)}pre{background:#0b1118;border:1px solid var(--line);border-radius:8px;padding:14px;white-space:pre-wrap;max-height:300px;overflow:auto;font:12px/1.55 ui-monospace,monospace}
 @media(max-width:650px){main{margin:22px auto}.grid{grid-template-columns:1fr}.field.full{grid-column:auto}.steps{overflow:auto}.step{white-space:nowrap}.plan{grid-template-columns:1fr 1fr}}
@@ -20,11 +20,12 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <body>
 <main>
 <div class="brand">EURYPHOS · DEPLOYMENT SETUP</div>
-<div class="intro"><h1>Install to a remote server</h1><p>Run Setup from your administrator workstation or VM. By default, this browser UI is served only on IPv4 loopback; use <code>--remote</code> to bind one selected IPv4 address for a separate browser workstation. The target Linux server does not need a desktop, browser or pre-installed Euryphos services. Opening and reviewing this page does not use SSH. SSH starts only when you choose to connect to the target for installation or management.</p></div>
-<div class="steps"><div class="step active" id="step-1">1 · SSH connect (optional)</div><div class="step" id="step-2">2 · Layout</div><div class="step" id="step-3">3 · Review</div><div class="step" id="step-4">4 · Install</div></div>
+<div class="intro"><h1>Euryphos Setup browser session</h1><p>This temporary browser interface runs on the Setup workstation or VM. Opening and reviewing it does not use SSH or contact the target server. SSH is optional and is used only when you later choose to install or manage a target.</p></div>
+<div class="steps"><div class="step active" id="step-1">1 · Browser session</div><div class="step" id="step-2">2 · Layout</div><div class="step" id="step-3">3 · Review</div><div class="step" id="step-4">4 · Install</div></div>
 
 <section id="connect">
-<h2>Optional: connect to a target server</h2><div class="notice good"><strong>Browser-only test:</strong> You can review this Setup interface without connecting to a server. No SSH session is opened and no target is changed until you press the connection button below.</div><p class="help">When you are ready to install or manage a target, enter its SSH endpoint and an administrator account. Credentials are held in memory for this Setup session only.</p>
+<h2>Setup browser session</h2><div class="notice good"><strong>Browser-only test:</strong> You can review this Setup interface without connecting to a server. No SSH session is opened, no SSH credentials are needed, and the target is not contacted or changed.</div>
+<details id="target-connection-details"><summary>Connect to a target for installation or management (SSH required)</summary><p class="help">Expand this only when you are ready to provision or manage the target. Enter its SSH endpoint and an administrator account. Credentials are held in memory for this Setup session only.</p>
 <div class="grid">
 <div class="field"><label for="host">Hostname or IP address</label><input id="host" placeholder="server01.example.com" autocomplete="off"></div>
 <div class="field"><label for="port">SSH port</label><input id="port" type="number" value="22" min="1" max="65535"></div>
@@ -71,6 +72,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="actions"><button id="existing-operation-create-button" onclick="createExistingDeploymentOperationFromUI()" disabled>Verify signed release and prepare approval</button></div>
 <div id="existing-operation-create-status" class="notice hidden"></div>
 </div>
+</details>
 <h3>Recent Setup operations</h3><div id="operation-history" class="notice">Loading local operation history…</div>
 </section>
 
