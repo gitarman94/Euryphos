@@ -18,6 +18,7 @@ chmod 0700 "$HOME" "$XDG_CONFIG_HOME"
 
 setup_pid=""
 chrome_attempt=0
+trust_helper_attempt=0
 
 cleanup() {
   if [[ -n "$setup_pid" ]] && kill -0 "$setup_pid" 2>/dev/null; then
@@ -160,8 +161,8 @@ stop_setup() {
 }
 
 verify_trust_helper() {
-  local profile="$tmp_root/chrome-trust-helper-profile"
-  local download_path="$tmp_root/trust-helper-download.pem"
+  local profile="$tmp_root/chrome-trust-helper-profile-$((++trust_helper_attempt))"
+  local download_path="$tmp_root/trust-helper-download-$trust_helper_attempt.pem"
   mkdir -m 0700 "$profile"
   "$playwright_python" - "$chrome_bin" "$TRUST_HELPER_URL" "$ROOT_PEM" "$download_path" "$profile" <<'PY'
 from pathlib import Path
