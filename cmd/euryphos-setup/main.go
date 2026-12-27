@@ -303,6 +303,19 @@ func listSetupIPv4Interfaces() ([]setupIPv4Interface, error) {
 	return candidates, nil
 }
 
+// validateActiveSetupIPv4Address requires a selected remote address to belong to an active interface.
+func validateActiveSetupIPv4Address(address string) error {
+	interfaces, err := listSetupIPv4Interfaces()
+	if err != nil {
+		return err
+	}
+	for _, iface := range interfaces {
+		if iface.Address == address {
+			return nil
+		}
+	}
+	return fmt.Errorf("remote Setup IPv4 address %s is not assigned to an active non-loopback interface", address)
+}
 // chooseSetupIPv4Interface never guesses when multiple active interfaces are available.
 func chooseSetupIPv4Interface(candidates []setupIPv4Interface, input io.Reader, output io.Writer) (string, error) {
 	if len(candidates) == 0 {
@@ -345,8 +358,8 @@ func resolveSetupListenAddress(listenAddr, ipv4 string, remote bool, input io.Re
 			return "", false, errors.New("--ipv4 cannot be combined with --listen; use one address selector")
 		}
 		ip := net.ParseIP(ipv4)
-		if ip == nil || ip.To4() == nil {
-			return "", false, errors.New("--ipv4 requires a numeric IPv4 address assigned to a local interface")
+		if ip == nil || ip.To4() == nil || strings.Contains(ipv4, ":") {
+			return "", false, errors.New("--ipv4 requires a numeric IPv4 address assigned to an active local interface")
 		}
 		remote = true
 		listenAddr = net.JoinHostPort(ip.To4().String(), "0")
@@ -359,6 +372,12 @@ func resolveSetupListenAddress(listenAddr, ipv4 string, remote bool, input io.Re
 	}
 	if err := validateSetupListenAddress(listenAddr, remote); err != nil {
 		return "", false, err
+	}
+	if remote {
+		host, _, _ := net.SplitHostPort(listenAddr)
+		if err := validateActiveSetupIPv4Address(host); err != nil {
+			return "", false, err
+		}
 	}
 	return listenAddr, remote, nil
 }
