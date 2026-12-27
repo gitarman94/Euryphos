@@ -53,9 +53,9 @@ Use exact-head CI as the branch validation record. Unit tests, CI and container 
 
 **This is a controlled development/alpha installation, not a production release.** Use only a disposable full Debian 13 VM or bare-metal test machine with a recoverable snapshot and console access. Do not use production or a machine with an existing/partial Euryphos installation.
 
-### Current Setup candidate
+### Previous Setup candidate — superseded for clipboard trust
 
-The current unsigned Linux amd64 Setup bundle is published as a public GitHub Actions artifact:
+**Do not use this binary for the current browser-trust test.** It predates the terminal-copy certificate helper and still expects a VM-side certificate file transfer. It is retained below as a previous exact-source artifact:
 
 - [Direct anonymous download — `euryphos-setup-test-candidate.zip`](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966) (no GitHub account required)
 - [Exact-source validation run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) — passed.
@@ -64,7 +64,7 @@ The current unsigned Linux amd64 Setup bundle is published as a public GitHub Ac
 - ZIP SHA-256: `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`.
 - Linux amd64 executable SHA-256: `d0fc33d5fa2ad349b3ba424c3627b63ce8ed838f7eff2e636b46ec4610da88e6`.
 
-The exact-source run passed Go tests/vet, supply-chain checks, Setup's headless Chrome trust lifecycle for both loopback and remote IPv4 access, Linux/macOS/Windows Setup builds, hybrid/composite OpenSSH interoperability, and Debian 13/systemd container install, Setup-over-SSH and SSH-loss recovery. This is an unsigned disposable alpha candidate, not a tagged release or production-approved build. The host integration is a container test, not full-system VM qualification.
+The exact-source run passed Go tests/vet, supply-chain checks, Setup's headless Chrome trust lifecycle for both loopback and remote IPv4 access, Linux/macOS/Windows Setup builds, hybrid/composite OpenSSH interoperability, and Debian 13/systemd container install, Setup-over-SSH and SSH-loss recovery. This is an unsigned disposable alpha candidate, not a tagged release or production-approved build. The host integration is a container test, not full-system VM qualification. Server PR [#208](https://github.com/gitarman94/Euryphos/pull/208) adds the no-SSH terminal-copy trust flow. Exact-source validation is pending, and a replacement artifact is not available yet. The old artifact above does not contain that change.
 
 After downloading the ZIP, verify its archive digest before extraction. Then, in the extracted directory:
 
@@ -103,13 +103,7 @@ For a one-NIC/one-IPv4 deployment, bind NATS WSS to `SERVER_IP:443` and Master H
 
 ### Quick launch for disposable testing
 
-For a disposable Debian 13 VM test, first install the download prerequisites as root with `apt-get update && apt-get install -y curl unzip ca-certificates openssl`. Then run the following public download and launch command without checksum verification:
-
-```bash
-curl -fL "https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966" -o euryphos-setup.zip && unzip -o euryphos-setup.zip && chmod +x euryphos-setup-linux-amd64 && ./euryphos-setup-linux-amd64 --remote
-```
-
-This is a convenience path for testing, not the recommended supply-chain verification procedure. Run Setup as the workstation account that will own the Setup journal and SSH credentials.
+A replacement Setup artifact with the terminal-copy trust helper is not published yet. **Do not use the previous artifact above for this test.** PR [#208](https://github.com/gitarman94/Euryphos/pull/208) is undergoing exact-source validation. The new artifact link and concise launch command will be recorded here after all checks pass.
 
 ### Start Setup and establish browser trust
 
