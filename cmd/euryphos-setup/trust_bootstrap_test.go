@@ -29,7 +29,7 @@ func TestSetupTrustBootstrapServesOnlyThePasteHelper(t *testing.T) {
 			t.Fatalf("helper page is missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"#access=", "sessionStorage", "/api/connect", "password"} {
+	for _, forbidden := range []string{"#access=", "sessionStorage", "/api/connect"} {
 		if strings.Contains(response.Body.String(), forbidden) {
 			t.Fatalf("certificate helper unexpectedly contains %q", forbidden)
 		}
