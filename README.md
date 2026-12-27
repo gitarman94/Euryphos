@@ -154,7 +154,7 @@ The full procedure, exact trust lifecycle, target preflight, operation recovery 
 
 ### What is and is not qualified
 
-The candidate's [Go/installer CI run #52133968961](https://github.com/gitarman94/Euryphos/actions/runs/52133968961) passed Go tests/vet, supply-chain checks, Setup browser-trust automation, Debian 13/systemd container first-install, Setup-over-SSH and injected SSH-loss/read-only recovery. The [paired live Agent/NATS integration #52133968957](https://github.com/gitarman94/Euryphos/actions/runs/52133968957) also passed.
+The remote-enabled candidate's [exact-source CI run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) passed Go tests/vet, supply-chain checks, headless Chrome trust tests for loopback and remote IPv4 Setup, cross-platform Setup builds, Debian 13/systemd container first-install, Setup-over-SSH and injected SSH-loss/read-only recovery. The remote browser test verifies the selected IPv4 certificate SAN and token-authenticated same-origin access. The CI test does not replace the separate-workstation user retest or full-system VM qualification.
 
 Those are hosted CI/container results. **No full-system Debian 13 VM or bare-metal installation, owner-workstation trust/restart test, SELinux-Enforcing host acceptance or actual reboot/recovery is claimed.** Server host qualification remains open under [issue #22](https://github.com/gitarman94/Euryphos/issues/22). Separate-host Agent enrollment and external WSS reachability remain blocked until that Server gate passes; see [issue #53](https://github.com/gitarman94/Euryphos/issues/53). This procedure is for a disposable alpha only and is not production approval.
 
