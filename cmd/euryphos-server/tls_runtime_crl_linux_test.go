@@ -103,8 +103,12 @@ func newProtectedServerTLSCRLFixture(t *testing.T, now time.Time) (
 	}
 	caChain := append(append([]byte(nil), intermediateCertificate...), root.CertificatePEM...)
 
+	base := t.TempDir()
+	if err := os.Chmod(base, 0700); err != nil {
+		t.Fatalf("restrict protected TLS test parent directory: %v", err)
+	}
 	store, err := pki.NewProtectedStore(
-		filepath.Join(t.TempDir(), "pki"),
+		filepath.Join(base, "pki"),
 		uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()),
 	)
 	if err != nil {
