@@ -133,7 +133,7 @@ func run() error {
 		fmt.Printf("Setup is bound to IPv4 loopback only. Certificate helper port: %d; HTTPS Setup port: %d.\n", helperPort, httpsPort)
 		fmt.Println("The target server is managed only after you choose the SSH connection action in the browser.")
 	}
-	fmt.Println("The HTTP helper accepts only the public certificate and cannot access Setup APIs or the session token.")
+	fmt.Println("The helper has no Setup APIs or session token; pasted certificate text is handled locally by the browser and is not sent back to the VM.")
 	fmt.Println("SSH is not used to open Setup or establish browser trust. SSH is used only for target management after you press Connect.")
 	if !*remote && !*noBrowser {
 		if err := openSetupBrowser(trustBootstrapURL); err != nil {
