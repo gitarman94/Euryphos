@@ -1,27 +1,27 @@
 # Euryphos — Project Handoff
 
 **Updated:** 2026-12-27  
-**Reviewed Server code baseline:** `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`  
-**Reviewed Agent code baseline:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`  
-The Setup bundle below was built from Server main commit `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`, with reviewed Server product-code baseline `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`. The Agent product-code baseline remains `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`; later commits in both repositories update workflow/handoff documentation only.
+**Current Server main:** `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`  
+**Reviewed Agent product-code baseline:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`
 
-## Setup remote-workstation correction — retest required
+## Setup remote-workstation correction — implemented and CI-validated
 
-- The first VM attempt exposed that the old candidate bound Setup to `127.0.0.1` and rejected remote browser clients. The old candidate is not suitable for a browser on a separate workstation.
-- Working branch: [`fix/setup-remote-workstation`](https://github.com/gitarman94/Euryphos/tree/fix/setup-remote-workstation). It adds explicit `--remote` mode, numbered IPv4 interface selection before listener startup when multiple interfaces are present, and `--ipv4 VM_IP` for non-interactive selection.
-- Remote Setup binds only the selected IPv4, generates a temporary ML-DSA TLS identity with that IP SAN, validates Host/origin, and requires a 256-bit URL-fragment session token that is not embedded in served HTML.
-- The default remains loopback-only. Remote mode must be restricted by the VM/network firewall to the administrator workstation. The operator must transfer the temporary public root PEM over verified SSH, verify its fingerprint, and remove the browser trust entry when Setup exits.
-- Do not retry the previous artifact. Use a new artifact built from this branch after exact-head CI succeeds. No full VM install or remote-browser test is claimed yet.
+- The first VM attempt exposed that the previous Setup candidate bound to `127.0.0.1` and rejected remote browser clients. Do not use that old candidate for a separate browser workstation.
+- Server PR [#207](https://github.com/gitarman94/Euryphos/pull/207) is merged as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`.
+- Default Setup remains loopback-only. `--remote` selects the only active non-loopback IPv4 automatically or presents a numbered interface/address list and waits for an explicit choice before creating the listener. `--ipv4 VM_IP` selects an active local IPv4 non-interactively and implies remote mode.
+- Remote Setup binds only to the selected IPv4, generates a temporary ML-DSA-44 TLS identity with that address in its IP SAN, validates Host and HTTPS same-origin requests, and requires a 256-bit session token supplied in the URL fragment. The token is removed from the address bar, stored only in browser-tab session storage, and is not embedded in served HTML.
+- Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP. Transfer the temporary public root PEM to that workstation over verified SSH, compare its DER SHA-256 fingerprint, import only that root for TLS server authentication, and remove the trust entry when Setup exits.
+- Manual runtime smoke test on a disposable Linux container verified the selected IPv4 listener, TLS certificate IP SAN, token absence from HTML, 401 without token, 200 for a valid same-origin token, 403 for incorrect Origin/Host, and temporary PEM cleanup. This is not the owner's VM or a separate physical workstation test.
 
 ## Current install-test candidate
 
-- [Setup test candidate](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17986247314) — exact live-main source f04e00dc75bcdccbddb37f90a93ec5b6026ab890.
-- [Exact-main Go/installer validation](https://github.com/gitarman94/Euryphos/actions/runs/52133968961) — passed, including the disposable Debian 13/systemd installer integration.
-- [Paired Agent/NATS integration](https://github.com/gitarman94/Euryphos/actions/runs/52133968957) — passed on the same Server main head.
-- [Agent Go validation](https://github.com/gitarman94/Euryphos-Agent/actions/runs/52133973379) — passed on Agent main 7edad852a9ee781b086d6d5cb51ecdfe0aebe812.
-- Setup bundle SHA-256: `f15047b48548677dd031c0f59cc779b20c4d411b2ed5deb3eeb5fcc2c2463383`; Linux amd64 executable SHA-256: `9c2245bd3af00d3b382a7d9d3deeee7989dd3f44de07edd878d06e52fc44971c`.
-- Debian 13 integration evidence: [systemd installer](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17985574691), [Setup over SSH](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17985891651), [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17986017067).
-- This is an unsigned disposable alpha candidate. The Debian 13/systemd job is a hosted container test, not a full-system VM/bare-metal installation. Owner-workstation trust/restart and full-system Debian 13 with SELinux Enforcing and actual reboot/recovery remain unqualified.
+- [Direct anonymous Setup download](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966) — [artifact #17993746966](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993746966).
+- [Exact-source validation run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) — passed Go tests/vet, supply chain, Setup browser trust tests for loopback and remote IPv4, cross-platform Setup builds, OpenSSH hybrid/composite interoperability, Debian 13/systemd container installation, Setup-over-SSH and injected SSH-loss/read-only recovery.
+- Candidate build source pin: `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`. The candidate tree is identical to merged Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`.
+- Setup ZIP SHA-256: `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`; Linux amd64 executable SHA-256: `d0fc33d5fa2ad349b3ba424c3627b63ce8ed838f7eff2e636b46ec4610da88e6`.
+- Artifact size 25,637,360 bytes; expires 2027-03-27. Candidate is unsigned and for disposable alpha testing only.
+- Debian 13 evidence artifacts: [systemd installer #17993446442](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993446442), [Setup-over-SSH #17993517785](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993517785), [SSH-loss recovery #17993561922](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993561922). These are hosted container/CI results, not full-system VM qualification.
+- The candidate includes the remote Setup correction. The owner must now retry from the actual Debian 13 VM using `--remote` or `--ipv4 VM_IP`, with the browser on the separate workstation and the firewall limited to that workstation.
 
 ## Delivery order
 
