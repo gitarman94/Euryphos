@@ -1530,6 +1530,26 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 			policyWakeStatus, agentRuntimeOutput.String(), brokerOutput.String())
 	}
 
+	preRestartBrokerServerID := controlConnection.ConnectedServerId()
+	if !nkeys.IsValidPublicServerKey(preRestartBrokerServerID) ||
+		masterConnection.ConnectedServerId() != preRestartBrokerServerID {
+		t.Fatalf("pre-restart broker IDs are invalid or differ: control=%q master=%q",
+			preRestartBrokerServerID, masterConnection.ConnectedServerId())
+	}
+	var preRestartControlConnectionID, preRestartControlCertificateSerial string
+	if err := db.QueryRowContext(dbCtx, `SELECT connection_id, certificate_serial_hex
+		FROM nats_authenticated_sessions
+		WHERE broker_server_id=? AND identity_type='control'
+		ORDER BY authenticated_at_unix DESC LIMIT 1`, preRestartBrokerServerID,
+	).Scan(&preRestartControlConnectionID, &preRestartControlCertificateSerial); err != nil {
+		t.Fatalf("read pre-restart broker-control session: %v", err)
+	}
+	preRestartControlCID, err := strconv.ParseUint(preRestartControlConnectionID, 10, 64)
+	if err != nil || preRestartControlCID == 0 || preRestartControlCertificateSerial == "" {
+		t.Fatalf("pre-restart control session identity is invalid: cid=%q serial=%q err=%v",
+			preRestartControlConnectionID, preRestartControlCertificateSerial, err)
+	}
+
 	if err := command.Process.Kill(); err != nil {
 		t.Fatalf("stop NATS broker to exercise Agent reconnect: %v", err)
 	}
@@ -1555,6 +1575,60 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	waitForAgentOutputAfter(t, &agentRuntimeOutput, reconnectOutputOffset,
 		[]string{"device certificate session reconnected", "device certificate session connected"},
 		agentRuntimeWait, 20*time.Second)
+
+	brokerGenerationDeadline := time.Now().Add(25 * time.Second)
+	var postRestartBrokerServerID string
+	var postRestartControlRows, postRestartMasterRows int
+	for time.Now().Before(brokerGenerationDeadline) {
+		postRestartBrokerServerID = controlConnection.ConnectedServerId()
+		if controlConnection.IsConnected() && masterConnection.IsConnected() &&
+			nkeys.IsValidPublicServerKey(postRestartBrokerServerID) &&
+			postRestartBrokerServerID != preRestartBrokerServerID &&
+			masterConnection.ConnectedServerId() == postRestartBrokerServerID {
+			controlErr := db.QueryRowContext(dbCtx,
+				"SELECT COUNT(*) FROM nats_authenticated_sessions WHERE broker_server_id=? AND identity_type='control'",
+				postRestartBrokerServerID,
+			).Scan(&postRestartControlRows)
+			masterErr := db.QueryRowContext(dbCtx,
+				"SELECT COUNT(*) FROM nats_authenticated_sessions WHERE broker_server_id=? AND identity_type='master'",
+				postRestartBrokerServerID,
+			).Scan(&postRestartMasterRows)
+			if controlErr == nil && masterErr == nil && postRestartControlRows > 0 && postRestartMasterRows > 0 {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !nkeys.IsValidPublicServerKey(postRestartBrokerServerID) ||
+		postRestartBrokerServerID == preRestartBrokerServerID ||
+		!controlConnection.IsConnected() || !masterConnection.IsConnected() ||
+		masterConnection.ConnectedServerId() != postRestartBrokerServerID ||
+		postRestartControlRows == 0 || postRestartMasterRows == 0 {
+		t.Fatalf("control/Master sessions did not reauthenticate on a new broker generation: old=%q new=%q control_rows=%d master_rows=%d broker=%s",
+			preRestartBrokerServerID, postRestartBrokerServerID, postRestartControlRows, postRestartMasterRows, brokerOutput.String())
+	}
+
+	staleGenerationKickErr := kickNATSAuthenticatedSession(dbCtx, controlConnection, registeredNATSRevocationSession{
+		BrokerServerID: preRestartBrokerServerID,
+		ConnectionID: preRestartControlCID,
+		CertificateSerialHex: preRestartControlCertificateSerial,
+	})
+	if staleGenerationKickErr == nil || !strings.Contains(staleGenerationKickErr.Error(), "refusing KICK for stale or different broker generation") {
+		t.Fatalf("old broker-generation CID was not rejected before KICK on the new process: %v", staleGenerationKickErr)
+	}
+	if err := server.reconcileNATSRevokedSessions(dbCtx); err != nil {
+		t.Fatalf("reconcile session registry after live broker process restart: %v", err)
+	}
+	var staleGenerationRows int
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT COUNT(*) FROM nats_authenticated_sessions WHERE broker_server_id<>?",
+		postRestartBrokerServerID,
+	).Scan(&staleGenerationRows); err != nil {
+		t.Fatalf("count stale broker-generation session rows after restart: %v", err)
+	}
+	if staleGenerationRows != 0 {
+		t.Fatalf("session registry retained %d prior-generation rows after broker restart", staleGenerationRows)
+	}
 
 	// Requeue the same message ID after the broker restart. The Agent should
 	// recognize the encrypted inbox duplicate and re-acknowledge it.
