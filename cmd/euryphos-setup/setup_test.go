@@ -184,7 +184,7 @@ func TestResolveSetupListenAddressRejectsIPv4NotAssignedToAnActiveInterface(t *t
 }
 
 func TestSetupRemoteListenAddressRequiresSpecificIPv4(t *testing.T) {
-	for _, address := range []string{"0.0.0.0:37205","127.0.0.1:37205","224.0.0.1:37205","169.254.1.2:37205","192.0.2.1:80","server.example:37205","[2001:db8::1]:37205"} {
+	for _, address := range []string{"0.0.0.0:37205","127.0.0.1:37205","224.0.0.1:37205","169.254.1.2:37205","192.0.2.1:80","server.example:37205","[2001:db8::1]:37205","[::ffff:192.0.2.1]:37205"} {
 		if err := validateSetupListenAddress(address, true); err == nil {
 			t.Errorf("unsafe remote Setup listen address %q was accepted", address)
 		}
