@@ -5,6 +5,14 @@
 **Reviewed Agent code baseline:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`  
 The Setup bundle below was built from Server main commit `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`, with reviewed Server product-code baseline `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`. The Agent product-code baseline remains `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`; later commits in both repositories update workflow/handoff documentation only.
 
+## Setup remote-workstation correction — retest required
+
+- The first VM attempt exposed that the old candidate bound Setup to `127.0.0.1` and rejected remote browser clients. The old candidate is not suitable for a browser on a separate workstation.
+- Working branch: [`fix/setup-remote-workstation`](https://github.com/gitarman94/Euryphos/tree/fix/setup-remote-workstation). It adds explicit `--remote` mode, numbered IPv4 interface selection before listener startup when multiple interfaces are present, and `--ipv4 VM_IP` for non-interactive selection.
+- Remote Setup binds only the selected IPv4, generates a temporary ML-DSA TLS identity with that IP SAN, validates Host/origin, and requires a 256-bit URL-fragment session token that is not embedded in served HTML.
+- The default remains loopback-only. Remote mode must be restricted by the VM/network firewall to the administrator workstation. The operator must transfer the temporary public root PEM over verified SSH, verify its fingerprint, and remove the browser trust entry when Setup exits.
+- Do not retry the previous artifact. Use a new artifact built from this branch after exact-head CI succeeds. No full VM install or remote-browser test is claimed yet.
+
 ## Current install-test candidate
 
 - [Setup test candidate](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17986247314) — exact live-main source f04e00dc75bcdccbddb37f90a93ec5b6026ab890.

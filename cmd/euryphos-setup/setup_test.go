@@ -78,15 +78,120 @@ func TestSetupPlanDigestIncludesManagementHTTPSBind(t *testing.T) {
 	if first == second { t.Fatal("changing the management HTTPS bind must change the approved plan digest") }
 }
 
-func TestSetupListenAddressRejectsPort80AndNonLoopback(t *testing.T) {
-	for _, address := range []string{"127.0.0.1:80","[::1]:80","0.0.0.0:443","192.0.2.1:443","localhost:443"} {
-		if err:=validateSetupListenAddress(address);err==nil {
-			t.Errorf("unsafe Setup listen address %q was accepted",address)
+func TestChooseSetupIPv4InterfaceDefaultsWhenOnlyOneCandidateExists(t *testing.T) {
+	candidates := []setupIPv4Interface{{Name: "ens18", Address: "192.168.10.20"}}
+	var output bytes.Buffer
+	got, err := chooseSetupIPv4Interface(candidates, strings.NewReader(""), &output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "192.168.10.20" {
+		t.Fatalf("selected address = %q, want %q", got, "192.168.10.20")
+	}
+	if !strings.Contains(output.String(), "ens18") || strings.Contains(output.String(), "Select the interface") {
+		t.Fatalf("single-interface selection should announce the default without prompting: %q", output.String())
+	}
+}
+
+func TestChooseSetupIPv4InterfacePromptsAndUsesNumberedSelection(t *testing.T) {
+	candidates := []setupIPv4Interface{
+		{Name: "enp1s0", Address: "172.16.0.5"},
+		{Name: "ens18", Address: "192.168.10.20"},
+		{Name: "ens19", Address: "10.20.30.40"},
+	}
+	var output bytes.Buffer
+	got, err := chooseSetupIPv4Interface(candidates, strings.NewReader("bad\n4\n3\n"), &output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "10.20.30.40" {
+		t.Fatalf("selected address = %q, want %q", got, "10.20.30.40")
+	}
+	text := output.String()
+	for _, required := range []string{"1) enp1s0 — 172.16.0.5", "2) ens18 — 192.168.10.20", "3) ens19 — 10.20.30.40", "Enter a number from 1 to 3.", "Selected ens19 (10.20.30.40)"} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("interface selection output is missing %q: %s", required, text)
 		}
 	}
-	for _, address := range []string{"127.0.0.1:0","127.0.0.1:8443","[::1]:8443"} {
-		if err:=validateSetupListenAddress(address);err!=nil {
-			t.Errorf("valid loopback HTTPS address %q was rejected: %v",address,err)
+	if strings.Count(text, "Select the interface") != 3 {
+		t.Fatalf("invalid selections should reprompt before startup: %s", text)
+	}
+}
+
+func TestChooseSetupIPv4InterfaceFailsClosedOnEOF(t *testing.T) {
+	candidates := []setupIPv4Interface{
+		{Name: "ens18", Address: "192.168.10.20"},
+		{Name: "ens19", Address: "10.20.30.40"},
+	}
+	var output bytes.Buffer
+	if _, err := chooseSetupIPv4Interface(candidates, strings.NewReader(""), &output); err == nil {
+		t.Fatal("missing interface selection must prevent Setup startup")
+	}
+}
+
+func TestResolveSetupListenAddressWithExplicitIPv4(t *testing.T) {
+	interfaces, err := listSetupIPv4Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(interfaces) == 0 {
+		t.Skip("no active non-loopback IPv4 interface is available")
+	}
+	address := interfaces[0].Address
+	got, remote, err := resolveSetupListenAddress("127.0.0.1:0", address, false, strings.NewReader(""), &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !remote || got != net.JoinHostPort(address, "0") {
+		t.Fatalf("resolved listener = %q remote=%v, want %s remote=true", got, remote, net.JoinHostPort(address, "0"))
+	}
+}
+
+func TestResolveSetupListenAddressRejectsInvalidIPv4AndConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		name, listen, ipv4 string
+	}{
+		{name: "hostname", listen: "127.0.0.1:0", ipv4: "vm.example.test"},
+		{name: "IPv6", listen: "127.0.0.1:0", ipv4: "2001:db8::10"},
+		{name: "wildcard", listen: "127.0.0.1:0", ipv4: "0.0.0.0"},
+		{name: "listen conflict", listen: "192.168.10.20:37205", ipv4: "192.168.10.20"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := resolveSetupListenAddress(tc.listen, tc.ipv4, false, strings.NewReader(""), &bytes.Buffer{}); err == nil {
+				t.Fatal("invalid or conflicting address selection was accepted")
+			}
+		})
+	}
+}
+
+func TestSetupListenAddressRequiresExplicitRemoteMode(t *testing.T) {
+	for _, address := range []string{"127.0.0.1:80","0.0.0.0:443","192.0.2.1:443","localhost:443","[::1]:8443"} {
+		if err := validateSetupListenAddress(address, false); err == nil {
+			t.Errorf("unsafe local Setup listen address %q was accepted", address)
+		}
+	}
+	for _, address := range []string{"127.0.0.1:0","127.0.0.2:8443"} {
+		if err := validateSetupListenAddress(address, false); err != nil {
+			t.Errorf("valid loopback HTTPS address %q was rejected: %v", address, err)
+		}
+	}
+}
+
+func TestResolveSetupListenAddressRejectsIPv4NotAssignedToAnActiveInterface(t *testing.T) {
+	if _, _, err := resolveSetupListenAddress("127.0.0.1:0", "192.0.2.254", false, strings.NewReader(""), &bytes.Buffer{}); err == nil {
+		t.Fatal("remote Setup accepted an IPv4 address not assigned to an active interface")
+	}
+}
+
+func TestSetupRemoteListenAddressRequiresSpecificIPv4(t *testing.T) {
+	for _, address := range []string{"0.0.0.0:37205","127.0.0.1:37205","224.0.0.1:37205","169.254.1.2:37205","192.0.2.1:80","server.example:37205","[2001:db8::1]:37205","[::ffff:192.0.2.1]:37205"} {
+		if err := validateSetupListenAddress(address, true); err == nil {
+			t.Errorf("unsafe remote Setup listen address %q was accepted", address)
+		}
+	}
+	for _, address := range []string{"192.168.10.20:0","10.2.3.4:37205"} {
+		if err := validateSetupListenAddress(address, true); err != nil {
+			t.Errorf("valid remote IPv4 Setup listen address %q was rejected: %v", address, err)
 		}
 	}
 }
@@ -249,6 +354,24 @@ func TestGenerateSetupHTTPSIdentityIsLoopbackBoundAndMLDSA44SignedEphemeralCA(t 
 	}
 }
 
+func TestGenerateSetupHTTPSIdentityCoversOnlyTheSelectedRemoteIPv4(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	config, _, _, err := generateSetupHTTPSIdentity("192.168.44.17", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := config.Certificates[0].Leaf
+	if err := leaf.VerifyHostname("192.168.44.17"); err != nil {
+		t.Fatalf("remote Setup certificate does not cover the bound IPv4 address: %v", err)
+	}
+	if err := leaf.VerifyHostname("192.168.44.18"); err == nil {
+		t.Fatal("remote Setup certificate unexpectedly covers a different IPv4 address")
+	}
+	if len(leaf.DNSNames) != 0 || len(leaf.IPAddresses) != 1 || !leaf.IPAddresses[0].Equal(net.ParseIP("192.168.44.17")) {
+		t.Fatalf("remote Setup certificate SANs are not restricted to the selected IPv4 address: DNS=%v IP=%v", leaf.DNSNames, leaf.IPAddresses)
+	}
+}
+
 func TestLocalSetupTokenRequired(t *testing.T) {
 	app := newSetupApp("local-token")
 	handler := app.requireLocalToken(app.status)
@@ -277,6 +400,58 @@ func TestLocalOnlyRejectsNonLoopbackPeer(t *testing.T) {
 	handler.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusForbidden {
 		t.Fatalf("non-loopback status = %d, want %d", recorder.Code, http.StatusForbidden)
+	}
+}
+
+func TestRemoteSetupAccessChecksListenerHostAndOrigin(t *testing.T) {
+	app := newSetupApp("local-token")
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := app.accessControl("192.168.10.20:37205", true, next)
+
+	request := httptest.NewRequest(http.MethodPost, "https://192.168.10.20:37205/api/connect", strings.NewReader("{}"))
+	request.RemoteAddr = "192.168.10.50:50000"
+	request.Header.Set("Origin", "https://192.168.10.20:37205")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("valid remote same-origin request status=%d, want %d", recorder.Code, http.StatusNoContent)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "https://192.168.10.20:37205/", nil)
+	request.RemoteAddr = "192.168.10.50:50000"
+	request.Host = "attacker.example"
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("unexpected Host header status=%d, want %d", recorder.Code, http.StatusForbidden)
+	}
+
+	request = httptest.NewRequest(http.MethodPost, "https://192.168.10.20:37205/api/connect", strings.NewReader("{}"))
+	request.RemoteAddr = "192.168.10.50:50000"
+	request.Header.Set("Origin", "https://attacker.example")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin request status=%d, want %d", recorder.Code, http.StatusForbidden)
+	}
+}
+
+func TestSetupPageDoesNotEmbedSessionAccessToken(t *testing.T) {
+	app := newSetupApp(strings.Repeat("a", 64))
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "https://127.0.0.1:37205/", nil)
+	app.page(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("Setup page status=%d, want %d", recorder.Code, http.StatusOK)
+	}
+	body := recorder.Body.String()
+	if strings.Contains(body, app.token) || strings.Contains(body, "__EURYPHOS_SETUP_TOKEN__") {
+		t.Fatal("Setup page exposes a server-side access token")
+	}
+	if !strings.Contains(body, "location.hash") || !strings.Contains(body, "sessionStorage") {
+		t.Fatal("Setup page does not bootstrap the session token from the URL fragment")
 	}
 }
 
@@ -600,8 +775,10 @@ func TestSetupUIExplainsLocalControllerAndSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := string(page)
-	if !strings.Contains(content, "loopback") || !strings.Contains(content, "SSH") {
-		t.Fatal("Setup UI must explain the local controller and initial SSH channel")
+	for _, required := range []string{"loopback", "--remote", "SSH"} {
+		if !strings.Contains(content, required) {
+			t.Fatalf("Setup UI must explain local/remote browser access and SSH management; missing %q", required)
+		}
 	}
 	if !strings.Contains(content, "value=\"custom\" disabled") {
 		t.Fatal("unsupported Custom topology must be disabled in the Setup UI")

@@ -39,13 +39,13 @@ The canonical requirements, dependencies and current work queue are in the [Impl
 
 From the repository root, using the Go toolchain pinned by go.mod:
 
-\`\`\`bash
+```bash
 go test ./...
 go vet ./...
 mkdir -p bin
 go build -trimpath -o bin/euryphos-server ./cmd/euryphos-server
 go build -trimpath -o bin/euryphos-setup ./cmd/euryphos-setup
-\`\`\`
+```
 
 Use exact-head CI as the branch validation record. Unit tests, CI and container fixtures do not establish host qualification.
 
@@ -103,7 +103,7 @@ For a one-NIC/one-IPv4 deployment, bind NATS WSS to `SERVER_IP:443` and Master H
 For a disposable VM test where you do not need to verify the bundle checksums, the following downloads the public build and launches Setup directly. It assumes `curl` and `unzip` are installed:
 
 ```bash
-curl -fL "https://nightly.link/gitarman94/Euryphos/suites/140956229719/artifacts/17986247314" -o euryphos-setup.zip && unzip -o euryphos-setup.zip && chmod +x euryphos-setup-linux-amd64 && ./euryphos-setup-linux-amd64
+curl -fL "https://nightly.link/gitarman94/Euryphos/suites/140956229719/artifacts/17986247314" -o euryphos-setup.zip && unzip -o euryphos-setup.zip && chmod +x euryphos-setup-linux-amd64 && ./euryphos-setup-linux-amd64 --remote
 ```
 
 This is a convenience path for testing, not the recommended supply-chain verification procedure. Run Setup as the workstation account that will own the Setup journal and SSH credentials.
@@ -116,7 +116,25 @@ Run Setup as the normal administrator workstation user, **not with sudo**:
 ./euryphos-setup-linux-amd64
 ```
 
-Keep the terminal open. Setup prints a temporary loopback HTTPS URL, the temporary Setup root CA's SHA-256 fingerprint and its public PEM path, and the local SSH known-hosts path.
+For a remote VM with exactly one active IPv4 address, `--remote` selects it automatically. When multiple addresses exist, Setup displays a numbered list and requires a selection before it starts. For a non-interactive start, use `--ipv4 VM_IP` instead. This assumes `curl` and `unzip` are installed.
+
+Keep the terminal open. By default, Setup binds only to IPv4 loopback and prints the temporary HTTPS URL, the temporary Setup root CA's SHA-256 fingerprint and its public PEM path.
+
+When Setup runs on a VM or remote Linux workstation and the browser is on another computer, explicitly enable remote browser access:
+
+```bash
+./euryphos-setup-linux-amd64 --remote
+```
+
+Setup uses the only active non-loopback IPv4 address automatically. If more than one is available, it lists the interfaces and asks you to choose by number before starting the listener. It binds only the selected address. To select an address directly without relying on interactive terminal input/output, use `--ipv4`:
+
+```bash
+./euryphos-setup-linux-amd64 --ipv4 192.168.1.50
+```
+
+The `--ipv4` switch implies remote mode and chooses an available TCP port. It accepts only a numeric IPv4 address assigned to an active interface on this VM. Do not combine it with `--listen`. The equivalent explicit remote form is `--remote --listen 192.168.1.50:0`. Replace the example address with the VM's actual IPv4 address. Wildcard binds are rejected.
+
+The temporary root PEM exists on the machine running Setup. Copy it to the browser workstation over verified SSH, compare its SHA-256 fingerprint with the value printed by Setup, then import only that temporary public root CA into the browser's TLS server trust store. Never bypass a certificate warning. Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP. After stopping Setup, remove the trust entry and verify the temporary PEM was deleted.
 
 1. Open the printed URL in a supported workstation browser. Verify the root CA fingerprint exactly as printed before importing that temporary public root for TLS server authentication. Never bypass a browser certificate warning or trust a certificate with a different fingerprint.
 2. Follow the browser-specific trust and cleanup instructions in [Installer Operator Runbook §4](docs/INSTALLER_OPERATOR_RUNBOOK.md#4-build-and-start-setup-on-the-workstation). Remove the temporary root from the browser trust store after Setup exits.
