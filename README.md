@@ -111,44 +111,37 @@ curl -fL "https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts
 
 This is a convenience path for testing, not the recommended supply-chain verification procedure. Run Setup as the workstation account that will own the Setup journal and SSH credentials.
 
-### Run Setup and install the single-node profile
+### Start Setup and establish browser trust
 
 Run Setup as the normal administrator workstation user, **not with sudo**:
-
-```bash
-./euryphos-setup-linux-amd64
-```
-
-For a remote VM with exactly one active IPv4 address, `--remote` selects it automatically. When multiple addresses exist, Setup displays a numbered list and requires a selection before it starts. For a non-interactive start, use `--ipv4 VM_IP` instead.
-
-Keep the terminal open. Setup prints a temporary certificate-helper URL, the public root certificate as a copyable PEM block, its DER SHA-256 fingerprint, and the authenticated HTTPS Setup URL. No SSH connection or VM-to-workstation file transfer is needed to establish browser trust or review the Setup page.
-
-When Setup runs on a VM or remote Linux workstation and the browser is on another computer, explicitly enable remote browser access:
 
 ```bash
 ./euryphos-setup-linux-amd64 --remote
 ```
 
-Setup uses the only active non-loopback IPv4 address automatically. If more than one is available, it lists the interfaces and asks you to choose by number before starting the listener. It binds only the selected address. To select an address directly without relying on interactive terminal input/output, use `--ipv4`:
+For a remote VM with exactly one active IPv4 address, Setup selects it automatically. When multiple addresses exist, it prints a numbered interface list and waits for a selection before starting. To select a specific local IPv4 without a prompt, use `--ipv4 VM_IP`.
 
-```bash
-./euryphos-setup-linux-amd64 --ipv4 192.168.1.50
-```
+Keep the terminal open. Setup prints two browser addresses, the public root certificate as a copyable PEM block, and the root's DER SHA-256 fingerprint. No SSH connection or VM-to-workstation file transfer is needed for browser trust.
 
-The `--ipv4` switch implies remote mode and chooses an available TCP port. It accepts only a numeric IPv4 address assigned to an active interface on this VM. Do not combine it with `--listen`. The equivalent explicit remote form is `--remote --listen 192.168.1.50:0`. Replace the example address with the VM's actual IPv4 address. Wildcard binds are rejected.
+1. Open the printed **HTTP certificate helper** URL on the browser workstation.
+2. Copy only the complete `BEGIN CERTIFICATE` … `END CERTIFICATE` block from the VM terminal. Paste it into the helper and download the PEM locally. The helper has no Setup token or API access; the pasted certificate stays in the browser and is not uploaded to the VM.
+3. Verify the downloaded certificate's DER SHA-256 fingerprint on the browser workstation. It must exactly match the fingerprint printed in the VM terminal. Only then import it as a CA for TLS server authentication. Never bypass a certificate warning or trust a different fingerprint.
+4. Open the complete HTTPS Setup URL printed in the VM terminal, including the `#access=` token. Restrict both temporary TCP ports in the VM/network firewall to the administrator workstation. Follow [Installer Operator Runbook §4](docs/INSTALLER_OPERATOR_RUNBOOK.md#4-build-and-start-setup-on-the-workstation) for browser trust and cleanup.
 
-The temporary root PEM stays on the machine running Setup. The terminal prints the public certificate block so you can copy/paste it; no SCP, SSH, shared folder or VM file copy is needed for browser trust.
+### Browser-only UI test (no SSH)
 
-1. Open the printed **HTTP certificate helper** URL on the browser workstation. Copy only the complete `BEGIN CERTIFICATE` … `END CERTIFICATE` block from the VM terminal, paste it into the helper and download the PEM locally. The helper is not an authenticated Setup session; it has no token or Setup API access. The certificate is handled locally by the browser and is not uploaded to the VM.
-2. On the browser workstation, calculate the downloaded certificate's DER SHA-256 fingerprint with a trusted local tool. It must exactly match the fingerprint printed in the VM terminal. Only then import it as a CA for TLS server authentication. Never bypass a browser certificate warning or trust a certificate with a different fingerprint.
-3. Open the complete HTTPS Setup URL from the VM terminal, including its `#access=` token. Restrict both the helper and HTTPS TCP ports in the VM/network firewall to the administrator workstation. Follow the browser-specific trust and cleanup instructions in [Installer Operator Runbook §4](docs/INSTALLER_OPERATOR_RUNBOOK.md#4-build-and-start-setup-on-the-workstation), then remove the temporary root from the browser trust store after Setup exits.
+Stop at the first Connect screen. Opening or reviewing Setup does not open SSH and does not change the target. Do not enter credentials or press **Connect over SSH and inspect server** for this test. Remove the temporary CA trust after Setup exits.
 
-**Browser-only test:** Stop at the first Connect screen. No SSH connection is made just by opening or reviewing Setup. SSH starts only when you click **Connect over SSH and inspect server**. The following installation steps are optional and can wait until target provisioning is to be tested.
-4. Run the target preflight and resolve any issue before proceeding. Select **Basic · single-node Master + SQLite + required NATS**. Enter the explicit Master HTTPS management IPv4 and port; do not use a wildcard bind.
-5. Review the generated plan, including target identity, pinned source, installer digest, network bindings and actions. Approve only the plan you verified.
-6. Let Setup transfer and run the pinned installer over the verified SSH connection. This base installation is not yet Ready.
-7. Complete the required NATS configuration and activation by confirming its exact certificate fingerprint. Then activate the Master NATS mTLS client using the displayed certificate fingerprints. Wait for Setup to verify Master/NATS readiness before creating the first administrator.
-8. Verify the resulting listener layout: Agent-facing NATS WSS on the selected ingress IPv4 TCP 443, Master HTTPS on its configured management address/port, and native Master-to-NATS TLS on loopback TCP 4222 only.
+### Optional: install the target (SSH required)
+
+Only continue when you are ready to provision the Debian target. The current installer uses the verified hybrid/composite SSH channel; this step will not work on a network that blocks the configured SSH connection.
+
+1. Enter the target address and administrator account. Independently verify the target SSH host-key fingerprint through its console or another trusted channel before accepting it.
+2. Run the target preflight and resolve any issue before proceeding. Select **Basic · single-node Master + SQLite + required NATS**. Enter the explicit Master HTTPS management IPv4 and port; do not use a wildcard bind.
+3. Review the generated plan, including target identity, pinned source, installer digest, network bindings and actions. Approve only the plan you verified.
+4. Let Setup transfer and run the pinned installer over the verified SSH connection. This base installation is not yet Ready.
+5. Complete the required NATS configuration and activation by confirming its exact certificate fingerprint. Then activate the Master NATS mTLS client using the displayed certificate fingerprints. Wait for Setup to verify Master/NATS readiness before creating the first administrator.
+6. Verify the resulting listener layout: Agent-facing NATS WSS on the selected ingress IPv4 TCP 443, Master HTTPS on its configured management address/port, and native Master-to-NATS TLS on loopback TCP 4222 only.
 
 If Setup reports an interrupted or uncertain operation, do not rerun the installation or approve a replacement plan. Restart the same Setup application as the same workstation user and use **Recent Setup operations → Inspect first-install outcome** against the original host, account and verified SSH fingerprint. Stop if the result is partial or uncertain; preserve the host and journals for inspection.
 
