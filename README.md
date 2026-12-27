@@ -66,27 +66,11 @@ Use exact-head CI as the branch validation record. Unit tests, CI and container 
 
 The exact-source run passed Go tests/vet, supply-chain checks, Setup's headless Chrome trust lifecycle for both loopback and remote IPv4 access, Linux/macOS/Windows Setup builds, hybrid/composite OpenSSH interoperability, and Debian 13/systemd container install, Setup-over-SSH and SSH-loss recovery. This is an unsigned disposable alpha candidate, not a tagged release or production-approved build. The host integration is a container test, not full-system VM qualification. Server PR [#208](https://github.com/gitarman94/Euryphos/pull/208) adds the no-SSH terminal-copy trust flow. Exact-source validation is pending, and a replacement artifact is not available yet. The old artifact above does not contain that change.
 
-After downloading the ZIP, verify its archive digest before extraction. Then, in the extracted directory:
+**Do not run this previous candidate.** It is retained only as historical build evidence. A replacement binary containing the terminal-copy certificate helper is not published until PR #208's exact-source CI passes. The new artifact link, source SHA and checksums will be recorded before owner retesting.
 
-```bash
-printf '%s  %s\n' \
-  '62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7' \
-  euryphos-setup-test-candidate.zip | sha256sum --check
+### Prepare the Debian 13 target — only for later installation
 
-unzip -q euryphos-setup-test-candidate.zip
-cat BUILD-INFO.txt
-grep -Fq 'ee974d57363b49e8ceb43a1b1e42d86c74d84d16' BUILD-INFO.txt
-sha256sum --check SHA256SUMS
-file euryphos-setup-linux-amd64
-chmod u+x euryphos-setup-linux-amd64
-./euryphos-setup-linux-amd64 -h
-```
-
-The bundle archive is the checksum target in the first command; use the actual downloaded ZIP filename if your browser saved it under a different name. The internal `SHA256SUMS` verifies the executables. Stop if any digest or source pin does not match. The candidate is unsigned and is not a tagged release.
-
-### Prepare the Debian 13 target
-
-The initial target is one full Debian 13 systemd host containing Master, its local SQLite database, and one mandatory co-located NATS broker. A full-system VM or bare-metal host is required for qualification; a container or LXC is not a substitute.
+The following target prerequisites apply only when you proceed beyond the browser-only UI check and choose to install the Server. They are not required to establish browser trust or review Setup. The initial install target is one full Debian 13 systemd host containing Master, its local SQLite database, and one mandatory co-located NATS broker. A full-system VM or bare-metal host is required for qualification; a container or LXC is not a substitute.
 
 Before connecting, prepare:
 
