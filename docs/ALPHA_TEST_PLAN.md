@@ -68,13 +68,13 @@ This checklist is for the owner on disposable hosts, not authorization for this 
 
 **Order:** actual owner workstation trust/restart acceptance → full Server #22 acceptance (including failures and reboot) → one separate Linux Agent → five separate Linux Agents under #53. Activation/readiness alone is not #22 acceptance. Independent source review and production runbook approval remain post-alpha gates. The runbook approval register is unchanged.
 
-1. Download artifact **17986247314** from run **52133968961** using its linked GitHub artifact page. This is the exact-current-main candidate; do not use the superseded `17453811376` artifact. Verify the original ZIP SHA-256 is `f15047b48548677dd031c0f59cc779b20c4d411b2ed5deb3eeb5fcc2c2463383` before extraction. A client that repackages files may produce a different ZIP: do not call that archive-digest verified.
+1. Download artifact **17993746966** from run **52153005198** using the [direct anonymous download](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966). It is the remote-enabled candidate. Verify ZIP SHA-256 `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7` before extraction. A client that repackages files may produce a different ZIP: do not call that archive-digest verified.
 2. In the extracted candidate directory on the Linux amd64 workstation:
 
    ```bash
    set -euo pipefail
    cat BUILD-INFO.txt
-   grep -Fq 'f04e00dc75bcdccbddb37f90a93ec5b6026ab890' BUILD-INFO.txt
+   grep -Fq 'ee974d57363b49e8ceb43a1b1e42d86c74d84d16' BUILD-INFO.txt
    sha256sum --check SHA256SUMS
    file euryphos-setup-linux-amd64
    chmod u+x euryphos-setup-linux-amd64
@@ -107,7 +107,7 @@ The separate [W2 interruption procedure review draft](W2-REVIEW-DRAFT.md) is **n
 ### Stage 1 — Install and qualify the single Server
 
 1. Snapshot the clean target. Confirm there is no prior release, protected configuration/data, Euryphos service or partial install. Stop if clean-target detection is ambiguous.
-2. On the workstation, obtain the candidate from run #52133968961, verify the ZIP digest and internal `SHA256SUMS`, and run `./euryphos-setup-linux-amd64 -h`. Start Setup and keep its terminal open.
+2. On the workstation, obtain the remote-enabled candidate from run #52153005198, verify the ZIP digest and internal `SHA256SUMS`, and run `./euryphos-setup-linux-amd64 -h`. Start Setup and keep its terminal open.
 3. Compare the temporary Setup root CA SHA-256 fingerprint with the certificate before importing that public root into the local browser trust store. Never bypass a browser certificate warning. Remove the temporary trust entry when Setup exits.
 4. Connect to the Server through Setup. Independently verify the SSH host fingerprint and confirm hybrid KEX/composite host signature; reject classical fallback.
 5. Generate and review the single-node plan: one Master, local SQLite and mandatory co-located NATS. Confirm the management IP:port, NATS ingress IP:443, target, account and host-key fingerprint before approving.
