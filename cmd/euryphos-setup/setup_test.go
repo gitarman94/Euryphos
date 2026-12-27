@@ -455,6 +455,8 @@ func TestSetupPageDoesNotEmbedSessionAccessToken(t *testing.T) {
 		"Browser-only test:",
 		"No SSH session is opened",
 		"Connect over SSH and inspect server",
+		"Optional: connect to a target server",
+		"Browser-only Setup access and interface review require none of these",
 	} {
 		if !strings.Contains(body, required) {
 			t.Fatalf("Setup UI does not explain the browser-only boundary: missing %q", required)
