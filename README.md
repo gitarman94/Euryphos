@@ -49,11 +49,82 @@ go build -trimpath -o bin/euryphos-setup ./cmd/euryphos-setup
 
 Use exact-head CI as the branch validation record. Unit tests, CI and container fixtures do not establish host qualification.
 
-## Installation status
+## Install the Server alpha on Debian 13
 
-**There is not yet a production-qualified end-to-end installation procedure.** PR #192 provides a source-pinned alpha candidate with passing hosted CI, but the disposable full-system host test must still prove installed services, NATS and Master mTLS activation, readiness, recovery and first-administrator gating. Do not run the target installer on production or other non-disposable systems.
+**This is a controlled development/alpha installation, not a production release.** Use only a disposable full Debian 13 VM or bare-metal test machine with a recoverable snapshot and console access. Do not use production or a machine with an existing/partial Euryphos installation.
 
-The current operator procedure is DRAFT and permits only the controlled disposable-host alpha defined in [the Alpha Test Plan](docs/ALPHA_TEST_PLAN.md). It is not approved for production. The required sequence remains NATS installation/configuration and fingerprint-confirmed activation, Master mTLS activation, readiness verification, then first-administrator creation.
+### Current Setup candidate
+
+The current unsigned Linux amd64 Setup bundle is published as a GitHub Actions artifact:
+
+- [Download `euryphos-setup-test-candidate` — build run #52133968961](https://github.com/gitarman94/Euryphos/actions/runs/52133968961/artifacts/17986247314)
+- Setup source commit: `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`
+- ZIP SHA-256: `f15047b48548677dd031c0f59cc779b20c4d411b2ed5deb3eeb5fcc2c2463383`
+- Linux amd64 executable SHA-256: `9c2245bd3af00d3b382a7d9d3deeee7989dd3f44de07edd878d06e52fc44971c`
+
+After downloading the ZIP, verify its archive digest before extraction. Then, in the extracted directory:
+
+```bash
+printf '%s  %s\n' \
+  'f15047b48548677dd031c0f59cc779b20c4d411b2ed5deb3eeb5fcc2c2463383' \
+  euryphos-setup-test-candidate.zip | sha256sum --check
+
+unzip -q euryphos-setup-test-candidate.zip
+cat BUILD-INFO.txt
+grep -Fq 'f04e00dc75bcdccbddb37f90a93ec5b6026ab890' BUILD-INFO.txt
+sha256sum --check SHA256SUMS
+file euryphos-setup-linux-amd64
+chmod u+x euryphos-setup-linux-amd64
+./euryphos-setup-linux-amd64 -h
+```
+
+The bundle archive is the checksum target in the first command; use the actual downloaded ZIP filename if your browser saved it under a different name. The internal `SHA256SUMS` verifies the executables. Stop if any digest or source pin does not match. The candidate is unsigned and is not a tagged release.
+
+### Prepare the Debian 13 target
+
+The initial target is one full Debian 13 systemd host containing Master, its local SQLite database, and one mandatory co-located NATS broker. A full-system VM or bare-metal host is required for qualification; a container or LXC is not a substitute.
+
+Before connecting, prepare:
+
+- A clean disposable target with a snapshot and console recovery.
+- SELinux Enforcing for the primary host qualification. Do not switch to permissive mode.
+- OpenSSH 10.6 or later on the workstation and target, configured for the required hybrid `mlkem768x25519-sha256` key exchange and `ssh-mldsa44-ed25519` composite host/user signatures. Debian 13's standard OpenSSH package may be too old; use the documented Debian backports procedure in the [Installer Operator Runbook](docs/INSTALLER_OPERATOR_RUNBOOK.md#3-ssh-prerequisites--target-server-only).
+- A target administrator account with root access or working non-interactive `sudo -n`.
+- Target outbound HTTPS access to Debian package mirrors, GitHub, `proxy.golang.org` and `sum.golang.org`.
+- SSH reachability from the Setup workstation.
+- One IPv4 address assigned to the target for NATS Agent-facing WSS on TCP 443, and an A record for the NATS DNS name resolving to that address.
+- Firewall access to TCP 443 only from intended Agent networks. Keep native NATS TCP 4222 loopback-only; do not expose it publicly.
+
+For a one-NIC/one-IPv4 deployment, bind NATS WSS to `SERVER_IP:443` and Master HTTPS to the same IP on a different port, such as `8443`. Both services cannot bind the same IP and port. A second local IPv4 is only needed when both services must use port 443.
+
+### Run Setup and install the single-node profile
+
+Run Setup as the normal administrator workstation user, **not with sudo**:
+
+```bash
+./euryphos-setup-linux-amd64
+```
+
+Keep the terminal open. Setup prints a temporary loopback HTTPS URL, the temporary Setup root CA's SHA-256 fingerprint and its public PEM path, and the local SSH known-hosts path.
+
+1. Open the printed URL in a supported workstation browser. Verify the root CA fingerprint exactly as printed before importing that temporary public root for TLS server authentication. Never bypass a browser certificate warning or trust a certificate with a different fingerprint.
+2. Follow the browser-specific trust and cleanup instructions in [Installer Operator Runbook §4](docs/INSTALLER_OPERATOR_RUNBOOK.md#4-build-and-start-setup-on-the-workstation). Remove the temporary root from the browser trust store after Setup exits.
+3. In Setup, enter the Debian target address, SSH port and administrator account. Select the approved authentication method. Independently verify the target SSH host-key fingerprint through its console or another trusted channel before accepting it.
+4. Run the target preflight and resolve any issue before proceeding. Select **Basic · single-node Master + SQLite + required NATS**. Enter the explicit Master HTTPS management IPv4 and port; do not use a wildcard bind.
+5. Review the generated plan, including target identity, pinned source, installer digest, network bindings and actions. Approve only the plan you verified.
+6. Let Setup transfer and run the pinned installer over the verified SSH connection. This base installation is not yet Ready.
+7. Complete the required NATS configuration and activation by confirming its exact certificate fingerprint. Then activate the Master NATS mTLS client using the displayed certificate fingerprints. Wait for Setup to verify Master/NATS readiness before creating the first administrator.
+8. Verify the resulting listener layout: Agent-facing NATS WSS on the selected ingress IPv4 TCP 443, Master HTTPS on its configured management address/port, and native Master-to-NATS TLS on loopback TCP 4222 only.
+
+If Setup reports an interrupted or uncertain operation, do not rerun the installation or approve a replacement plan. Restart the same Setup application as the same workstation user and use **Recent Setup operations → Inspect first-install outcome** against the original host, account and verified SSH fingerprint. Stop if the result is partial or uncertain; preserve the host and journals for inspection.
+
+The full procedure, exact trust lifecycle, target preflight, operation recovery and required host evidence are in the [P0-A Alpha Test Plan](docs/ALPHA_TEST_PLAN.md) and [Installer Operator Runbook](docs/INSTALLER_OPERATOR_RUNBOOK.md).
+
+### What is and is not qualified
+
+The candidate's [Go/installer CI run #52133968961](https://github.com/gitarman94/Euryphos/actions/runs/52133968961) passed Go tests/vet, supply-chain checks, Setup browser-trust automation, Debian 13/systemd container first-install, Setup-over-SSH and injected SSH-loss/read-only recovery. The [paired live Agent/NATS integration #52133968957](https://github.com/gitarman94/Euryphos/actions/runs/52133968957) also passed.
+
+Those are hosted CI/container results. **No full-system Debian 13 VM or bare-metal installation, owner-workstation trust/restart test, SELinux-Enforcing host acceptance or actual reboot/recovery is claimed.** Server host qualification remains open under [issue #22](https://github.com/gitarman94/Euryphos/issues/22). Separate-host Agent enrollment and external WSS reachability remain blocked until that Server gate passes; see [issue #53](https://github.com/gitarman94/Euryphos/issues/53). This procedure is for a disposable alpha only and is not production approval.
 
 ## Agent
 
