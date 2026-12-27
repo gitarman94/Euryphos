@@ -396,7 +396,7 @@ func validateSetupListenAddress(listenAddr string, remote bool) error {
 		return errors.New("TCP port 80 is prohibited; Setup requires HTTPS on a non-80 port")
 	}
 	ip := net.ParseIP(strings.Trim(host, "[]"))
-	if ip == nil || ip.To4() == nil {
+	if ip == nil || ip.To4() == nil || strings.Contains(host, ":") {
 		return errors.New("Setup must bind to a numeric IPv4 address")
 	}
 	if remote {
