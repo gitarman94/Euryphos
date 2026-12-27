@@ -1,14 +1,15 @@
 # Euryphos — Project Handoff
 
 **Updated:** 2026-12-27  
-**Server main:** `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`  
-**Agent main:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`
+**Reviewed Server code baseline:** `38106330d6cbf999dea4b786b35f8c7e9e2ebe89`  
+**Reviewed Agent code baseline:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`  
+The latest main commits also include documentation-only workflow updates (Server PR #206 and Agent PR #103). Verify live main heads before development.
 
 ## Current install-test candidate
 
 - [Setup test candidate](https://github.com/gitarman94/Euryphos/actions/runs/51447244572/artifacts/17710003444)
-- [Exact-main validation](https://github.com/gitarman94/Euryphos/actions/runs/51447244572) — passed on Server main above.
-- [Paired Agent/NATS integration](https://github.com/gitarman94/Euryphos/actions/runs/51447244544) — passed on the same Server commit.
+- [Exact-main validation](https://github.com/gitarman94/Euryphos/actions/runs/51447244572) — passed on the reviewed Server code baseline.
+- [Paired Agent/NATS integration](https://github.com/gitarman94/Euryphos/actions/runs/51447244544) — passed on the same Server code baseline.
 - Artifact SHA-256: `962af8a1be5144763123e387b1b797c94100a1fbff3952928b8073e7c8990abd`.
 - This is an unsigned disposable alpha candidate. CI/container success is not owner-workstation or full-system host acceptance.
 
