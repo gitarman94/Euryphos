@@ -41,20 +41,17 @@ func main() {
 // run dispatches a Setup command or starts the Setup interface.
 func run() error {
 	listenAddr := flag.String("listen", "127.0.0.1:0", "IPv4 address and TCP port for the Setup HTTPS listener")
+	ipv4 := flag.String("ipv4", "", "bind remote Setup to this specific local IPv4 address (implies --remote)")
 	remote := flag.Bool("remote", false, "enable authenticated browser access from a remote workstation")
 	noBrowser := flag.Bool("no-browser", false, "do not open the local Setup UI in the default browser")
 	flag.Parse()
 
-	if *remote && *listenAddr == "127.0.0.1:0" {
-		address, err := selectSetupIPv4Address(os.Stdin, os.Stdout)
-		if err != nil {
-			return err
-		}
-		*listenAddr = net.JoinHostPort(address, "0")
-	}
-	if err := validateSetupListenAddress(*listenAddr, *remote); err != nil {
+	resolvedListenAddr, remoteMode, err := resolveSetupListenAddress(*listenAddr, *ipv4, *remote, os.Stdin, os.Stdout)
+	if err != nil {
 		return err
 	}
+	*listenAddr = resolvedListenAddr
+	*remote = remoteMode
 	host, _, _ := net.SplitHostPort(*listenAddr)
 
 	tokenBytes := make([]byte, 32)
@@ -338,6 +335,32 @@ func chooseSetupIPv4Interface(candidates []setupIPv4Interface, input io.Reader, 
 		}
 		fmt.Fprintf(output, "Enter a number from 1 to %d.\n", len(candidates))
 	}
+}
+
+// resolveSetupListenAddress applies explicit address overrides before network discovery.
+func resolveSetupListenAddress(listenAddr, ipv4 string, remote bool, input io.Reader, output io.Writer) (string, bool, error) {
+	const defaultListenAddr = "127.0.0.1:0"
+	if ipv4 != "" {
+		if listenAddr != defaultListenAddr {
+			return "", false, errors.New("--ipv4 cannot be combined with --listen; use one address selector")
+		}
+		ip := net.ParseIP(ipv4)
+		if ip == nil || ip.To4() == nil {
+			return "", false, errors.New("--ipv4 requires a numeric IPv4 address assigned to a local interface")
+		}
+		remote = true
+		listenAddr = net.JoinHostPort(ip.To4().String(), "0")
+	} else if remote && listenAddr == defaultListenAddr {
+		address, err := selectSetupIPv4Address(input, output)
+		if err != nil {
+			return "", false, err
+		}
+		listenAddr = net.JoinHostPort(address, "0")
+	}
+	if err := validateSetupListenAddress(listenAddr, remote); err != nil {
+		return "", false, err
+	}
+	return listenAddr, remote, nil
 }
 
 // validateSetupListenAddress validates the IPv4 address used by the Setup listener.
