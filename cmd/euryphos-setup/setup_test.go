@@ -129,6 +129,33 @@ func TestChooseSetupIPv4InterfaceFailsClosedOnEOF(t *testing.T) {
 	}
 }
 
+func TestResolveSetupListenAddressWithExplicitIPv4(t *testing.T) {
+	got, remote, err := resolveSetupListenAddress("127.0.0.1:0", "192.168.10.20", false, strings.NewReader(""), &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !remote || got != "192.168.10.20:0" {
+		t.Fatalf("resolved listener = %q remote=%v, want 192.168.10.20:0 remote=true", got, remote)
+	}
+}
+
+func TestResolveSetupListenAddressRejectsInvalidIPv4AndConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		name, listen, ipv4 string
+	}{
+		{name: "hostname", listen: "127.0.0.1:0", ipv4: "vm.example.test"},
+		{name: "IPv6", listen: "127.0.0.1:0", ipv4: "2001:db8::10"},
+		{name: "wildcard", listen: "127.0.0.1:0", ipv4: "0.0.0.0"},
+		{name: "listen conflict", listen: "192.168.10.20:37205", ipv4: "192.168.10.20"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := resolveSetupListenAddress(tc.listen, tc.ipv4, false, strings.NewReader(""), &bytes.Buffer{}); err == nil {
+				t.Fatal("invalid or conflicting address selection was accepted")
+			}
+		})
+	}
+}
+
 func TestSetupListenAddressRequiresExplicitRemoteMode(t *testing.T) {
 	for _, address := range []string{"127.0.0.1:80","0.0.0.0:443","192.0.2.1:443","localhost:443","[::1]:8443"} {
 		if err := validateSetupListenAddress(address, false); err == nil {
