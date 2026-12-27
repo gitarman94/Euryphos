@@ -18,13 +18,22 @@ func newSetupTrustBootstrapServer(bindHost string) (*http.Server, net.Listener, 
 	if ip == nil || ip.To4() == nil || (!ip.IsLoopback() && (!ip.IsGlobalUnicast() || ip.IsLinkLocalUnicast())) {
 		return nil, nil, errors.New("Setup trust bootstrap requires a specific IPv4 address")
 	}
-
 	listener, err := net.Listen("tcp4", net.JoinHostPort(ip.To4().String(), "0"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("listen for Setup certificate helper: %w", err)
 	}
-	expectedHost := listener.Addr().String()
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := &http.Server{
+		Handler:           setupTrustBootstrapHandler(listener.Addr().String()),
+		ReadHeaderTimeout: 3 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       15 * time.Second,
+	}
+	return server, listener, nil
+}
+
+func setupTrustBootstrapHandler(expectedHost string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != expectedHost {
 			http.Error(w, "Invalid Setup certificate helper host", http.StatusForbidden)
 			return
@@ -48,14 +57,6 @@ func newSetupTrustBootstrapServer(bindHost string) (*http.Server, net.Listener, 
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		_, _ = w.Write([]byte(setupTrustBootstrapHTML))
 	})
-	server := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 3 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       15 * time.Second,
-	}
-	return server, listener, nil
 }
 
 func setupTrustBootstrapURL(listener net.Listener) string {
