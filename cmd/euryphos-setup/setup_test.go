@@ -451,7 +451,7 @@ func TestSetupPageDoesNotEmbedSessionAccessToken(t *testing.T) {
 		t.Fatal("Setup page exposes a server-side access token")
 	}
 	for _, required := range []string{
-		"Opening and reviewing this page does not use SSH",
+		"Opening and reviewing this page does not use SSH or contact the target",
 		"Browser-only test:",
 		"No SSH session is opened",
 		"Connect over SSH and inspect server",
