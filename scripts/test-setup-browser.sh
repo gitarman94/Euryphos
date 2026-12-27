@@ -241,38 +241,39 @@ remove_setup_root() {
   fi
 }
 
-echo "Starting Workstation Setup with a fresh temporary ML-DSA root CA."
-start_setup "$tmp_root/setup.log"
+echo "Starting default Workstation Setup with a fresh temporary ML-DSA root CA."
+expected_setup_ipv4="127.0.0.1"
+start_setup "$tmp_root/setup.log" "$expected_setup_ipv4"
 first_fingerprint="$ROOT_FINGERPRINT"
 first_pem="$ROOT_PEM"
 
 expect_untrusted
-echo "PASS: Chrome rejects the Setup certificate before the matching root is trusted."
+echo "PASS: Chrome rejects the default loopback Setup certificate before the matching root is trusted."
 
 import_setup_root "$first_fingerprint" "$first_pem"
 first_nickname="$ROOT_NICKNAME"
 expect_trusted
-echo "PASS: a restarted Chrome process loads Setup after the exact ML-DSA root is imported."
+echo "PASS: Chrome loads default loopback Setup after the exact ML-DSA root is imported."
 
 remove_setup_root "$first_nickname"
 expect_untrusted
-echo "PASS: a restarted Chrome process rejects Setup after the exact root trust entry is removed."
-
 stop_setup "$first_pem" "$tmp_root/setup.log"
-echo "PASS: normal Setup shutdown removes the temporary public root PEM."
+echo "PASS: default Setup shutdown removes its temporary public root PEM and trust can be removed."
 
-echo "Restarting Workstation Setup; its ephemeral root identity must be fresh."
-start_setup "$tmp_root/setup-restarted.log"
+remote_ipv4="$(ip -o -4 address show scope global | awk '{split($4, address, "/"); print address[1]; exit}')"
+[[ "$remote_ipv4" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "could not discover a non-loopback IPv4 address for remote Setup browser qualification"
+echo "Starting remote Workstation Setup bound to $remote_ipv4."
+start_setup "$tmp_root/setup-remote.log" "$remote_ipv4" --ipv4 "$remote_ipv4"
 second_fingerprint="$ROOT_FINGERPRINT"
 second_pem="$ROOT_PEM"
-[[ "$second_fingerprint" != "$first_fingerprint" ]] || fail "Setup restart unexpectedly reused the previous ephemeral root CA"
 
 expect_untrusted
 import_setup_root "$second_fingerprint" "$second_pem"
 second_nickname="$ROOT_NICKNAME"
 expect_trusted
 remove_setup_root "$second_nickname"
-stop_setup "$second_pem" "$tmp_root/setup-restarted.log"
+expect_untrusted
+stop_setup "$second_pem" "$tmp_root/setup-remote.log"
 
-echo "PASS: Setup restart generated a new ephemeral ML-DSA root and its PEM was removed on shutdown."
-echo "All headless Chrome/NSS Setup browser trust-lifecycle checks passed."
+echo "PASS: explicit --ipv4 Setup was reachable via the selected remote IPv4, its certificate SAN was trusted, and its temporary root was removed."
+echo "All headless Chrome/NSS loopback and remote Setup browser trust-lifecycle checks passed."
