@@ -1,7 +1,7 @@
 # Euryphos — Project Handoff
 
 **Updated:** 2026-12-27  
-**Current Server main:** `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`  
+**Server product-code baseline:** `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`  
 **Reviewed Agent product-code baseline:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`
 
 ## Setup remote-workstation correction — implemented and CI-validated
