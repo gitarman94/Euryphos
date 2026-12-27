@@ -32,6 +32,7 @@ The Setup bundle below was built from Server main commit `f04e00dc75bcdccbddb37f
 
 ## Canonical references
 
+- [Server README](../README.md) — quick-start instructions for the current disposable Debian 13 Setup alpha candidate.
 - [Implementation Backlog](IMPLEMENTATION_BACKLOG.md) — unfinished work and dependency order.
 - [Development Workflow](DEVELOPMENT_WORKFLOW.md) — owner-required delivery process and comment style.
 - [Alpha Test Plan](ALPHA_TEST_PLAN.md) and [Installer Operator Runbook](INSTALLER_OPERATOR_RUNBOOK.md) — owner test procedures.
