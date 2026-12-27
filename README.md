@@ -55,24 +55,27 @@ Use exact-head CI as the branch validation record. Unit tests, CI and container 
 
 ### Current Setup candidate
 
-The current unsigned Linux amd64 Setup bundle is published as a GitHub Actions artifact:
+The current unsigned Linux amd64 Setup bundle is published as a public GitHub Actions artifact:
 
-- [Direct anonymous download — `euryphos-setup-test-candidate.zip`](${nightly}) (no GitHub account required)
-- [Build run #52133968961 and CI results](https://github.com/gitarman94/Euryphos/actions/runs/52133968961)
-- Setup source commit: `f04e00dc75bcdccbddb37f90a93ec5b6026ab890`
-- ZIP SHA-256: `f15047b48548677dd031c0f59cc779b20c4d411b2ed5deb3eeb5fcc2c2463383`
-- Linux amd64 executable SHA-256: `9c2245bd3af00d3b382a7d9d3deeee7989dd3f44de07edd878d06e52fc44971c`
+- [Direct anonymous download — `euryphos-setup-test-candidate.zip`](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966) (no GitHub account required)
+- [Exact-source validation run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) — passed.
+- Setup source pin: `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`; PR #207 was merged to `main` as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09` with an identical Git tree.
+- Artifact ID: `17993746966`; 25,637,360 bytes; expires 2027-03-27.
+- ZIP SHA-256: `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`.
+- Linux amd64 executable SHA-256: `d0fc33d5fa2ad349b3ba424c3627b63ce8ed838f7eff2e636b46ec4610da88e6`.
+
+The exact-source run passed Go tests/vet, supply-chain checks, Setup's headless Chrome trust lifecycle for both loopback and remote IPv4 access, Linux/macOS/Windows Setup builds, hybrid/composite OpenSSH interoperability, and Debian 13/systemd container install, Setup-over-SSH and SSH-loss recovery. This is an unsigned disposable alpha candidate, not a tagged release or production-approved build. The host integration is a container test, not full-system VM qualification.
 
 After downloading the ZIP, verify its archive digest before extraction. Then, in the extracted directory:
 
 ```bash
 printf '%s  %s\n' \
-  'f15047b48548677dd031c0f59cc779b20c4d411b2ed5deb3eeb5fcc2c2463383' \
+  '62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7' \
   euryphos-setup-test-candidate.zip | sha256sum --check
 
 unzip -q euryphos-setup-test-candidate.zip
 cat BUILD-INFO.txt
-grep -Fq 'f04e00dc75bcdccbddb37f90a93ec5b6026ab890' BUILD-INFO.txt
+grep -Fq 'ee974d57363b49e8ceb43a1b1e42d86c74d84d16' BUILD-INFO.txt
 sha256sum --check SHA256SUMS
 file euryphos-setup-linux-amd64
 chmod u+x euryphos-setup-linux-amd64
@@ -103,7 +106,7 @@ For a one-NIC/one-IPv4 deployment, bind NATS WSS to `SERVER_IP:443` and Master H
 For a disposable VM test where you do not need to verify the bundle checksums, the following downloads the public build and launches Setup directly. It assumes `curl` and `unzip` are installed:
 
 ```bash
-curl -fL "https://nightly.link/gitarman94/Euryphos/suites/140956229719/artifacts/17986247314" -o euryphos-setup.zip && unzip -o euryphos-setup.zip && chmod +x euryphos-setup-linux-amd64 && ./euryphos-setup-linux-amd64 --remote
+curl -fL "https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966" -o euryphos-setup.zip && unzip -o euryphos-setup.zip && chmod +x euryphos-setup-linux-amd64 && ./euryphos-setup-linux-amd64 --remote
 ```
 
 This is a convenience path for testing, not the recommended supply-chain verification procedure. Run Setup as the workstation account that will own the Setup journal and SSH credentials.
