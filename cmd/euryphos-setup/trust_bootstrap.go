@@ -13,6 +13,7 @@ import (
 //go:embed trust_bootstrap.html
 var setupTrustBootstrapHTML string
 
+// newSetupTrustBootstrapServer serves the public-certificate helper on one IPv4 address.
 func newSetupTrustBootstrapServer(bindHost string) (*http.Server, net.Listener, error) {
 	ip := net.ParseIP(bindHost)
 	if ip == nil || ip.To4() == nil || (!ip.IsLoopback() && (!ip.IsGlobalUnicast() || ip.IsLinkLocalUnicast())) {
@@ -32,6 +33,7 @@ func newSetupTrustBootstrapServer(bindHost string) (*http.Server, net.Listener, 
 	return server, listener, nil
 }
 
+// setupTrustBootstrapHandler serves only the static certificate-paste page.
 func setupTrustBootstrapHandler(expectedHost string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != expectedHost {
@@ -59,6 +61,7 @@ func setupTrustBootstrapHandler(expectedHost string) http.Handler {
 	})
 }
 
+// setupTrustBootstrapURL returns the browser-facing helper address.
 func setupTrustBootstrapURL(listener net.Listener) string {
 	if listener == nil || listener.Addr() == nil {
 		return ""
