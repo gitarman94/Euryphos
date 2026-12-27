@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -311,25 +312,37 @@ func (a *setupApp) page(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Setup UI unavailable", http.StatusInternalServerError)
 		return
 	}
-	page := strings.ReplaceAll(string(data), "__EURYPHOS_SETUP_TOKEN__", a.token)
+	page := string(data)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 	_, _ = w.Write([]byte(page))
 }
 
-// localOnly requires the request to originate from the local host.
+// localOnly restricts the Setup interface to loopback clients.
 func (a *setupApp) localOnly(next http.Handler) http.Handler {
+	return a.accessControl("", false, next)
+}
+
+// accessControl enforces the selected listener, peer and same-origin browser boundary.
+func (a *setupApp) accessControl(expectedHost string, allowRemote bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
-			http.Error(w, "local access only", http.StatusForbidden)
+		peerHost, _, err := net.SplitHostPort(r.RemoteAddr)
+		peerIP := net.ParseIP(peerHost)
+		if err != nil || peerIP == nil || (!allowRemote && !peerIP.IsLoopback()) {
+			http.Error(w, "Setup access is not permitted from this network location", http.StatusForbidden)
+			return
+		}
+		if expectedHost != "" && !strings.EqualFold(r.Host, expectedHost) {
+			http.Error(w, "Setup request host does not match the configured listener", http.StatusForbidden)
 			return
 		}
 		if origin := r.Header.Get("Origin"); origin != "" {
-			u, err := http.NewRequest(http.MethodGet, origin, nil)
-			if err != nil || u.URL.Host != r.Host || (u.URL.Scheme != "http" && u.URL.Scheme != "https") {
-				http.Error(w, "origin not allowed", http.StatusForbidden)
+			parsed, parseErr := url.Parse(origin)
+			if parseErr != nil || parsed.User != nil || parsed.Scheme != "https" ||
+				!strings.EqualFold(parsed.Host, r.Host) || parsed.Path != "" ||
+				parsed.RawQuery != "" || parsed.Fragment != "" {
+				http.Error(w, "Setup request origin is not allowed", http.StatusForbidden)
 				return
 			}
 		}
@@ -340,7 +353,7 @@ func (a *setupApp) localOnly(next http.Handler) http.Handler {
 	})
 }
 
-// requireLocalToken validates the one-time local Setup access token.
+// requireLocalToken validates the short-lived Setup session access token.
 func (a *setupApp) requireLocalToken(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Euryphos-Setup-Token") != a.token {
