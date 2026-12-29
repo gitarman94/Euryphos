@@ -54,6 +54,19 @@ Setup prints the temporary public root CA as a copyable PEM block and starts a s
 
 Remote mode binds only to the selected IPv4 interface; it does not bind all interfaces or create a reverse proxy. The browser must connect directly to the selected VM IPv4 and port. Setup rejects unexpected Host headers and non-HTTPS/cross-origin browser origins. The first page is the Setup browser session; the SSH target-connection form is collapsed by default. Leave it closed for the browser-only test. No SSH session is created by opening or reviewing the UI. SSH remains the separate Setup-to-target management channel. Setup itself is not installed on the target by this mode.
 
+#### Setup URL authentication — keep the complete link private
+
+The certificate fingerprint and the custom URL protect different things:
+
+- The **certificate fingerprint** verifies that the public root certificate pasted from the VM terminal is the certificate Setup is using. Import only after the workstation's DER SHA-256 exactly matches the terminal value. This authenticates the HTTPS Setup server.
+- The **complete HTTPS URL** ends with `#access=<token>`. The token is a fresh 256-bit random bearer credential generated for that Setup process. It authorizes actions in that temporary Setup session; it is not a certificate and does not establish server identity.
+
+After you open the complete URL, the browser reads the token from the fragment, stores it in that tab's `sessionStorage`, and removes the fragment from the address bar. The fragment is not sent in the HTTP request. Setup also sends a `Referrer-Policy: no-referrer` response header. Authenticated API calls carry the token in the `X-Euryphos-Setup-Token` header. The token is not placed in the served HTML. Exact Host, HTTPS and same-origin checks remain required.
+
+**Handle the URL like a temporary password.** Anyone who obtains the complete link while Setup is running can control that Setup session. Do not send it through chat/email, put it in a ticket, bookmark it, or include it in screenshots, terminal transcripts or shared logs. Use it only on the browser workstation after verifying and importing the exact root certificate. Keep both remote ports firewalled to that workstation's source IP.
+
+The current implementation does not have a separate idle timeout or wall-clock token expiry. The token remains valid until the Setup process exits. Closing the browser tab does not revoke the server-side token; stop Setup in the VM terminal when testing is complete. A subsequent Setup process generates a new token and prints a new complete URL. After stopping Setup, close the browser tab, remove the exact temporary CA trust entry and delete the local PEM download.
+
 
 The clean-install path has two stages:
 
