@@ -4,16 +4,17 @@
 **Server product-code baseline:** `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`  
 **Reviewed Agent product-code baseline:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`
 
-## Setup remote-workstation correction — implemented and CI-validated
+## Setup remote-workstation correction and terminal-copy certificate bootstrap
 
 - The first VM attempt exposed that the previous Setup candidate bound to `127.0.0.1` and rejected remote browser clients. Do not use that old candidate for a separate browser workstation.
 - Server PR [#207](https://github.com/gitarman94/Euryphos/pull/207) is merged as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`.
 - Default Setup remains loopback-only. `--remote` selects the only active non-loopback IPv4 automatically or presents a numbered interface/address list and waits for an explicit choice before creating the listener. `--ipv4 VM_IP` selects an active local IPv4 non-interactively and implies remote mode.
 - Remote Setup binds only to the selected IPv4, generates a temporary ML-DSA-44 TLS identity with that address in its IP SAN, validates Host and HTTPS same-origin requests, and requires a 256-bit session token supplied in the URL fragment. The token is removed from the address bar, stored only in browser-tab session storage, and is not embedded in served HTML.
-- Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP. Transfer the temporary public root PEM to that workstation over verified SSH, compare its DER SHA-256 fingerprint, import only that root for TLS server authentication, and remove the trust entry when Setup exits.
+- The URL token is a bearer credential, distinct from the CA fingerprint: the fingerprint authenticates the HTTPS server; the token authorizes the Setup session. The token is sent only in the `X-Euryphos-Setup-Token` API header; the fragment is not sent in HTTP requests, and Setup sets `Referrer-Policy: no-referrer`. Anyone with the complete URL can control the live session. There is no separate idle/wall-clock expiry today; stopping the Setup process invalidates it. Closing the browser tab alone does not revoke it. Keep both ports restricted to the administrator workstation and never publish the full URL.
+- The VM terminal prints the temporary public root PEM as a copyable block and launches a separate HTTP certificate helper on the selected IPv4. The browser workstation pastes the public block into that static helper to create a local PEM download; the pasted text is not posted to the VM, and the helper has no Setup token or API access. Verify the downloaded file's DER SHA-256 locally against the value in the VM terminal before importing only that root for TLS server authentication. Restrict both helper and HTTPS ports to the administrator workstation and remove the browser trust entry when Setup exits. No SSH/SCP or VM file copy is needed for browser trust.
 - Manual runtime smoke test on a disposable Linux container verified the selected IPv4 listener, TLS certificate IP SAN, token absence from HTML, 401 without token, 200 for a valid same-origin token, 403 for incorrect Origin/Host, and temporary PEM cleanup. This is not the owner's VM or a separate physical workstation test.
 
-## Current install-test candidate
+## Previous install-test candidate — superseded for clipboard trust
 
 - [Direct anonymous Setup download](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966) — [artifact #17993746966](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993746966).
 - [Exact-source validation run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) — passed Go tests/vet, supply chain, Setup browser trust tests for loopback and remote IPv4, cross-platform Setup builds, OpenSSH hybrid/composite interoperability, Debian 13/systemd container installation, Setup-over-SSH and injected SSH-loss/read-only recovery.
@@ -21,7 +22,9 @@
 - Setup ZIP SHA-256: `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`; Linux amd64 executable SHA-256: `d0fc33d5fa2ad349b3ba424c3627b63ce8ed838f7eff2e636b46ec4610da88e6`.
 - Artifact size 25,637,360 bytes; expires 2027-03-27. Candidate is unsigned and for disposable alpha testing only.
 - Debian 13 evidence artifacts: [systemd installer #17993446442](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993446442), [Setup-over-SSH #17993517785](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993517785), [SSH-loss recovery #17993561922](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993561922). These are hosted container/CI results, not full-system VM qualification.
-- The candidate includes the remote Setup correction. The owner must now retry from the actual Debian 13 VM using `--remote` or `--ipv4 VM_IP`, with the browser on the separate workstation and the firewall limited to that workstation.
+- Artifact #17993746966 is the previous candidate. It includes the remote Setup correction but does not include the terminal-copy certificate helper; do not use it for the current no-SSH browser trust test.
+- Server PR [#208](https://github.com/gitarman94/Euryphos/pull/208) adds the isolated HTTP paste helper, copyable terminal PEM, explicit browser-only UI path and updated directions. Exact-source validation is running; no replacement artifact is available yet.
+- The replacement candidate must be produced from PR #208's exact source head after all CI jobs pass. A browser-only UI test stops at the Setup browser session page with the optional target-connection section left collapsed; no SSH is opened. Target installation/management still uses hybrid/composite SSH.
 
 ## Delivery order
 

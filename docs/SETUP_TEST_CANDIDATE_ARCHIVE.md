@@ -1,8 +1,8 @@
 # Setup test-candidate archive register
 
-This register preserves exact-source Setup candidates in GitHub Actions artifacts. These are unsigned development/test candidates, not tagged releases and not production authorization. Do not overwrite one candidate with another; each artifact remains tied to its own immutable source SHA and checksum evidence.
+This register preserves exact-source Setup candidates in GitHub Actions artifacts. These are unsigned development/test candidates, not tagged releases and not production authorization. Do not overwrite one candidate with another; each artifact remains tied to its own immutable source SHA and checksum evidence. Server PR #208 adds terminal-to-browser clipboard certificate bootstrap; its exact-source CI is pending and it does not yet have a replacement artifact.
 
-## Current alpha candidate — remote-enabled source pin `ee974d5`
+## Previous alpha candidate — remote-enabled source pin `ee974d5` (superseded for clipboard trust)
 
 - Setup source SHA: `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`, merged to Server `main` as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`. The merged tree is identical to the source-pinned candidate tree.
 - Exact-source workflow: [#52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198).
@@ -12,7 +12,7 @@ This register preserves exact-source Setup candidates in GitHub Actions artifact
 - The build pins its installer source and Go VCS revision to the exact 40-character SHA above, and records `vcs.modified=false` for the clean checkout.
 - Exact-source CI passed Go tests/vet, supply-chain, Setup browser trust lifecycle for loopback and remote IPv4, cross-platform Setup builds, hybrid/composite SSH, Debian 13/systemd container first install, Setup-over-SSH and SSH-loss/read-only recovery.
 - Retained Debian 13 artifacts: [installer #17993446442](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993446442), [Setup-over-SSH #17993517785](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993517785), [SSH-loss recovery #17993561922](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993561922). Hosted container results do not qualify a full-system owner VM.
-- **Unsigned alpha test candidate only; not a production release.** Verify the artifact's internal `SHA256SUMS` before execution.
+- **Superseded for the current browser-trust test.** This binary does not include the clipboard certificate helper and still assumes a VM-side certificate file transfer. Keep it as historical evidence only; do not use it for the current no-SSH browser test. It remains an unsigned alpha test candidate, not a production release.
 
 ## Prior alpha candidate — source pin `fb829a5`
 ## Candidate from the previous development chat

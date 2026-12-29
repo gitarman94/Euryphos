@@ -53,40 +53,13 @@ Use exact-head CI as the branch validation record. Unit tests, CI and container 
 
 **This is a controlled development/alpha installation, not a production release.** Use only a disposable full Debian 13 VM or bare-metal test machine with a recoverable snapshot and console access. Do not use production or a machine with an existing/partial Euryphos installation.
 
-### Current Setup candidate
+### Previous Setup candidate — superseded
 
-The current unsigned Linux amd64 Setup bundle is published as a public GitHub Actions artifact:
+The previous artifact `17993746966` does not include the terminal-copy certificate helper. It is retained only in the [candidate archive](docs/SETUP_TEST_CANDIDATE_ARCHIVE.md); do not download or run it for the current no-SSH browser test. Server PR [#208](https://github.com/gitarman94/Euryphos/pull/208) adds the replacement workflow. Its exact-source validation and new artifact publication are still pending.
 
-- [Direct anonymous download — `euryphos-setup-test-candidate.zip`](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966) (no GitHub account required)
-- [Exact-source validation run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) — passed.
-- Setup source pin: `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`; PR #207 was merged to `main` as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09` with an identical Git tree.
-- Artifact ID: `17993746966`; 25,637,360 bytes; expires 2027-03-27.
-- ZIP SHA-256: `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`.
-- Linux amd64 executable SHA-256: `d0fc33d5fa2ad349b3ba424c3627b63ce8ed838f7eff2e636b46ec4610da88e6`.
+### Prepare the Debian 13 target — only for later installation
 
-The exact-source run passed Go tests/vet, supply-chain checks, Setup's headless Chrome trust lifecycle for both loopback and remote IPv4 access, Linux/macOS/Windows Setup builds, hybrid/composite OpenSSH interoperability, and Debian 13/systemd container install, Setup-over-SSH and SSH-loss recovery. This is an unsigned disposable alpha candidate, not a tagged release or production-approved build. The host integration is a container test, not full-system VM qualification.
-
-After downloading the ZIP, verify its archive digest before extraction. Then, in the extracted directory:
-
-```bash
-printf '%s  %s\n' \
-  '62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7' \
-  euryphos-setup-test-candidate.zip | sha256sum --check
-
-unzip -q euryphos-setup-test-candidate.zip
-cat BUILD-INFO.txt
-grep -Fq 'ee974d57363b49e8ceb43a1b1e42d86c74d84d16' BUILD-INFO.txt
-sha256sum --check SHA256SUMS
-file euryphos-setup-linux-amd64
-chmod u+x euryphos-setup-linux-amd64
-./euryphos-setup-linux-amd64 -h
-```
-
-The bundle archive is the checksum target in the first command; use the actual downloaded ZIP filename if your browser saved it under a different name. The internal `SHA256SUMS` verifies the executables. Stop if any digest or source pin does not match. The candidate is unsigned and is not a tagged release.
-
-### Prepare the Debian 13 target
-
-The initial target is one full Debian 13 systemd host containing Master, its local SQLite database, and one mandatory co-located NATS broker. A full-system VM or bare-metal host is required for qualification; a container or LXC is not a substitute.
+The following target prerequisites apply only when you proceed beyond the browser-only UI check and choose to install the Server. They are not required to establish browser trust or review Setup. The initial install target is one full Debian 13 systemd host containing Master, its local SQLite database, and one mandatory co-located NATS broker. A full-system VM or bare-metal host is required for qualification; a container or LXC is not a substitute.
 
 Before connecting, prepare:
 
@@ -103,50 +76,39 @@ For a one-NIC/one-IPv4 deployment, bind NATS WSS to `SERVER_IP:443` and Master H
 
 ### Quick launch for disposable testing
 
-For a disposable Debian 13 VM test, first install the download prerequisites as root with `apt-get update && apt-get install -y curl unzip ca-certificates openssl`. Then run the following public download and launch command without checksum verification:
+A replacement Setup artifact with the terminal-copy trust helper is not published yet. **Do not use the previous artifact above for this test.** PR [#208](https://github.com/gitarman94/Euryphos/pull/208) is undergoing exact-source validation. The new artifact link and concise launch command will be recorded here after all checks pass.
 
-```bash
-curl -fL "https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966" -o euryphos-setup.zip && unzip -o euryphos-setup.zip && chmod +x euryphos-setup-linux-amd64 && ./euryphos-setup-linux-amd64 --remote
-```
-
-This is a convenience path for testing, not the recommended supply-chain verification procedure. Run Setup as the workstation account that will own the Setup journal and SSH credentials.
-
-### Run Setup and install the single-node profile
+### Start Setup and establish browser trust
 
 Run Setup as the normal administrator workstation user, **not with sudo**:
-
-```bash
-./euryphos-setup-linux-amd64
-```
-
-For a remote VM with exactly one active IPv4 address, `--remote` selects it automatically. When multiple addresses exist, Setup displays a numbered list and requires a selection before it starts. For a non-interactive start, use `--ipv4 VM_IP` instead.
-
-Keep the terminal open. By default, Setup binds only to IPv4 loopback and prints the temporary HTTPS URL, the temporary Setup root CA's SHA-256 fingerprint and its public PEM path.
-
-When Setup runs on a VM or remote Linux workstation and the browser is on another computer, explicitly enable remote browser access:
 
 ```bash
 ./euryphos-setup-linux-amd64 --remote
 ```
 
-Setup uses the only active non-loopback IPv4 address automatically. If more than one is available, it lists the interfaces and asks you to choose by number before starting the listener. It binds only the selected address. To select an address directly without relying on interactive terminal input/output, use `--ipv4`:
+For a remote VM with exactly one active IPv4 address, Setup selects it automatically. When multiple addresses exist, it prints a numbered interface list and waits for a selection before starting. To select a specific local IPv4 without a prompt, use `--ipv4 VM_IP`.
 
-```bash
-./euryphos-setup-linux-amd64 --ipv4 192.168.1.50
-```
+Keep the terminal open. Setup prints two browser addresses, the public root certificate as a copyable PEM block, and the root's DER SHA-256 fingerprint. No SSH connection or VM-to-workstation file transfer is needed for browser trust.
 
-The `--ipv4` switch implies remote mode and chooses an available TCP port. It accepts only a numeric IPv4 address assigned to an active interface on this VM. Do not combine it with `--listen`. The equivalent explicit remote form is `--remote --listen 192.168.1.50:0`. Replace the example address with the VM's actual IPv4 address. Wildcard binds are rejected.
+1. Open the printed **HTTP certificate helper** URL on the browser workstation.
+2. Copy only the complete `BEGIN CERTIFICATE` … `END CERTIFICATE` block from the VM terminal. Paste it into the helper and download the PEM locally. The helper has no Setup token or API access; the pasted certificate stays in the browser and is not uploaded to the VM.
+3. Verify the downloaded certificate's DER SHA-256 fingerprint on the browser workstation. It must exactly match the fingerprint printed in the VM terminal. Only then import it as a CA for TLS server authentication. Never bypass a certificate warning or trust a different fingerprint.
+4. After importing the verified root, open the complete HTTPS Setup URL printed in the VM terminal, including the `#access=` token. That fragment carries a temporary 256-bit bearer credential: the browser transfers it to tab-scoped session storage, removes it from the address bar, and sends it only in the Setup authentication header. The fragment is not sent in the HTTP request or Referer. Treat the complete URL as a password; do not share it or include it in screenshots, tickets or logs. Stop the Setup process to invalidate the session; closing the browser tab alone does not revoke it. Restrict both temporary TCP ports in the VM/network firewall to the administrator workstation. Follow [Installer Operator Runbook §4](docs/INSTALLER_OPERATOR_RUNBOOK.md#4-build-and-start-setup-on-the-workstation) for browser trust and cleanup.
 
-The temporary root PEM exists on the machine running Setup. Copy it to the browser workstation over verified SSH, compare its SHA-256 fingerprint with the value printed by Setup, then import only that temporary public root CA into the browser's TLS server trust store. Never bypass a certificate warning. Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP. After stopping Setup, remove the trust entry and verify the temporary PEM was deleted.
+### Browser-only UI test (no SSH)
 
-1. Open the printed URL in a supported workstation browser. Verify the root CA fingerprint exactly as printed before importing that temporary public root for TLS server authentication. Never bypass a browser certificate warning or trust a certificate with a different fingerprint.
-2. Follow the browser-specific trust and cleanup instructions in [Installer Operator Runbook §4](docs/INSTALLER_OPERATOR_RUNBOOK.md#4-build-and-start-setup-on-the-workstation). Remove the temporary root from the browser trust store after Setup exits.
-3. In Setup, enter the Debian target address, SSH port and administrator account. Select the approved authentication method. Independently verify the target SSH host-key fingerprint through its console or another trusted channel before accepting it.
-4. Run the target preflight and resolve any issue before proceeding. Select **Basic · single-node Master + SQLite + required NATS**. Enter the explicit Master HTTPS management IPv4 and port; do not use a wildcard bind.
-5. Review the generated plan, including target identity, pinned source, installer digest, network bindings and actions. Approve only the plan you verified.
-6. Let Setup transfer and run the pinned installer over the verified SSH connection. This base installation is not yet Ready.
-7. Complete the required NATS configuration and activation by confirming its exact certificate fingerprint. Then activate the Master NATS mTLS client using the displayed certificate fingerprints. Wait for Setup to verify Master/NATS readiness before creating the first administrator.
-8. Verify the resulting listener layout: Agent-facing NATS WSS on the selected ingress IPv4 TCP 443, Master HTTPS on its configured management address/port, and native Master-to-NATS TLS on loopback TCP 4222 only.
+Stop at the **Setup browser session** page. Leave **Connect to a target for installation or management (SSH required)** collapsed. Opening or reviewing Setup does not open SSH and does not contact or change the target. Remove the temporary CA trust after Setup exits.
+
+### Optional: install the target (SSH required)
+
+Only continue when you are ready to provision the Debian target. The current installer uses the verified hybrid/composite SSH channel; this step will not work on a network that blocks the configured SSH connection.
+
+1. Enter the target address and administrator account. Independently verify the target SSH host-key fingerprint through its console or another trusted channel before accepting it.
+2. Run the target preflight and resolve any issue before proceeding. Select **Basic · single-node Master + SQLite + required NATS**. Enter the explicit Master HTTPS management IPv4 and port; do not use a wildcard bind.
+3. Review the generated plan, including target identity, pinned source, installer digest, network bindings and actions. Approve only the plan you verified.
+4. Let Setup transfer and run the pinned installer over the verified SSH connection. This base installation is not yet Ready.
+5. Complete the required NATS configuration and activation by confirming its exact certificate fingerprint. Then activate the Master NATS mTLS client using the displayed certificate fingerprints. Wait for Setup to verify Master/NATS readiness before creating the first administrator.
+6. Verify the resulting listener layout: Agent-facing NATS WSS on the selected ingress IPv4 TCP 443, Master HTTPS on its configured management address/port, and native Master-to-NATS TLS on loopback TCP 4222 only.
 
 If Setup reports an interrupted or uncertain operation, do not rerun the installation or approve a replacement plan. Restart the same Setup application as the same workstation user and use **Recent Setup operations → Inspect first-install outcome** against the original host, account and verified SSH fingerprint. Stop if the result is partial or uncertain; preserve the host and journals for inspection.
 

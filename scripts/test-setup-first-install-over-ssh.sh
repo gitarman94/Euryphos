@@ -89,6 +89,27 @@ fail() {
   [[ ! -s "$RESPONSE" ]] || cat "$RESPONSE" >&2
   exit 1
 }
+read_setup_startup() {
+  local log_file="$1" pem_file="$2" helper_page="$3" actual_fingerprint
+  [[ -s "$log_file" ]] || fail "Setup startup log is missing: $log_file"
+  CA="$pem_file"
+  sed -n '/^-----BEGIN CERTIFICATE-----$/,/^-----END CERTIFICATE-----$/p' "$log_file" >"$CA"
+  CA_FP="$(sed -n 's/^Expected root certificate SHA-256 fingerprint: //p' "$log_file" | tail -n 1)"
+  SETUP_URL="$(sed -n 's/^Complete HTTPS Setup address (keep the #access token): //p' "$log_file" | tail -n 1)"
+  HELPER_URL="$(sed -n 's/^Open this temporary certificate helper on the browser workstation: //p' "$log_file" | tail -n 1)"
+  [[ -s "$CA" && "$CA_FP" =~ ^[[:xdigit:]]{64}$ ]] || fail "Setup public root certificate/fingerprint is missing"
+  [[ "$(grep -c '^-----BEGIN CERTIFICATE-----$' "$log_file")" == 1 ]] || fail "Setup did not print exactly one public root certificate block"
+  actual_fingerprint="$(openssl x509 -in "$CA" -outform DER | sha256sum | awk '{print $1}')"
+  [[ "${actual_fingerprint,,}" == "${CA_FP,,}" ]] || fail "Setup root CA fingerprint mismatch"
+  TOKEN="${SETUP_URL##*#access=}"
+  [[ "$SETUP_URL" == "$BASE/#access=$TOKEN" && "$TOKEN" =~ ^[[:xdigit:]]{64}$ ]] || fail "Setup did not publish its local URL and 256-bit session token"
+  [[ "$HELPER_URL" =~ ^http://127\.0\.0\.1:[0-9]+/$ ]] || fail "Setup did not publish a loopback-only certificate-helper URL"
+  curl --silent --show-error --noproxy '*' "$HELPER_URL" --output "$helper_page"
+  grep -Fq 'Paste that block into the box below' "$helper_page" || fail "Setup certificate helper page is unavailable or incomplete"
+  grep -Fq 'Download public certificate' "$helper_page" || fail "Setup certificate helper page lacks its local download action"
+  ! grep -Fq "$TOKEN" "$helper_page" || fail "Setup certificate helper exposed the Setup session token"
+  ! grep -Fq '/api/connect' "$helper_page" || fail "Setup certificate helper exposed a Setup API route"
+}
 cleanup() {
   local rc=$?
   trap - EXIT
@@ -216,18 +237,13 @@ rm -f /var/tmp/euryphos-setup.log
 "$SETUP" -listen 127.0.0.1:17443 -no-browser >/var/tmp/euryphos-setup.log 2>&1 &
 SETUP_PID=$!
 for _ in $(seq 1 60); do
-  grep -q 'Temporary public Setup root CA certificate file:' /var/tmp/euryphos-setup.log && break
+  grep -q 'Complete HTTPS Setup address (keep the #access token):' /var/tmp/euryphos-setup.log &&
+    grep -q 'Expected root certificate SHA-256 fingerprint:' /var/tmp/euryphos-setup.log &&
+    grep -q '^-----END CERTIFICATE-----$' /var/tmp/euryphos-setup.log && break
   kill -0 "$SETUP_PID" >/dev/null 2>&1 || fail "Setup exited on startup"
   sleep 1
 done
-CA="$(sed -n 's/^Temporary public Setup root CA certificate file: //p' /var/tmp/euryphos-setup.log | tail -1)"
-CA_FP="$(sed -n 's/^Temporary Setup root CA SHA-256 fingerprint: //p' /var/tmp/euryphos-setup.log | tail -1)"
-[[ -s "$CA" && "$CA_FP" =~ ^[[:xdigit:]]{64}$ ]] || fail "Setup root CA path/fingerprint is missing"
-ACTUAL_CA_FP="$(openssl x509 -in "$CA" -outform DER | sha256sum | awk '{print $1}')"
-[[ "${ACTUAL_CA_FP,,}" == "${CA_FP,,}" ]] || fail "Setup root CA fingerprint mismatch"
-SETUP_URL="$(sed -n 's/^Open this complete HTTPS address from the browser workstation: //p' /var/tmp/euryphos-setup.log | tail -1)"
-TOKEN="${SETUP_URL##*#access=}"
-[[ "$SETUP_URL" == "$BASE/#access=$TOKEN" && "$TOKEN" =~ ^[[:xdigit:]]{64}$ ]] || fail "Setup did not publish its local URL and 256-bit session token"
+read_setup_startup /var/tmp/euryphos-setup.log "$WORK/setup-root.pem" "$WORK/setup-trust-helper.html"
 curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
   --output "$WORK/setup.html" "$BASE/"
 ! grep -Fq "$TOKEN" "$WORK/setup.html" || fail "Setup served its session token in the HTML page"
@@ -574,18 +590,13 @@ rm -f /var/tmp/euryphos-setup-recovery.log
 "$SETUP" -listen 127.0.0.1:17443 -no-browser >/var/tmp/euryphos-setup-recovery.log 2>&1 &
 SETUP_PID=$!
 for _ in $(seq 1 60); do
-  grep -q 'Temporary public Setup root CA certificate file:' /var/tmp/euryphos-setup-recovery.log && break
+  grep -q 'Complete HTTPS Setup address (keep the #access token):' /var/tmp/euryphos-setup-recovery.log &&
+    grep -q 'Expected root certificate SHA-256 fingerprint:' /var/tmp/euryphos-setup-recovery.log &&
+    grep -q '^-----END CERTIFICATE-----$' /var/tmp/euryphos-setup-recovery.log && break
   kill -0 "$SETUP_PID" >/dev/null 2>&1 || fail "restarted Setup exited on startup"
   sleep 1
 done
-CA="$(sed -n 's/^Temporary public Setup root CA certificate file: //p' /var/tmp/euryphos-setup-recovery.log | tail -1)"
-CA_FP="$(sed -n 's/^Temporary Setup root CA SHA-256 fingerprint: //p' /var/tmp/euryphos-setup-recovery.log | tail -1)"
-[[ -s "$CA" && "$CA_FP" =~ ^[[:xdigit:]]{64}$ ]] || fail "restarted Setup root CA path/fingerprint is missing"
-ACTUAL_CA_FP="$(openssl x509 -in "$CA" -outform DER | sha256sum | awk '{print $1}')"
-[[ "${ACTUAL_CA_FP,,}" == "${CA_FP,,}" ]] || fail "restarted Setup root CA fingerprint mismatch"
-SETUP_URL="$(sed -n 's/^Open this complete HTTPS address from the browser workstation: //p' /var/tmp/euryphos-setup-recovery.log | tail -1)"
-TOKEN="${SETUP_URL##*#access=}"
-[[ "$SETUP_URL" == "$BASE/#access=$TOKEN" && "$TOKEN" =~ ^[[:xdigit:]]{64}$ ]] || fail "restarted Setup did not publish its local URL and 256-bit session token"
+read_setup_startup /var/tmp/euryphos-setup-recovery.log "$WORK/setup-recovery-root.pem" "$WORK/setup-recovery-trust-helper.html"
 curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
   --output "$WORK/setup-recovery.html" "$BASE/"
 ! grep -Fq "$TOKEN" "$WORK/setup-recovery.html" || fail "restarted Setup served its session token in the HTML page"

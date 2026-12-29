@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Euryphos Setup · Certificate Trust</title>
+<style>
+:root{color-scheme:dark;--bg:#10151c;--panel:#1a222d;--line:#303d4d;--text:#e7edf5;--muted:#a9b7c7;--accent:#76b7ff;--warn:#f0d8a9;--bad:#ffc2c2;--good:#b5e9ce}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:850px;margin:36px auto;padding:0 20px}.brand{font-size:12px;letter-spacing:.16em;color:var(--accent);font-weight:700}h1{font-size:28px;margin:8px 0}h2{font-size:18px;margin:0 0 8px}p{margin:8px 0;color:var(--muted)}section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;margin:16px 0}
+ol{padding-left:22px}li{margin:8px 0}textarea{display:block;width:100%;min-height:220px;margin:10px 0;background:#0b1118;color:var(--text);border:1px solid #405064;border-radius:8px;padding:12px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical}
+button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16px;font:600 14px system-ui;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.notice{border:1px solid #7d673c;color:var(--warn);border-radius:8px;padding:12px;margin:14px 0}.status{min-height:24px;margin-top:12px;color:var(--good)}code{font-family:ui-monospace,monospace;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<div class="brand">EURYPHOS · SETUP TRUST BOOTSTRAP</div>
+<h1>Prepare the Setup certificate</h1>
+<p>This page helps move the public certificate text from the VM terminal to this browser workstation. It creates a local download; it does not install or trust the certificate.</p>
+<section>
+<h2>1. Copy the public certificate from the VM terminal</h2>
+<ol>
+<li>In the VM terminal, select and copy the complete block beginning with <code>-----BEGIN CERTIFICATE-----</code> and ending with <code>-----END CERTIFICATE-----</code>.</li>
+<li>Paste that block into the box below. Paste only the public certificate. Never paste a private key, password or Setup access URL.</li>
+<li>Select <strong>Download public certificate</strong>. The browser saves the PEM file on this workstation.</li>
+</ol>
+<textarea id="root-certificate" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Public Setup root certificate" placeholder="Paste the complete PUBLIC certificate block here"></textarea>
+<button id="download-certificate" type="button">Download public certificate</button>
+<div id="status" class="status" role="status" aria-live="polite"></div>
+</section>
+<section class="notice">
+<strong>Important security check</strong>
+<p>This temporary helper is served over HTTP because the Setup HTTPS certificate is not trusted yet. It is not an authenticated Setup session; it has no access token, credentials or Setup API access. The public certificate is not secret, but its integrity must be checked.</p>
+<p>After downloading, verify the certificate's DER SHA-256 fingerprint on this workstation using a trusted local tool. It must exactly match the fingerprint printed in the original VM terminal. Only then import it as a CA for TLS server authentication. If the fingerprints differ, do not import it.</p>
+</section>
+<section>
+<h2>2. Open the secure Setup page after importing</h2>
+<p>Once the fingerprint matches and the temporary root CA is trusted for TLS server authentication, open the complete HTTPS Setup address printed in the VM terminal. Do not bypass a browser certificate warning.</p>
+</section>
+</main>
+<script>
+(() => {
+  const input = document.getElementById("root-certificate");
+  const button = document.getElementById("download-certificate");
+  const status = document.getElementById("status");
+
+  button.addEventListener("click", () => {
+    const value = input.value.replace(/\r\n/g, "\n").trim();
+    const lines = value.split("\n");
+    const valid =
+      lines.length >= 3 &&
+      lines[0] === "-----BEGIN CERTIFICATE-----" &&
+      lines[lines.length - 1] === "-----END CERTIFICATE-----" &&
+      value.split("-----BEGIN CERTIFICATE-----").length === 2 &&
+      value.split("-----END CERTIFICATE-----").length === 2 &&
+      !value.includes("PRIVATE KEY") &&
+      /^[A-Za-z0-9+/=\n]+$/.test(lines.slice(1, -1).join("\n")) &&
+      lines.slice(1, -1).join("").length > 0;
+
+    if (!valid) {
+      status.textContent = "The input must contain exactly one complete public CERTIFICATE PEM block.";
+      status.style.color = "var(--bad)";
+      return;
+    }
+
+    const file = new Blob([value + "\n"], {type: "application/x-pem-file"});
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "euryphos-setup-root-public.pem";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status.textContent = "Certificate download created. Verify its fingerprint before importing it.";
+    status.style.color = "var(--good)";
+  });
+})();
+</script>
+</body>
+</html>

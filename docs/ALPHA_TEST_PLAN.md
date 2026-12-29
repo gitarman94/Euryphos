@@ -1,10 +1,10 @@
 # Euryphos P0-A — Single-server / small-fleet Alpha Test Plan
 
-**Status:** Alpha candidate available for controlled testing. This is not a production release or production-readiness approval.
+**Status:** The previous remote-enabled candidate is superseded for browser trust because it requires a VM-side file-transfer path. The terminal-copy helper in Server PR #208 is under exact-source validation; no replacement artifact is available until that run passes. This remains controlled alpha testing, not production authorization.
 
-**Integration order:** Server PR #190 and P0-A PR #192 are merged. Setup remote-workstation PR #207 is merged as Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`. The fresh remote-enabled Setup candidate is source-pinned to `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`; its Git tree is identical to the merged main tree. This is a disposable alpha build, not production authorization.
+**Integration order:** Server PR #190, P0-A PR #192 and remote-workstation PR #207 are merged. PR #208 adds the terminal-copy certificate helper and clarifies the browser-only / SSH boundary; its exact-source validation is pending. The previously published source pin `ee974d57363b49e8ceb43a1b1e42d86c74d84d16` does not include that helper and is not the candidate for the current browser-trust test.
 
-**Candidate source:** Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`; binary source pin `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`.
+**Current candidate source:** Pending PR #208 exact-source validation and replacement artifact publication. The previous product-code baseline is Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`.
 
 ## Intended topology
 
@@ -24,7 +24,7 @@ On merged Server `main`, Setup and the PKI helper support the direct Agent-facin
 
 **One NIC and one IPv4 address are sufficient.** Recommended simple layout: NATS WSS on `SERVER_IP:443`; Master HTTPS Console on the same `SERVER_IP` using another port such as `8443`. Both services cannot bind the same `IP:443`. When Master HTTPS must also use TCP 443, assign a second local IPv4 to the same NIC (or another NIC) and bind each service to its own IP. This is an address/port separation requirement, not a requirement for two physical network adapters.
 
-The workstation Setup UI is a separate temporary HTTPS service. It binds to loopback by default; explicit `--remote` mode binds to one selected VM IPv4 address for access from the administrator's browser workstation. If more than one active IPv4 is present, Setup prompts for a numbered interface selection before opening the listener; `--ipv4 <address>` selects a local address directly for non-interactive startup. This Setup access mode is independent of the NATS Agent-facing WSS listener.
+The workstation Setup UI is a separate temporary HTTPS service. It binds to loopback by default; explicit `--remote` mode binds to one selected VM IPv4 address for access from the administrator's browser workstation. If more than one active IPv4 is present, Setup prompts for a numbered interface selection before opening the listener; `--ipv4 <address>` selects a local address directly for non-interactive startup. A second isolated HTTP listener serves only a static certificate-paste helper; it has no Setup token or API access. The VM terminal prints the public PEM block, which the operator copies into that page to create a local workstation download. The workstation verifies the downloaded DER SHA-256 against the terminal value before trusting the root. No SSH/SCP or VM file transfer is needed for trust bootstrap. This Setup access mode is independent of the NATS Agent-facing WSS listener.
 
 ## Implementation versus qualification
 
@@ -36,9 +36,9 @@ The owner alpha therefore needs to validate both:
 
 The remaining work is real network/host qualification and Agent installer/package acceptance, not adding a second NATS server.
 
-## Exact candidate and CI evidence
+## Previous candidate and CI evidence — superseded for browser-trust testing
 
-Use the remote-enabled Setup candidate from exact-source validation [run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198):
+The prior remote-enabled candidate from exact-source validation [run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) is retained for its test evidence but does not contain the terminal-copy helper. Do not use its artifact for the current no-SSH browser trust test:
 - GitHub Actions artifact: `euryphos-setup-test-candidate`, [artifact ID 17993746966](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993746966), [direct anonymous download](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966).
 - Binary source pin: `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`; the exact tree is merged to Server main as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`.
 - GitHub artifact ZIP SHA-256: `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`; 25,637,360 bytes; expires 2027-03-27.
@@ -52,11 +52,11 @@ The workflow built Setup from a clean checkout of the pinned source, verified th
 
 1. Use one disposable full Debian 13 systemd VM or bare-metal Server with a recoverable snapshot. Do not use production or a host containing an existing/partial Euryphos footprint. The primary full-host profile requires SELinux Enforcing; do not set permissive to obtain a pass.
 2. Use a Linux amd64 administrator workstation for the first test. Windows and macOS Setup binaries have only been cross-compiled.
-3. Use OpenSSH 10.6+ on workstation and Server. Setup requires hybrid KEX `mlkem768x25519-sha256` and composite host signature `ssh-mldsa44-ed25519`; public-key user authentication must use the same composite signature. Debian 13 stable OpenSSH 10.0p1 is too old; follow the documented backports procedure.
+3. For browser-only Setup UI/trust testing, SSH is not required. OpenSSH 10.6+ on workstation and Server is required only when proceeding to target provisioning/management. Setup then requires hybrid KEX `mlkem768x25519-sha256` and composite host signature `ssh-mldsa44-ed25519`; public-key user authentication must use the same composite signature. Debian 13 stable OpenSSH 10.0p1 is too old; follow the documented backports procedure.
 4. The Server needs outbound HTTPS access to Debian package mirrors, GitHub, `proxy.golang.org` and `sum.golang.org`. Keep Go checksum verification enabled and allow the pinned Go toolchain to auto-select.
 5. The operator needs root or non-interactive `sudo -n` on the Server.
 6. Select one local IPv4 address for NATS WSS. Give the Agent-facing DNS name an A record that resolves to the chosen ingress from the Agent network. The NATS server certificate must contain exactly one DNS SAN for that Agent-facing name plus the required loopback and ingress IP SANs.
-7. Prefer NATS WSS on TCP4/443. For a one-IP/one-NIC host, bind Master HTTPS to another port (for example 8443). Open inbound TCP 443 only from the intended Agent networks and permit outbound TCP 443 from those Agents. Keep native NATS TCP 4222 bound to loopback; do not expose it. Allow SSH only from the Setup workstation.
+7. Prefer NATS WSS on TCP4/443. For a one-IP/one-NIC host, bind Master HTTPS to another port (for example 8443). Open inbound TCP 443 only from the intended Agent networks and permit outbound TCP 443 from those Agents. Keep native NATS TCP 4222 bound to loopback; do not expose it. Allow SSH only from the Setup workstation when target provisioning is being tested; it is not needed for browser-only trust/UI testing.
 
 See the [installer operator runbook](INSTALLER_OPERATOR_RUNBOOK.md) for workstation trust, composite SSH, IP/port layout, certificate SAN, firewall, activation and recovery detail.
 
@@ -88,7 +88,7 @@ This checklist is for the owner on disposable hosts, not authorization for this 
 
 | ID / owner | Execute using the unchanged runbook | Required evidence / successor |
 |---|---|---|
-| W1 — workstation owner | §4 and **Owner-workstation profile acceptance**: verify default mode binds loopback only; start `--remote` on the VM, confirm sole-IP auto-selection or numbered multi-interface selection occurs before bind; confirm only the selected IPv4 listens and the TLS SAN matches it; check Host/origin rejection, token-required API access and that served HTML does not expose the token; from the separate browser workstation, verify rejection before exact temporary-root import, acceptance after import, rejection after removal, normal/forced-exit PEM cleanup and a new root after restart. Never bypass certificate warnings. Restrict the remote port to the workstation IP. | OS/browser/binary/source/fingerprint, selected interface/address, listener/port, Host/origin/token checks and trust lifecycle record. |
+| W1 — workstation owner | §4 and **Owner-workstation profile acceptance**: verify default mode binds loopback only; start `--remote` on the VM, confirm sole-IP auto-selection or numbered multi-interface selection occurs before bind; confirm both the static HTTP helper and HTTPS Setup listeners bind only the selected IPv4; copy the public PEM block from the VM terminal into the browser helper, download locally and verify its DER SHA-256 against the terminal value before trust; check helper Host/method/path rejection, lack of Setup token/API, no certificate-text upload, HTTPS Host/origin rejection; verify the 256-bit token appears only in the terminal-printed URL fragment, is absent from the initial HTTP request and Referer, is moved into tab-scoped `sessionStorage`, is removed from the address bar and served HTML, and is sent on API calls only in `X-Euryphos-Setup-Token`; verify missing/wrong-token API rejection and that stopping the Setup process invalidates the token (closing the tab alone does not); verify the browser rejects before import, accepts only after exact-root import, rejects after removal, checks normal/forced-exit PEM cleanup and accepts a new root only after its own verified import. This browser-only W1 test requires no SSH; leave the optional target-connection form collapsed on the Setup browser session page. Never bypass certificate warnings. Restrict both remote ports to the workstation IP. | OS/browser/binary/source, helper/HTTPS ports, fingerprint, selected interface/address, helper/Host/origin/token checks and trust lifecycle record. |
 | W2 — workstation owner | §5.2/owner restart case: interrupt at the documented initial-CRL transaction boundary on the disposable target; restart as same user; reconnect only to same host/port/account/fingerprint; read-only inspection, fresh proof rotation, no bearer persistence or consumed-plan replay. | Redacted operation ID, before/after receipt, restart/reconnect result; keep raw private journal local. W1/W2 acceptance permits S1, not Agents. |
 
 The separate [W2 interruption procedure review draft](W2-REVIEW-DRAFT.md) is **not approved and has not been executed**. It does not change the runbook approval register. The owner and an independent maintainer must approve the exact observer, process identity, synchronization boundary and stop/restart method before W2 begins.

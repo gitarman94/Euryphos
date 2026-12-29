@@ -18,6 +18,7 @@ chmod 0700 "$HOME" "$XDG_CONFIG_HOME"
 
 setup_pid=""
 chrome_attempt=0
+trust_helper_attempt=0
 
 cleanup() {
   if [[ -n "$setup_pid" ]] && kill -0 "$setup_pid" 2>/dev/null; then
@@ -73,9 +74,9 @@ read_setup_identity() {
   local log_file="$1"
   local attempt
   for attempt in $(seq 1 100); do
-    if grep -Fq "Open this complete HTTPS address from the browser workstation:" "$log_file" &&
-       grep -Fq "Temporary Setup root CA SHA-256 fingerprint:" "$log_file" &&
-       grep -Fq "Temporary public Setup root CA certificate file:" "$log_file"; then
+    if grep -Fq "Complete HTTPS Setup address (keep the #access token):" "$log_file" &&
+       grep -Fq "Open this temporary certificate helper on the browser workstation:" "$log_file" &&
+       grep -Fq "Expected root certificate SHA-256 fingerprint:" "$log_file"; then
       break
     fi
     if [[ -n "$setup_pid" ]] && ! kill -0 "$setup_pid" 2>/dev/null; then
@@ -85,9 +86,10 @@ read_setup_identity() {
     sleep 0.1
   done
 
-  SETUP_URL="$(sed -n 's/^Open this complete HTTPS address from the browser workstation: //p' "$log_file" | tail -n 1)"
-  ROOT_FINGERPRINT="$(sed -n 's/^Temporary Setup root CA SHA-256 fingerprint: //p' "$log_file" | tail -n 1)"
-  ROOT_PEM="$(sed -n 's/^Temporary public Setup root CA certificate file: //p' "$log_file" | tail -n 1)"
+  SETUP_URL="$(sed -n 's/^Complete HTTPS Setup address (keep the #access token): //p' "$log_file" | tail -n 1)"
+  TRUST_HELPER_URL="$(sed -n 's/^Open this temporary certificate helper on the browser workstation: //p' "$log_file" | tail -n 1)"
+  ROOT_FINGERPRINT="$(sed -n 's/^Expected root certificate SHA-256 fingerprint: //p' "$log_file" | tail -n 1)"
+  ROOT_PEM="$(find "$tmp_root" -maxdepth 1 -type f -name 'euryphos-setup-https-*.pem' -print -quit)"
 
   [[ "$SETUP_URL" =~ ^https://[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+/#access=[a-f0-9]{64}$ ]] || {
     cat "$log_file" >&2
@@ -99,6 +101,10 @@ read_setup_identity() {
     cat "$log_file" >&2
     fail "Setup bound to $actual_url_host; expected $expected_setup_ipv4"
   }
+  [[ "$TRUST_HELPER_URL" =~ ^http://[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+/$ ]] || fail "Setup did not print a valid HTTP certificate helper URL"
+  helper_url_host="${TRUST_HELPER_URL#http://}"
+  helper_url_host="${helper_url_host%%:*}"
+  [[ "$helper_url_host" == "$expected_setup_ipv4" ]] || fail "certificate helper bound to $helper_url_host; expected $expected_setup_ipv4"
   [[ "$ROOT_FINGERPRINT" =~ ^[a-f0-9]{64}$ ]] || fail "Setup printed an invalid root fingerprint"
   [[ -f "$ROOT_PEM" && ! -L "$ROOT_PEM" ]] || fail "temporary Setup root PEM is missing or is not a regular file"
   [[ "$(stat -c '%a' "$ROOT_PEM")" == "600" ]] || fail "temporary Setup root PEM is not mode 0600"
@@ -152,6 +158,50 @@ stop_setup() {
     fail "Setup did not confirm normal shutdown"
   [[ ! -e "$expected_pem" && ! -L "$expected_pem" ]] ||
     fail "Setup left its temporary public root PEM on disk: $expected_pem"
+}
+
+verify_trust_helper() {
+  local profile="$tmp_root/chrome-trust-helper-profile-$((++trust_helper_attempt))"
+  local download_path="$tmp_root/trust-helper-download-$trust_helper_attempt.pem"
+  mkdir -m 0700 "$profile"
+  "$playwright_python" - "$chrome_bin" "$TRUST_HELPER_URL" "$ROOT_PEM" "$download_path" "$profile" <<'PY'
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+import sys
+
+chrome_path, url, source_path, download_path, profile = sys.argv[1:6]
+source = Path(source_path).read_text(encoding="ascii").strip() + "\n"
+with sync_playwright() as playwright:
+    context = playwright.chromium.launch_persistent_context(
+        user_data_dir=profile,
+        executable_path=chrome_path,
+        headless=True,
+        ignore_https_errors=False,
+        accept_downloads=True,
+        args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--disable-component-update", "--disable-extensions"],
+    )
+    try:
+        page = context.new_page()
+        page.goto(url, wait_until="domcontentloaded", timeout=20000)
+        if page.title() != "Euryphos Setup · Certificate Trust":
+            raise SystemExit("Unexpected certificate helper page title")
+        text = page.locator("body").inner_text()
+        for phrase in ("Paste that block into the box below", "DER SHA-256 fingerprint", "does not install or trust"):
+            if phrase not in text:
+                raise SystemExit(f"Certificate helper missing instruction: {phrase}")
+        if "sessionStorage" in page.content() or "/api/connect" in page.content():
+            raise SystemExit("Certificate helper must not expose Setup session or API code")
+        page.locator("#root-certificate").fill(source)
+        with page.expect_download() as item:
+            page.locator("#download-certificate").click()
+        item.value.save_as(download_path)
+        downloaded = Path(download_path).read_text(encoding="ascii")
+        if downloaded != source:
+            raise SystemExit("Certificate helper download changed the pasted public certificate")
+        print("PASS: browser helper downloads only the pasted public PEM and exposes no Setup credentials or API")
+    finally:
+        context.close()
+PY
 }
 
 browser_load() {
