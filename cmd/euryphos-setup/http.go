@@ -484,7 +484,7 @@ func (a *setupApp) inspectDeployment(w http.ResponseWriter, r *http.Request) {
 // createExistingDeploymentPlan creates a reviewable plan for an existing deployment.
 func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
-		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable; existing-deployment reviews cannot be persisted safely"})
+		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private Setup controller operation journal is unavailable; existing-deployment reviews cannot be persisted safely"})
 		return
 	}
 	var req struct {
@@ -553,7 +553,7 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 	reviewRecord := newExistingReviewOperation(plan)
 	if err := a.journal.upsert(reviewRecord); err != nil {
 		a.setError(err)
-		writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "could not persist the read-only deployment review to the private workstation journal: " + err.Error()})
+		writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "could not persist the read-only deployment review to the private Setup controller journal: " + err.Error()})
 		return
 	}
 	a.appendLog(fmt.Sprintf("Generated and locally recorded read-only %s for deployment %s (%d node(s)); live preflight was captured and execution/approval remain disabled.", plan.OperationLabel, plan.DeploymentID, len(plan.Nodes)))
@@ -912,7 +912,7 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 		_ = a.updateOperation(plan.ID, func(op *setupOperation) error {
 			op.Status = setupOperationNeedsInspection
 			op.RequiresInspection = true
-			op.LastError = "Approval was recorded but the workstation connection changed before execution. Inspect the target before retrying."
+			op.LastError = "Approval was recorded but the Setup controller connection changed before execution. Inspect the target before retrying."
 			return nil
 		})
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "the target or plan changed before approval could be applied; inspect the target and generate a new plan"})
@@ -1063,7 +1063,7 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	a.adminCreated = true
 	a.mu.Unlock()
-	a.appendLog("The first primary server administrator was created through the workstation Setup UI.")
+	a.appendLog("The first primary server administrator was created through the Setup browser UI.")
 	writeSetup(w, http.StatusOK, apiResponse{"status": "admin_created", "username": req.Username})
 }
 

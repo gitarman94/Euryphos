@@ -190,7 +190,7 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 	return state, nil
 }
 
-// controllerSSHSigner creates one ephemeral composite SSH identity for this Setup process.
+// controllerSSHSigner creates the Setup process's ephemeral SSH client identity.
 func (a *setupApp) controllerSSHSigner() (ssh.Signer, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -212,9 +212,7 @@ func (a *setupApp) controllerSSHSigner() (ssh.Signer, error) {
 	return signer, nil
 }
 
-// buildAuthMethods validates the controller's short-lived SSH user certificate
-// before creating its authentication method. The private key never enters the
-// browser request; it is generated and retained by the Setup controller.
+// buildAuthMethods validates the controller's short-lived user certificate.
 func buildAuthMethods(req connectRequest, controllerSigner ssh.Signer) ([]ssh.AuthMethod, io.Closer, error) {
 	switch req.AuthMethod {
 	case "password":

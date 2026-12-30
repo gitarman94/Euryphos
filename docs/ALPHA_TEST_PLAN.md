@@ -105,7 +105,7 @@ The separate [W2 interruption procedure review draft](W2-REVIEW-DRAFT.md) is **n
 ### Stage 1 — Install and qualify the single Server
 
 1. Snapshot the clean target. Confirm there is no prior release, protected configuration/data, Euryphos service or partial install. Stop if clean-target detection is ambiguous.
-2. On the workstation, obtain the remote-enabled candidate from run #52781644693, verify the ZIP digest and internal `SHA256SUMS`, and run `./euryphos-setup-linux-amd64 -h`. Start Setup and keep its terminal open.
+2. On the infrastructure controller, obtain the remote-enabled candidate from run #52781644693, verify the ZIP digest and internal `SHA256SUMS`, and run `./euryphos-setup-linux-amd64 -h`. Start Setup and keep its terminal open.
 3. In remote mode, copy the public PEM block printed in the VM terminal into a workstation-local file. Compare its DER SHA-256 fingerprint with the terminal value before importing only that root into the local browser trust store. No SSH/scp transfer is required for this trust step. Never bypass a browser certificate warning. Remove the temporary trust entry and local PEM file when Setup exits.
 4. Connect to the Server through Setup. Independently verify the SSH host fingerprint and confirm hybrid KEX/composite host signature; reject classical fallback.
 5. Generate and review the single-node plan: one Master, local SQLite and mandatory co-located NATS. Confirm the management IP:port, NATS ingress IP:443, target, account and host-key fingerprint before approving.

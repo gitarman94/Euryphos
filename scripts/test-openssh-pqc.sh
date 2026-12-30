@@ -101,8 +101,7 @@ unset test_password_hash
 "${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/host_key"
 "${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/user_ca"
 "${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/user_key"
-# The daemon trusts only the composite User CA public key. The test client
-# must present a signed short-lived user certificate, not a raw authorized key.
+# The daemon trusts only the generated composite SSH User CA.
 "${ssh_keygen}" -q -s "${work}/user_ca" \
   -I "euryphos-ci-${ssh_user}" -n "${ssh_user}" -V +10m -O clear "${work}/user_key.pub"
 sudo install -o root -g root -m 0644 "${work}/user_ca.pub" "${work}/trusted_user_ca.pub"

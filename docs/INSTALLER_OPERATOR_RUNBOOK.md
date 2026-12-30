@@ -36,7 +36,7 @@ This is a development/qualification source-build workflow, not a signed download
 
 ### Running Setup on a VM with a remote browser
 
-The default command binds Setup to `127.0.0.1` only. Keep that mode when the browser runs on the same machine. When Setup runs on a headless VM or remote workstation and the operator's browser runs elsewhere, start it with explicit remote mode:
+The default command binds Setup to `127.0.0.1` only. Keep that mode when the browser runs on the same machine. When Setup runs on a headless infrastructure controller VM and the operator's browser runs elsewhere, start it with explicit remote mode:
 
 ```bash
 ./euryphos-setup-linux-amd64 --remote
@@ -286,7 +286,7 @@ if certutil -d "sql:$NSS_DB" -L -n "$ROOT_NICK" >/dev/null 2>&1; then
 fi
 ```
 
-Setup attempts to remove the temporary PEM file on every process exit. If filesystem permissions or another OS error prevents removal, Setup prints a visible warning with the exact path; verify that path is absent before considering workstation cleanup complete. The PEM contains only the public root certificate, but it is still temporary trust material and should not be left behind. Browser trust-store entries are separate and are not removed by Setup; verify removal of the exact root entry before considering workstation cleanup complete.
+Setup attempts to remove the temporary PEM file on every process exit. If filesystem permissions or another OS error prevents removal, Setup prints a visible warning with the exact path; verify that path is absent before considering browser-workstation cleanup complete. The PEM contains only the public root certificate, but it is still temporary trust material and should not be left behind. Browser trust-store entries are separate and are not removed by Setup; verify removal of the exact root entry before considering browser-workstation cleanup complete.
 
 ### Owner-workstation profile acceptance — mandatory; not covered by headless CI
 
@@ -402,11 +402,11 @@ The Setup UI's **Optional: Euryphos two-tier private CA** workflow is for deploy
 
 For the Euryphos-managed test path:
 
-1. Run Setup on a trusted administrator workstation separate from the Master.
+1. Run Setup on the infrastructure controller, separate from the Master; access its HTTPS interface from a trusted administrator workstation.
 2. Create the offline root using a passphrase of at least 16 characters. Download the public root certificate and encrypted root-key export.
 3. Back up the encrypted private-key export offline. Keep the passphrase separately. Never copy the offline root private key to the Master.
 4. Generate/retrieve the online intermediate CSR on the Master; download it.
-5. Sign the CSR locally on the trusted Setup workstation with the offline root.
+5. Submit the encrypted offline-root export, passphrase and CSR through the authenticated Setup UI. The Setup controller decrypts the root key in process memory, signs the CSR, and returns the intermediate certificate. Do not persist the unencrypted root key or copy it to the target.
 6. Install the public issuing chain on the Master. The online intermediate signing key remains root-only on the Master; the offline root does not.
 
 Do not proceed until the public root and intermediate chain are backed up and the operator can identify which trust bundle will be supplied to the external Agent.
