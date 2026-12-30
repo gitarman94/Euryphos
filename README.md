@@ -59,7 +59,7 @@ The current unsigned Linux amd64 Setup bundle is published as a public GitHub Ac
 
 - [Direct anonymous download — `euryphos-setup-test-candidate.zip`](https://nightly.link/gitarman94/Euryphos/suites/142751731604/artifacts/18253078246) (no GitHub account required)
 - [Exact-source validation run #52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693) — all jobs passed.
-- Setup source pin: `9ad29e38848713f03b6fca207091f112bfd9dbf5`; the candidate was built from a clean checkout of this exact Server main commit.
+- Setup source pin: `9ad29e38848713f03b6fca207091f112bfd9dbf5`; the candidate was built from a clean checkout of this exact Server source commit.
 - Artifact ID: `18253078246`; 25,638,278 bytes; expires 2027-03-30.
 - ZIP SHA-256: `f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37`.
 - Linux amd64 executable SHA-256: `1b81bda6662586a9b2c810351ed6a38827407611991699b714333a05ebc21e0c`.
@@ -107,7 +107,7 @@ For the disposable Debian 13 VM test, install download prerequisites as root wit
 
 ```bash
 curl -fL "https://nightly.link/gitarman94/Euryphos/suites/142751731604/artifacts/18253078246" -o euryphos-setup-test-candidate.zip
-printf '%s  %s\\n' 'f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37' euryphos-setup-test-candidate.zip | sha256sum --check
+printf '%s  %s\n' 'f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37' euryphos-setup-test-candidate.zip | sha256sum --check
 unzip -q euryphos-setup-test-candidate.zip
 grep -Fq '9ad29e38848713f03b6fca207091f112bfd9dbf5' BUILD-INFO.txt
 sha256sum --check SHA256SUMS
