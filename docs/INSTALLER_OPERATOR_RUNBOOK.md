@@ -220,7 +220,7 @@ EURYPHOS_SETUP_ROOT
 chmod 0600 "$HOME/euryphos-setup-root.pem"
 ```
 
-Use this local file for the browser import and fingerprint check below. Do not import the VM-side path.
+In remote mode, use the workstation-local file for browser import and fingerprint verification; do not import the VM-side path. In loopback mode, use the temporary PEM path printed by Setup.
 
 **Chrome on Linux:** Open `chrome://certificate-manager` and use the local-trust/Authorities area to import the verified workstation-local root CA file in remote mode or the verified local PEM path printed by Setup in loopback mode. Inspect its certificate details and confirm the SHA-256 fingerprint equals the Setup terminal value before adding trust; enable trust only for TLS server authentication. Chrome's local trust decisions apply to TCP connections, which is what this loopback Setup listener uses. On Linux Chromium uses an NSS shared database; if the built-in manager is unavailable, use the NSS procedure below. Since Chromium M146 the default is `$HOME/.local/share/pki/nssdb`; if the older `$HOME/.pki/nssdb` already exists, Chromium continues using that database. See the [Chromium Linux certificate-management instructions](https://chromium.googlesource.com/chromium/src.git/+/dd6626cdd58e0ccd306599507de9a47e5a2573e9/docs/linux/cert_management.md).
 
