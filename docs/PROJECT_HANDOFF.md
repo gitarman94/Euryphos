@@ -1,17 +1,28 @@
 # Euryphos — Project Handoff
 
-## Corrected Setup deployment model — active implementation branch
-
-The owner has clarified that Setup is an infrastructure-hosted deployment controller. The administrator's workstation runs only the browser UI; it is not an SSH client or target. Setup initiates SSH from its infrastructure host to each target machine.
-
-- Implementation is in progress on branch `fix/infrastructure-setup-ssh-certificate`; it is not merged to `main` and the published alpha binary below still contains the incorrect workstation SSH labels/authentication flow. Do not use that old binary for SSH certificate validation.
-- The branch replaces workstation key paths and `SSH_AUTH_SOCK` usage with a composite SSH user-certificate flow. Setup generates an ephemeral composite client keypair on the infrastructure controller and keeps the private key in process memory only. The authenticated UI displays only its public key/fingerprint; the operator obtains a short-lived User CA-signed certificate and submits only that certificate and the User CA public key. Setup validates the CA signature, account principal, bounded validity, extension restrictions and match to its in-memory key before hybrid SSH. Browser fields clear after connection attempts; Setup shutdown drops the in-memory signer.
-- Current alpha still connects to one target. The target must already trust the User CA public key via `TrustedUserCAKeys`; target host keys are still approved individually by out-of-band fingerprint. SSH authentication is certificate-only; password bootstrap is disabled until the separate bounded CA-trust flow is implemented under #171. No component placement or multi-target support is claimed.
-- Fleet trust architecture is defined in [Crypto Transport Profile](CRYPTO_TRANSPORT_PROFILE.md): distinct SSH User CA and SSH Host CA; public trust keys distributed to the appropriate machines; CA private keys remain offline; each server has its own host key; Setup client user certs are short-lived and scoped. Automated trust distribution, rotation and multi-host role orchestration remain under #171.
-
 **Updated:** 2026-12-30  
-**Server source baseline:** `9ad29e38848713f03b6fca207091f112bfd9dbf5`  
-**Reviewed Agent product-code baseline:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`
+**Server main baseline:** `07ec85d07645300012ea868a1ae81b2669b07110`  
+**Reviewed Agent main baseline:** `a5498e440870d3c3e855d3ec470e47c92f06dc66`
+
+## Infrastructure-hosted Setup and certificate-only SSH — merged
+
+Server PR [#209](https://github.com/gitarman94/Euryphos/pull/209) is merged into `main` as `07ec85d07645300012ea868a1ae81b2669b07110`. The administrator's workstation is a browser-only configuration client; it is not an SSH endpoint. Setup runs on an infrastructure controller and originates SSH connections to the selected target server.
+
+- Setup generates a fresh composite ML-DSA-44/Ed25519 SSH client keypair in the controller process. Its private key remains in memory only and is never written to disk or sent to the browser. The authenticated UI displays only the public key and fingerprint.
+- The operator has the offline SSH User CA sign that exact controller public key for the target account, then submits only the short-lived certificate and User CA public key through the authenticated UI. Setup validates composite algorithms, CA signature, account principal, certificate-to-controller-key match, finite validity of no more than 15 minutes, and rejects forwarding/PTY extensions and critical-option overrides.
+- The current single-target alpha is certificate-only. The target must already trust the User CA public key through `TrustedUserCAKeys`; first-use target host identity is approved individually by out-of-band fingerprint. Password SSH authentication is disabled. A bounded CA-trust bootstrap is not implemented.
+- Setup's client private identity is process-scoped; restarting Setup creates a new identity and requires a new short-lived user certificate. The browser workstation does not need an SSH private-key file, SSH agent, SSH client or route to the target SSH port.
+- Multi-target component placement, distributed roles, automated fleet CA distribution/rotation and shared SSH Host CA validation remain under [#171](https://github.com/gitarman94/Euryphos/issues/171). Agents remain SSH-free.
+
+## Current public Setup alpha candidate
+
+- [Direct public download](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate.zip) — no GitHub account required.
+- [Public prerelease page](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-07ec85d07645) and [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate-SHA256SUMS.txt).
+- Source pin: `07ec85d07645300012ea868a1ae81b2669b07110`; public release ZIP SHA-256: `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2`; Linux amd64 executable SHA-256: `a8f45b714d413071aab062ad5448856dfc3f0d9da76f27db647da47e9b9020c8`.
+- [Exact-source Go validation #52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) passed all 41 validation steps, including Chrome trust, OpenSSH 10.6p1 hybrid/composite user-certificate interoperability, and Debian 13/systemd install/Setup-over-SSH/SSH-loss recovery.
+- [NATS/Agent lifecycle #52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574) passed.
+- Hosted CI artifacts: [candidate bundle](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277682654), [Debian 13 first install](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18276788196), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277827938), [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277147575).
+- The candidate is unsigned and intended only for disposable alpha testing. Hosted container CI does not qualify a full-system Debian 13 VM/bare-metal host, SELinux-Enforcing behavior, owner-workstation trust/restart or actual reboot.
 
 ## Browser access to the infrastructure Setup controller — implemented and CI-validated
 
@@ -35,7 +46,7 @@ The owner has clarified that Setup is an infrastructure-hosted deployment contro
 
 ## Delivery order
 
-1. Complete PR #209's controller-originated SSH certificate implementation and publish a replacement alpha. Then use that exact replacement through the actual Setup and single-node installation on a disposable Debian 13 system. Record the first real failure or usability issue before expanding scope. Follow the [Alpha Test Plan](ALPHA_TEST_PLAN.md) and [Installer Operator Runbook](INSTALLER_OPERATOR_RUNBOOK.md).
+1. Use the current public, source-pinned alpha on the infrastructure controller. Complete the actual owner-workstation browser trust/restart check (W1), then run the single-node Master + SQLite + NATS procedure on a disposable full Debian 13/systemd VM or bare-metal host under Server [#22](https://github.com/gitarman94/Euryphos/issues/22). Follow the [Alpha Test Plan](ALPHA_TEST_PLAN.md) and [Installer Operator Runbook](INSTALLER_OPERATOR_RUNBOOK.md).
 2. Complete Server issue [#22](https://github.com/gitarman94/Euryphos/issues/22): full Debian 13/systemd host, SELinux Enforcing, installation, activation/readiness, recovery and actual reboot.
 3. Only after #22, qualify one then five separate Agents under [#53](https://github.com/gitarman94/Euryphos/issues/53).
 

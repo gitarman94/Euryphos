@@ -2,7 +2,7 @@
 
 Euryphos is a self-hosted systems-management platform. The Server maintains device inventory, groups, jobs, results and audit records; separately installed Agents report device state and execute authorized work.
 
-**Status:** active development; not production-ready. The published P0-A alpha candidate predates the controller-originated SSH correction in [PR #209](https://github.com/gitarman94/Euryphos/pull/209) and must not be used for remote installation. A replacement candidate requires exact-head CI and release publication first. Full-system Debian 13/systemd VM or bare-metal installation, separate browser-workstation trust qualification and real external Agent reachability remain unproven.
+**Status:** active development; not production-ready. Server PR [#209](https://github.com/gitarman94/Euryphos/pull/209) is merged into `main` as `07ec85d07645300012ea868a1ae81b2669b07110`. The replacement controller-hosted Setup alpha is publicly published and source-pinned to that commit. Hosted CI validates browser trust, certificate-only controller-to-target SSH, Debian 13 first install, Setup deployment and SSH-loss recovery. Full-system Debian 13 VM/bare-metal installation, owner-workstation trust/restart, SELinux-Enforcing host acceptance, actual reboot and external Agent reachability remain unproven.
 
 ## Supported reference deployment
 
@@ -57,33 +57,31 @@ Use exact-head CI as the branch validation record. Unit tests, CI and container 
 
 The unsigned Linux amd64 Setup bundle is published as a **public GitHub prerelease**:
 
-- [Direct public download — `euryphos-setup-test-candidate.zip`](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip) (no GitHub account required).
-- [Prerelease page](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-8a5edc7f0d55).
-- [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate-SHA256SUMS.txt).
-- [Exact-source validation run #52783804632](https://github.com/gitarman94/Euryphos/actions/runs/52783804632) — all jobs passed.
-- Binary source pin: `8a5edc7f0d553ba5ecc8160054051beeffa8f991`; the build metadata records this exact clean source revision.
-- Release ZIP SHA-256: `47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4`; size 25,387,994 bytes.
-- Linux amd64 executable SHA-256: `0b656d8bb7b2ca52fac75cd2bd1ecb0aee9684e67f59a62c9d03490c387c2f0f`.
+- [Direct public download — `euryphos-setup-test-candidate.zip`](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate.zip) (no GitHub account required).
+- [Prerelease page](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-07ec85d07645).
+- [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate-SHA256SUMS.txt).
+- Exact binary source pin: `07ec85d07645300012ea868a1ae81b2669b07110`; `BUILD-INFO.txt` records the same Go VCS revision and a clean source tree.
+- Public release ZIP SHA-256: `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2`; size 25,266,866 bytes.
+- Linux amd64 executable SHA-256: `a8f45b714d413071aab062ad5448856dfc3f0d9da76f27db647da47e9b9020c8`.
 
-The exact-source run passed Go tests/vet, supply-chain checks, Setup's headless Chrome ML-DSA trust lifecycle for loopback and remote IPv4 (including terminal PEM copy/paste), Linux/macOS/Windows Setup builds, hybrid/composite OpenSSH interoperability, and Debian 13/systemd container first-install/readiness, Setup-over-SSH and injected SSH-loss/read-only recovery. This is an unsigned tagged alpha prerelease, not a production release. Full-system Debian 13 VM/bare-metal qualification, owner-workstation trust/restart and real external Agent reachability remain unproven.
+The exact-source [Go validation run #52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) passed all 41 validation steps. The paired [NATS/Agent lifecycle run #52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574) also passed. Validation covered Go tests/vet, package/release contracts, supply-chain checks, headless Chrome ML-DSA trust for loopback and remote Setup, cross-platform Setup builds, hybrid/composite OpenSSH interoperability, all seven installer-lock images, and Debian 13/systemd container first-install/readiness, actual Setup-over-SSH and injected SSH-loss/read-only recovery.
 
-After downloading, verify the release ZIP digest before extraction:
+This is an unsigned disposable alpha prerelease, not a production release. Hosted Debian 13 tests use disposable systemd containers; they do not qualify a full-system VM/bare-metal host or SELinux-Enforcing host behavior. Owner-workstation trust/restart and actual reboot/recovery remain outstanding.
+
+Verify the public release ZIP digest before extraction:
 
 ```bash
-printf '%s  %s\n' \
-  '47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4' \
-  euryphos-setup-test-candidate.zip | sha256sum --check
-
+printf '%s  %s\\n' '3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2' euryphos-setup-test-candidate.zip | sha256sum --check
 unzip -q euryphos-setup-test-candidate.zip
 cat BUILD-INFO.txt
-grep -Fq '8a5edc7f0d553ba5ecc8160054051beeffa8f991' BUILD-INFO.txt
+grep -Fq '07ec85d07645300012ea868a1ae81b2669b07110' BUILD-INFO.txt
 sha256sum --check SHA256SUMS
 file euryphos-setup-linux-amd64
 chmod u+x euryphos-setup-linux-amd64
 ./euryphos-setup-linux-amd64 -h
 ```
 
-The release ZIP and internal executable checksums are separate checks. Stop if any digest or source pin does not match.
+The public release ZIP checksum and the executable checksum inside `SHA256SUMS` are separate checks. Stop if any digest or source pin does not match.
 
 ### Prepare the Debian 13 target
 
@@ -104,17 +102,17 @@ For a one-NIC/one-IPv4 deployment, bind NATS WSS to `SERVER_IP:443` and Master H
 
 ### Current candidate status
 
-The public alpha bundle listed above predates the infrastructure-controller SSH correction. Its browser UI still labels SSH credentials as workstation-based. Do not use that published binary for a remote installation until the replacement candidate from the active Setup correction PR is published. The browser TLS trust bootstrap remains separate and still uses the workstation-local PEM copy/paste procedure.
+The current published candidate includes the infrastructure-controller SSH correction. Setup runs on the infrastructure controller; the administrator workstation uses only the authenticated browser UI. Setup creates an ephemeral composite ML-DSA-44/Ed25519 SSH client keypair in controller process memory, displays only its public key, and requires a short-lived composite SSH user certificate. The target must already trust the User CA through `TrustedUserCAKeys`; first-use host identity is approved by out-of-band fingerprint. Password SSH authentication is disabled in this alpha. The separate browser TLS trust bootstrap still uses workstation-local public-PEM copy/paste.
 
 ### Quick launch for disposable testing
 
 For the disposable Debian 13 VM test, install download prerequisites as root with `apt-get update && apt-get install -y curl unzip ca-certificates openssl`. Download and verify the public GitHub Release asset:
 
 ```bash
-curl -fL "https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip" -o euryphos-setup-test-candidate.zip
-printf '%s  %s\n' '47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4' euryphos-setup-test-candidate.zip | sha256sum --check
+curl -fL "https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate.zip" -o euryphos-setup-test-candidate.zip
+printf '%s  %s\n' '3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2' euryphos-setup-test-candidate.zip | sha256sum --check
 unzip -q euryphos-setup-test-candidate.zip
-grep -Fq '8a5edc7f0d553ba5ecc8160054051beeffa8f991' BUILD-INFO.txt
+grep -Fq '07ec85d07645300012ea868a1ae81b2669b07110' BUILD-INFO.txt
 sha256sum --check SHA256SUMS
 chmod u+x euryphos-setup-linux-amd64
 ./euryphos-setup-linux-amd64 --remote
@@ -165,7 +163,7 @@ The full procedure, exact trust lifecycle, target preflight, operation recovery 
 
 ### What is and is not qualified
 
-The current candidate's [exact-source CI run #52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693) passed Go tests/vet, supply-chain checks, headless Chrome trust tests for loopback and remote IPv4 Setup (including the printed public PEM), cross-platform Setup builds, OpenSSH hybrid/composite interoperability, Debian 13/systemd container first-install/readiness, Setup-over-SSH and injected SSH-loss/read-only recovery. The remote browser test verifies the selected IPv4 certificate SAN and token-authenticated same-origin access. The CI test does not replace the separate-workstation user retest or full-system VM qualification.
+The current candidate's [exact-source Go validation #52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) passed all 41 validation steps. The paired [NATS/Agent lifecycle run #52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574) also passed. CI covered Go tests/vet, package/release contracts, supply chain, headless Chrome ML-DSA trust, hybrid/composite OpenSSH, and Debian 13/systemd container first-install, actual Setup-over-SSH and injected SSH-loss/read-only recovery. This does not replace owner-workstation or full-system VM qualification.
 
 Those are hosted CI/container results. **No full-system Debian 13 VM or bare-metal installation, owner-workstation trust/restart test, SELinux-Enforcing host acceptance or actual reboot/recovery is claimed.** Server host qualification remains open under [issue #22](https://github.com/gitarman94/Euryphos/issues/22). Separate-host Agent enrollment and external WSS reachability remain blocked until that Server gate passes; see [issue #53](https://github.com/gitarman94/Euryphos/issues/53). This procedure is for a disposable alpha only and is not production approval.
 

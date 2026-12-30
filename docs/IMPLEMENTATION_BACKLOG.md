@@ -1,21 +1,6 @@
 # Euryphos — Pending Work Queue
 
-## 0.1 Setup infrastructure controller and SSH certificate correction
-
-**Next action:** Complete exact-head tests/CI for branch `fix/infrastructure-setup-ssh-certificate`, review the resulting PR, and publish a replacement alpha only after the controller-based SSH path passes.
-
-**Owner-approved architecture:** Setup runs on infrastructure. The administrator's browser is configuration only; no SSH connection, SSH agent or local private-key path is required on that workstation. Setup initiates SSH from the controller to target servers. Authenticate with short-lived composite SSH user certificates. Use distinct SSH User CA and SSH Host CA trust roles; distribute only public CA keys, keep CA private keys offline, and preserve a unique host private key on each server. Agents remain SSH-free.
-
-**Current branch scope:** Setup generates an ephemeral composite SSH client keypair on the controller, displays only its public key/fingerprint, accepts a short-lived User CA-signed certificate and CA public key through the authenticated browser UI, validates both, and clears browser inputs. The target must already trust the User CA public key in `TrustedUserCAKeys`; first-use host keys are still approved by out-of-band fingerprint. This branch does not implement multi-target component placement or automatic fleet CA distribution.
-
-**Required validation:** User certificate accepted only when composite, CA-signed by the supplied trusted User CA, matching the selected account principal and the controller's in-memory ephemeral public key, valid for no more than 15 minutes, and carrying no extension or critical-option permissions. Reject untrusted CA, wrong principal, expiry, excessive lifetime, classical key/signature, wrong cert type, invalid encoding, extensions and critical-option overrides. Run Setup Go tests/vet, build and full exact-head CI including OpenSSH 10.6 interoperability. No host qualification is implied by CI.
-
-**Following task:** Implement the owner-approved multi-host role-placement and automated SSH CA trust distribution/rotation contract under #171, without exposing unsupported topologies in the UI.
-
----
-
-
-**Updated:** 2026-12-30. This file contains active work only; it is not a history or implementation diary.
+**Updated:****Updated:** 2026-12-30. This file contains active work only; it is not a history or implementation diary.
 
 **How to use:** Start with the first actionable item. Open only its linked issue, code and canonical design/test references. Keep this queue ordered by dependency and delivery value.
 
@@ -32,15 +17,17 @@
 
 ## 0. First installer and Server product test — P0-A alpha
 
-**Next action:** Do not use the currently published binary; it predates the infrastructure-controller SSH correction. Complete PR #209, publish a replacement candidate, then use that exact source-pinned binary for the first real disposable Debian 13 install and owner feedback. Follow section 1 below and the [Alpha Test Plan](ALPHA_TEST_PLAN.md).
+**Next action:** Use the current replacement Setup alpha on the infrastructure controller. Complete the owner-workstation browser trust/restart check (W1), then perform the first real single-node installation on a disposable full Debian 13/systemd VM or bare-metal host with Master + local SQLite + mandatory co-located NATS under issue #22. Follow [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md) and [INSTALLER_OPERATOR_RUNBOOK.md](INSTALLER_OPERATOR_RUNBOOK.md).
 
-**Superseded published candidate (provenance only):** The remote-enabled Setup bundle is published as a [public GitHub prerelease](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-8a5edc7f0d55); [direct anonymous download](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip), [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate-SHA256SUMS.txt). Binary source pin `8a5edc7f0d553ba5ecc8160054051beeffa8f991`. Release ZIP SHA-256 `47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4`; Linux amd64 executable SHA-256 `0b656d8bb7b2ca52fac75cd2bd1ecb0aee9684e67f59a62c9d03490c387c2f0f`; ZIP size 25,387,994 bytes. [Exact-source validation #52783804632](https://github.com/gitarman94/Euryphos/actions/runs/52783804632) passed Go tests/vet, terminal PEM/loopback/remote Setup browser tests, cross-platform Setup builds, supply chain, OpenSSH hybrid/composite, Debian 13/systemd first install, Setup-over-SSH and SSH-loss recovery. Retained Debian CI artifacts: [systemd #18254262993](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18254262993), [Setup-over-SSH #18255745115](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18255745115), [SSH-loss recovery #18253478965](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18253478965). This is an unsigned tagged alpha prerelease; CI uses hosted containers and is not full-system VM qualification.
+**Current public candidate:** [Direct public download](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate.zip); [public prerelease](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-07ec85d07645); [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate-SHA256SUMS.txt). Source pin `07ec85d07645300012ea868a1ae81b2669b07110`. Public ZIP SHA-256 `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2` (25,266,866 bytes); Linux amd64 executable SHA-256 `a8f45b714d413071aab062ad5448856dfc3f0d9da76f27db647da47e9b9020c8`. This is an unsigned disposable alpha candidate, not a signed or production-approved release.
 
-**Missing:** Owner workstation trust/restart and full Debian 13/systemd/SELinux-Enforcing host installation, activation, recovery and reboot evidence.
+**Validation evidence:** Exact-source [Go validation #52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) passed all 41 validation steps, including tests/vet, package/release contracts, browser ML-DSA trust, hybrid/composite OpenSSH, supply chain and Debian 13/systemd first-install, real Setup-over-SSH and injected SSH-loss/read-only recovery. Paired [NATS/Agent lifecycle #52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574) passed. Retained artifacts: [candidate](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277682654), [first install](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18276788196), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277827938), and [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277147575). These are hosted CI/container results; they do not replace owner workstation or full-system host acceptance.
 
-**Dependencies/owner:** Owner workstation and disposable full-system Debian 13 VM/bare-metal host with snapshot and console recovery. Do not use production.
+**Missing:** Owner-workstation trust/restart evidence and full-system Debian 13/systemd/SELinux-Enforcing host installation, service activation/readiness, failure rollback, actual reboot and recovery. External Agent WSS reachability remains downstream of #22.
 
-**Acceptance:** Record exact artifact/source, actual install result, first-admin/readiness result, failures and recovery/reboot behavior on Server #22. Container CI does not close #22.
+**Dependencies/owner:** Owner workstation and a disposable full-system Debian 13 VM/bare-metal host with snapshot and console recovery. Do not use production or a host with an existing/partial Euryphos footprint.
+
+**Acceptance:** Record exact release/source/checksums and complete the owner alpha matrix on Server #22. Container CI does not close #22.
 
 **Next:** Fix blockers found in the first real installation. After #22 passes, proceed to one then five separate Agents under #53.
 
@@ -52,7 +39,7 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 
 ## 1.1 Owner-workstation Setup trust and restart/reconnect
 
-**Next action:** Run Setup trust lifecycle on the actual owner Linux amd64 workstation/browser with the exact-main candidate in Task 0 / [Alpha Test Plan](ALPHA_TEST_PLAN.md). For remote mode, copy the root PEM block from the VM terminal into a workstation-local file; this trust bootstrap does not require SSH/scp or remote file transfer.
+**Next action:** Run the trust lifecycle on the actual owner Linux amd64 workstation/browser using the current Task 0 candidate, source-pinned to `07ec85d07645300012ea868a1ae81b2669b07110`. For remote mode, copy the root PEM block from the infrastructure controller terminal into a workstation-local file; this trust bootstrap does not require SSH/scp or remote file transfer.
 
 **Missing:** No owner-workstation record exists. Headless Chromium CI does not prove the real browser/OS trust manager, local PEM cleanup, SSH agent or restart behavior.
 
