@@ -1,5 +1,9 @@
 # Euryphos — Project Handoff
 
+**Updated:** 2026-12-30  
+**Server product-code baseline:** `07ec85d07645300012ea868a1ae81b2669b07110`  
+**Reviewed Agent product-code baseline:** `a5498e440870d3c3e855d3ec470e47c92f06dc66`
+
 
 
 ## P0 blocker — browser-only Setup access and controller-managed node trust (#210)
@@ -9,9 +13,7 @@ Server issue [#210](https://github.com/gitarman94/Euryphos/issues/210) is now th
 The unique Setup URL and its high-entropy fragment token remain the access mechanism. The controller must independently provide browser-trusted HTTPS for the exact URL host; the token is authorization, not TLS server authentication. Do not downgrade to HTTP or bypass browser warnings. If a browser-trusted HTTPS identity cannot be established, Setup must fail closed.
 
 Deployment trust is a separate controller-owned operation over hybrid/composite SSH. A single physical node receives only trust required by its own services. In multi-node layouts, Setup distributes the relevant public trust anchors to every node that must authenticate peer services. Each node generates and retains its own private service and SSH host keys. Deployment service CA, SSH User CA and SSH Host CA remain separate; their private signing keys are never distributed. Agents stay SSH-free. See [#171](https://github.com/gitarman94/Euryphos/issues/171) and the P0 acceptance contract in [#210](https://github.com/gitarman94/Euryphos/issues/210).
-**Updated:** 2026-12-30  
-**Server product-code baseline:** `07ec85d07645300012ea868a1ae81b2669b07110`  
-**Reviewed Agent product-code baseline:** `a5498e440870d3c3e855d3ec470e47c92f06dc66`
+
 
 ## Infrastructure-hosted Setup and certificate-only SSH — merged
 
@@ -37,18 +39,11 @@ Server PR [#209](https://github.com/gitarman94/Euryphos/pull/209) is merged into
 
 ## Rejected browser trust bootstrap — replacement required under #210
 
-Server PR [#207](https://github.com/gitarman94/Euryphos/pull/207) added remote Setup binding and token protections, but its temporary self-signed ML-DSA root still required copying/importing a certificate into the workstation browser trust store. That is not an accepted deployment design and is now blocked by [#210](https://github.com/gitarman94/Euryphos/issues/210).
+Server PR [#207](https://github.com/gitarman94/Euryphos/pull/207) added remote Setup binding and URL-token protections, but the implementation still generated a temporary self-signed ML-DSA root and required copying/importing it into the workstation browser trust store. That is a rejected design and is blocked by [#210](https://github.com/gitarman94/Euryphos/issues/210).
 
-The 256-bit token is retained in the URL fragment, removed from the address bar and stored in tab session storage. Those are useful session protections, but a bearer URL does not authenticate the TLS server. The replacement must use an HTTPS identity already trusted by an ordinary browser for the exact Setup URL host, without installing an Euryphos CA on the workstation. It must preserve TLS 1.3 and the approved hybrid key-establishment profile. No HTTP fallback or certificate-warning bypass is permitted. The infrastructure controller must own the TLS endpoint identity and all node trust distribution; if trusted HTTPS is unavailable, Setup fails closed.
+The 256-bit token is carried in the URL fragment, removed from the address bar and stored in tab session storage. Those are session protections, but a bearer URL does not authenticate the TLS server. The replacement must use an HTTPS identity already trusted by an ordinary browser for the exact Setup URL host, without installing an Euryphos CA on the workstation. Preserve TLS 1.3 and the approved hybrid key-establishment profile. No HTTP fallback or certificate-warning bypass is permitted. The infrastructure controller owns the HTTPS endpoint identity and all node trust distribution; if trusted HTTPS is unavailable, Setup fails closed.
 
-Do not repeat the previous terminal-PEM, workstation trust-store import/removal, or browser restart procedure. CI must be rewritten to assert fresh-browser operation with no trust-store change and to exercise controller-side single-node/multi-node public CA provisioning, certificate reconnect and rollback.
-
-- The first VM attempt exposed that the previous Setup candidate bound to `127.0.0.1` and rejected remote browser clients. Do not use that old candidate for a separate browser workstation.
-- Server PR [#207](https://github.com/gitarman94/Euryphos/pull/207) is merged as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`.
-- Default Setup remains loopback-only. `--remote` selects the only active non-loopback IPv4 automatically or presents a numbered interface/address list and waits for an explicit choice before creating the listener. `--ipv4 VM_IP` selects an active local IPv4 non-interactively and implies remote mode.
-- Remote Setup binds only to the selected IPv4, generates a temporary ML-DSA-44 TLS identity with that address in its IP SAN, validates Host and HTTPS same-origin requests, and requires a 256-bit session token supplied in the URL fragment. The token is removed from the address bar, stored only in browser-tab session storage, and is not embedded in served HTML.
-- Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP. Remote Setup prints the temporary public root PEM in the VM terminal; copy/paste that text into a workstation-local file, compare its DER SHA-256 fingerprint, import only that root for TLS server authentication, then remove the trust entry and local PEM after Setup exits. No SSH/scp or remote file transfer is needed for certificate trust bootstrap.
-- Manual runtime smoke test on a disposable Linux container verified the selected IPv4 listener, TLS certificate IP SAN, token absence from HTML, 401 without token, 200 for a valid same-origin token, 403 for incorrect Origin/Host, and temporary PEM cleanup. This is not the owner's VM or a separate physical workstation test.
+Do not repeat the previous terminal-PEM, workstation trust-store import/removal or browser-restart procedure. CI must be rewritten to assert fresh-browser access with no workstation trust-store change and exercise controller-side single-node/multi-node public CA provisioning, certificate reconnect and rollback.
 
 ## Superseded published alpha candidate — provenance only
 
