@@ -98,12 +98,14 @@ sudo useradd --user-group --create-home --shell /bin/bash "${ssh_user}"
 ssh_user_created=1
 printf '%s:%s\n' "${ssh_user}" "${test_password_hash}" | sudo chpasswd --encrypted
 unset test_password_hash
-sudo install -d -o "${ssh_user}" -g "${ssh_user}" -m 0700 "/home/${ssh_user}/.ssh"
-
 "${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/host_key"
+"${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/user_ca"
 "${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/user_key"
-sudo install -o "${ssh_user}" -g "${ssh_user}" -m 0600 "${work}/user_key.pub" "/home/${ssh_user}/.ssh/authorized_keys"
-sudo -u "${ssh_user}" test -r "/home/${ssh_user}/.ssh/authorized_keys"
+# The daemon trusts only the composite User CA public key. The test client
+# must present a signed short-lived user certificate, not a raw authorized key.
+"${ssh_keygen}" -q -s "${work}/user_ca" \
+  -I "euryphos-ci-${ssh_user}" -n "${ssh_user}" -V +10m -O clear "${work}/user_key.pub"
+sudo install -o root -g root -m 0644 "${work}/user_ca.pub" "${work}/trusted_user_ca.pub"
 # Choose a high, ephemeral TCP port and let sshd bind only to loopback.
 port="$(shuf -i 22000-59000 -n 1)"
 cat > "${work}/sshd_config" <<EOF
@@ -120,7 +122,8 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin yes
 AllowUsers ${ssh_user}
-AuthorizedKeysFile .ssh/authorized_keys
+AuthorizedKeysFile none
+TrustedUserCAKeys ${work}/trusted_user_ca.pub
 StrictModes no
 AllowTcpForwarding no
 AllowAgentForwarding no
@@ -221,6 +224,8 @@ chmod 0600 "${work}/known_hosts" "${work}/user_key"
 export EURY_OPENSSH_PQC_ADDR="127.0.0.1:${port}"
 export EURY_OPENSSH_PQC_USER="${ssh_user}"
 export EURY_OPENSSH_PQC_PRIVATE_KEY="${work}/user_key"
+export EURY_OPENSSH_PQC_USER_CERT="${work}/user_key-cert.pub"
+export EURY_OPENSSH_PQC_USER_CA="${work}/user_ca.pub"
 export EURY_OPENSSH_PQC_KNOWN_HOSTS="${work}/known_hosts"
 
 go test ./cmd/euryphos-setup -run '^TestOpenSSH10PQCInterop$' -count=1 -v
