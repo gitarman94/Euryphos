@@ -69,7 +69,7 @@ func TestMarkTargetDisconnectedOnTimeoutRetainsVerifiedIdentity(t *testing.T) {
 		t.Fatalf("timeout must retain the exact verified target identity: %+v", target.state)
 	}
 	if !closer.closed || target.authCloser != nil {
-		t.Fatal("timeout must close and clear workstation SSH authentication resources")
+		t.Fatal("timeout must close and clear Setup controller SSH authentication resources")
 	}
 }
 
@@ -492,7 +492,7 @@ func TestDialSSHRejectsClassicalPublicKeyAuthentication(t *testing.T) {
 		t.Fatal("classical SSH user-auth signature must be rejected")
 	}
 	if _, err := hybridSSHSigners([]ssh.Signer{classicalUserSigner}); err == nil {
-		t.Fatal("workstation SSH agent filter accepted a classical-only identity")
+		t.Fatal("composite SSH identity filter accepted a classical-only identity")
 	}
 	filtered, err := hybridSSHSigners([]ssh.Signer{classicalUserSigner, allowedUserSigner})
 	if err != nil || len(filtered) != 1 || filtered[0].PublicKey().Type() != ssh.KeyAlgoMLDSA44Ed25519 {
@@ -642,8 +642,11 @@ func TestBuildAuthMethodsAcceptsPQCUserCertificate(t *testing.T) {
 
 func TestBuildAuthMethodsRejectsUntrustedUserCA(t *testing.T) {
 	privateKey, certificate, _ := makeSSHUserCertificateFixture(t, "root", time.Now().Add(time.Hour))
-	_, wrongCA := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
-	wrongSigner, err := ssh.NewSignerFromKey(wrongCA)
+	wrongCAKey, err := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
+	if err != nil {
+		t.Fatalf("generate untrusted CA key: %v", err)
+	}
+	wrongSigner, err := ssh.NewSignerFromKey(wrongCAKey)
 	if err != nil {
 		t.Fatalf("create untrusted CA signer: %v", err)
 	}
