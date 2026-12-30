@@ -101,7 +101,7 @@ func run() error {
 			fmt.Printf("Could not open a browser automatically; open this URL manually: %s\n", setupURL)
 		}
 	}
-	fmt.Printf("Local SSH known-hosts file: %s\n", filepath.Clean(knownHostsPath))
+	fmt.Printf("Setup controller SSH known-hosts file: %s\n", filepath.Clean(knownHostsPath))
 	if runtime.GOOS == "windows" {
 		fmt.Println("Keep this terminal open while using Setup.")
 	}
@@ -172,7 +172,7 @@ func printSetupStartupInstructions(output io.Writer, setupURL, fingerprint, cert
 }
 // newSetupMux constructs all local Setup UI routes. Keeping registration in one
 // testable constructor prevents duplicate Go 1.22+ ServeMux patterns from
-// panicking only when the workstation process starts.
+// panicking only when the Setup controller process starts.
 func newSetupMux(app *setupApp) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", app.page)
@@ -247,7 +247,7 @@ func newSetupMux(app *setupApp) *http.ServeMux {
 	return mux
 }
 
-// serveSetupUI owns the workstation HTTP server lifecycle and always clears
+// serveSetupUI owns the Setup controller HTTPS server lifecycle and always clears
  // pending authentication material and SSH sessions before returning.
 func serveSetupUI(server *http.Server, listener net.Listener, app *setupApp, signals <-chan os.Signal) error {
 	defer app.close()
@@ -622,19 +622,19 @@ func openSetupBrowser(url string) error {
 func localKnownHostsPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("locate workstation home directory: %w", err)
+		return "", fmt.Errorf("locate Setup controller home directory: %w", err)
 	}
 	sshDir := filepath.Join(home, ".ssh")
 	if err := os.MkdirAll(sshDir, 0700); err != nil {
-		return "", fmt.Errorf("create workstation SSH directory: %w", err)
+		return "", fmt.Errorf("create Setup controller SSH directory: %w", err)
 	}
 	path := filepath.Join(sshDir, "known_hosts")
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
-		return "", fmt.Errorf("open workstation known-hosts file: %w", err)
+		return "", fmt.Errorf("open Setup controller known-hosts file: %w", err)
 	}
 	if err := file.Close(); err != nil {
-		return "", fmt.Errorf("close workstation known-hosts file: %w", err)
+		return "", fmt.Errorf("close Setup controller known-hosts file: %w", err)
 	}
 	return path, nil
 }
