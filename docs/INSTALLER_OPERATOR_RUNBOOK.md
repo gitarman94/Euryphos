@@ -179,7 +179,7 @@ Use the actual target account in `-n`; use a short validity period and `-O clear
 
 ## 4. Build and start Setup on the infrastructure controller
 
-For owner alpha testing, download the public GitHub Release asset onto the infrastructure controller host that will execute Setup. The administrator's workstation only opens the browser UI and does not need an SSH client, SSH private key file, SSH agent or network route to the target SSH port. Do not use an earlier Actions artifact or a moving-branch binary.
+**BLOCKED pending PR #209:** The only published GitHub Release asset predates the infrastructure-controller SSH correction and must not be used for installation or SSH certificate testing. After PR #209 passes exact-head CI and a replacement release is published, download that replacement onto the infrastructure controller host that will execute Setup. The administrator's workstation only opens the browser UI and does not need an SSH client, SSH private key file, SSH agent or network route to the target SSH port. Do not use an earlier Actions artifact or a moving-branch binary.
 
 After downloading and extracting the artifact:
 

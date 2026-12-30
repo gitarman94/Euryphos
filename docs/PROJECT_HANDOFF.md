@@ -22,9 +22,9 @@ The owner has clarified that Setup is an infrastructure-hosted deployment contro
 - Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP. Remote Setup prints the temporary public root PEM in the VM terminal; copy/paste that text into a workstation-local file, compare its DER SHA-256 fingerprint, import only that root for TLS server authentication, then remove the trust entry and local PEM after Setup exits. No SSH/scp or remote file transfer is needed for certificate trust bootstrap.
 - Manual runtime smoke test on a disposable Linux container verified the selected IPv4 listener, TLS certificate IP SAN, token absence from HTML, 401 without token, 200 for a valid same-origin token, 403 for incorrect Origin/Host, and temporary PEM cleanup. This is not the owner's VM or a separate physical workstation test.
 
-## Current install-test candidate
+## Superseded published alpha candidate — provenance only
 
-- [Direct public Setup download](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip) — [public prerelease page](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-8a5edc7f0d55); no GitHub account required.
+- [Superseded direct public Setup download — do not use for SSH testing](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip) — [public prerelease page](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-8a5edc7f0d55); no GitHub account required.
 - [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate-SHA256SUMS.txt).
 - [Exact-source validation run #52783804632](https://github.com/gitarman94/Euryphos/actions/runs/52783804632) — **all jobs passed**, including Go tests/vet, supply-chain, Setup browser trust for loopback and remote IPv4 (including terminal PEM copy/paste), cross-platform Setup builds, hybrid/composite OpenSSH interoperability, Debian 13/systemd first-install/readiness, Setup-over-SSH and injected SSH-loss/read-only recovery.
 - Candidate binary source pin: `8a5edc7f0d553ba5ecc8160054051beeffa8f991`; build metadata records this exact VCS revision and a clean source tree.
@@ -35,7 +35,7 @@ The owner has clarified that Setup is an infrastructure-hosted deployment contro
 
 ## Delivery order
 
-1. Get the current candidate through the actual Setup and single-node installation on a disposable Debian 13 system. Record the first real failure or usability issue and fix it before expanding scope. Follow the [Alpha Test Plan](ALPHA_TEST_PLAN.md) and [Installer Operator Runbook](INSTALLER_OPERATOR_RUNBOOK.md).
+1. Complete PR #209's controller-originated SSH certificate implementation and publish a replacement alpha. Then use that exact replacement through the actual Setup and single-node installation on a disposable Debian 13 system. Record the first real failure or usability issue before expanding scope. Follow the [Alpha Test Plan](ALPHA_TEST_PLAN.md) and [Installer Operator Runbook](INSTALLER_OPERATOR_RUNBOOK.md).
 2. Complete Server issue [#22](https://github.com/gitarman94/Euryphos/issues/22): full Debian 13/systemd host, SELinux Enforcing, installation, activation/readiness, recovery and actual reboot.
 3. Only after #22, qualify one then five separate Agents under [#53](https://github.com/gitarman94/Euryphos/issues/53).
 
