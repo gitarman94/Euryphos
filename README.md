@@ -71,7 +71,7 @@ This is an unsigned disposable alpha prerelease, not a production release. Hoste
 Verify the public release ZIP digest before extraction:
 
 ```bash
-printf '%s  %s\\n' '3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2' euryphos-setup-test-candidate.zip | sha256sum --check
+printf '%s  %s\n' '3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2' euryphos-setup-test-candidate.zip | sha256sum --check
 unzip -q euryphos-setup-test-candidate.zip
 cat BUILD-INFO.txt
 grep -Fq '07ec85d07645300012ea868a1ae81b2669b07110' BUILD-INFO.txt
