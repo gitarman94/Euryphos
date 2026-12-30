@@ -375,7 +375,7 @@ async function connectTarget(){
    targetState=result.data.target;connected();
   }
  }catch(e){showConnectError(e.message)}
- finally{button.disabled=false}
+ finally{clearCredentials();button.disabled=false}
 }
 async function trustHost(fingerprint){
  try{const r=await api("/api/trust-host-key",{fingerprint});targetState=r.data.target;connected()}
