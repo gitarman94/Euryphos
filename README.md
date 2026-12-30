@@ -104,61 +104,17 @@ For a one-NIC/one-IPv4 deployment, bind NATS WSS to `SERVER_IP:443` and Master H
 
 The published candidate runs Setup on the infrastructure controller and keeps its SSH private key there, but its browser TLS workflow is rejected: it generates a temporary self-signed root and asks the operator to install it on the workstation. Its target also must already trust the SSH User CA. Do not use this candidate remotely. The corrected design must keep the workstation browser-only, retain the unique URL/session token, provide browser-trusted HTTPS without workstation trust changes, and provision public node trust from the controller. See [#210](https://github.com/gitarman94/Euryphos/issues/210).
 
-### Quick launch for disposable testing
+### Quick launch — blocked pending #210
 
-For the disposable Debian 13 VM test, install download prerequisites as root with `apt-get update && apt-get install -y curl unzip ca-certificates openssl`. Download and verify the public GitHub Release asset:
+Do not download or execute the published Setup alpha for remote owner testing. It contains the rejected workstation-root import path and lacks controller-managed SSH User CA trust bootstrap. The release remains online as a provenance artifact only. A corrected source-pinned candidate and exact checksums will be published only after [#210](https://github.com/gitarman94/Euryphos/issues/210) passes implementation and validation.
 
-```bash
-curl -fL "https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate.zip" -o euryphos-setup-test-candidate.zip
-printf '%s  %s\n' '3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2' euryphos-setup-test-candidate.zip | sha256sum --check
-unzip -q euryphos-setup-test-candidate.zip
-grep -Fq '07ec85d07645300012ea868a1ae81b2669b07110' BUILD-INFO.txt
-sha256sum --check SHA256SUMS
-chmod u+x euryphos-setup-linux-amd64
-./euryphos-setup-linux-amd64 --remote
-```
+### Run Setup and install the single-node profile — blocked
 
-Run Setup on the infrastructure controller as its dedicated, unprivileged OS account. Keep the terminal open. Restrict the selected TCP port in the VM/network firewall to the browser workstation's source IP.
+No remote Setup command is authorized with the currently published binary. Do not run it with `--remote`, `--ipv4` or another listener option. Do not save/import any Euryphos certificate on the browser workstation and do not bypass browser TLS warnings.
 
-### Run Setup and install the single-node profile
+The corrected instructions will be published after #210 verifies (1) ordinary browser access to the unique Setup URL over browser-trusted HTTPS without workstation trust changes, and (2) controller-originated provisioning of the public trust anchors needed by the selected infrastructure-node topology. A one-node installation must not create unnecessary inter-node trust. Multiple nodes must receive only the public anchors needed to authenticate peers; private keys remain on their owning nodes.
 
-Run Setup on the infrastructure controller as its normal dedicated user, **not with sudo**:
-
-```bash
-./euryphos-setup-linux-amd64
-```
-
-For a remote VM with exactly one active IPv4 address, `--remote` selects it automatically. When multiple addresses exist, Setup displays a numbered list and requires a selection before it starts. For a non-interactive start, use `--ipv4 VM_IP` instead.
-
-Keep the terminal open. By default, Setup binds only to IPv4 loopback and prints the HTTPS URL, temporary root CA fingerprint and local PEM path. In remote mode it also prints the public PEM block for workstation copy/paste.
-
-When Setup runs on an infrastructure VM and the administrator's browser is on another computer, explicitly enable remote browser access:
-
-```bash
-./euryphos-setup-linux-amd64 --remote
-```
-
-Setup uses the only active non-loopback IPv4 address automatically. If more than one is available, it lists the interfaces and asks you to choose by number before starting the listener. It binds only the selected address. To select an address directly without relying on interactive terminal input/output, use `--ipv4`:
-
-```bash
-./euryphos-setup-linux-amd64 --ipv4 192.168.1.50
-```
-
-The `--ipv4` switch implies remote mode and chooses an available TCP port. It accepts only a numeric IPv4 address assigned to an active interface on this VM. Do not combine it with `--listen`. The equivalent explicit remote form is `--remote --listen 192.168.1.50:0`. Replace the example address with the VM's actual IPv4 address. Wildcard binds are rejected.
-
-**STOP: the published candidate cannot be used for this remote workflow.** Its temporary self-signed Setup root must not be copied to, imported on, or trusted by the browser workstation. The unique URL token authorizes the session but does not authenticate the TLS server. Do not use HTTP or bypass certificate warnings. Remote Setup is blocked until [#210](https://github.com/gitarman94/Euryphos/issues/210) provides browser-trusted HTTPS for the exact URL host and controller-managed node trust bootstrap.
-
-The corrected workflow must leave the browser workstation without Euryphos CA certificates, PEM files, SSH keys or trust-store changes. The infrastructure controller owns TLS endpoint identity, SSH sessions and infrastructure trust provisioning. For a single host, install only the trust needed by its local services. If multiple infrastructure nodes are selected in a future supported topology, Setup installs the appropriate public trust anchors on every node that must authenticate peer services; each node retains its own private keys.
-
-4. Run the target preflight and resolve any issue before proceeding. Select **Basic · single-node Master + SQLite + required NATS**. Enter the explicit Master HTTPS management IPv4 and port; do not use a wildcard bind.
-5. Review the generated plan, including target identity, pinned source, installer digest, network bindings and actions. Approve only the plan you verified.
-6. Let Setup transfer and run the pinned installer over the verified SSH connection. This base installation is not yet Ready.
-7. Complete the required NATS configuration and activation by confirming its exact certificate fingerprint. Then activate the Master NATS mTLS client using the displayed certificate fingerprints. Wait for Setup to verify Master/NATS readiness before creating the first administrator.
-8. Verify the resulting listener layout: Agent-facing NATS WSS on the selected ingress IPv4 TCP 443, Master HTTPS on its configured management address/port, and native Master-to-NATS TLS on loopback TCP 4222 only.
-
-If Setup reports an interrupted or uncertain operation, do not rerun the installation or approve a replacement plan. Restart the same Setup application on the infrastructure controller as the same controller OS user and use **Recent Setup operations → Inspect first-install outcome** against the original host, account and verified SSH fingerprint. Stop if the result is partial or uncertain; preserve the host and journals for inspection.
-
-The full procedure, exact trust lifecycle, target preflight, operation recovery and required host evidence are in the [P0-A Alpha Test Plan](docs/ALPHA_TEST_PLAN.md) and [Installer Operator Runbook](docs/INSTALLER_OPERATOR_RUNBOOK.md).
+Until then, continue only with source review or non-mutating development work. Do not proceed to the Debian 13 host-installation gate #22.
 
 ### What is and is not qualified
 
