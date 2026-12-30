@@ -125,6 +125,13 @@ actual = hashlib.sha256(der).hexdigest()
 if actual != expected:
     raise SystemExit(f"Setup root SHA-256 mismatch: printed={expected} file={actual}")
 PY
+  if [[ "$expected_setup_ipv4" != "127.0.0.1" ]]; then
+    local printed_root="$tmp_root/printed-remote-setup-root.pem"
+    sed -n '/^-----BEGIN CERTIFICATE-----$/,/^-----END CERTIFICATE-----$/p' "$log_file" > "$printed_root"
+    cmp -s "$printed_root" "$ROOT_PEM" || fail "remote Setup did not print the exact public root PEM"
+    grep -Fq "SSH/file transfer is not required." "$log_file" || fail "remote Setup did not explain the terminal copy/paste trust path"
+    grep -Fq "Never bypass browser certificate warnings." "$log_file" || fail "remote Setup did not warn against bypassing browser certificate warnings"
+  fi
 }
 
 start_setup() {

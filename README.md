@@ -121,7 +121,7 @@ Run Setup as the normal administrator workstation user, **not with sudo**:
 
 For a remote VM with exactly one active IPv4 address, `--remote` selects it automatically. When multiple addresses exist, Setup displays a numbered list and requires a selection before it starts. For a non-interactive start, use `--ipv4 VM_IP` instead.
 
-Keep the terminal open. By default, Setup binds only to IPv4 loopback and prints the temporary HTTPS URL, the temporary Setup root CA's SHA-256 fingerprint and its public PEM path.
+Keep the terminal open. By default, Setup binds only to IPv4 loopback and prints the HTTPS URL, temporary root CA fingerprint and local PEM path. In remote mode it also prints the public PEM block for workstation copy/paste.
 
 When Setup runs on a VM or remote Linux workstation and the browser is on another computer, explicitly enable remote browser access:
 
@@ -137,7 +137,7 @@ Setup uses the only active non-loopback IPv4 address automatically. If more than
 
 The `--ipv4` switch implies remote mode and chooses an available TCP port. It accepts only a numeric IPv4 address assigned to an active interface on this VM. Do not combine it with `--listen`. The equivalent explicit remote form is `--remote --listen 192.168.1.50:0`. Replace the example address with the VM's actual IPv4 address. Wildcard binds are rejected.
 
-The temporary root PEM exists on the machine running Setup. Copy it to the browser workstation over verified SSH, compare its SHA-256 fingerprint with the value printed by Setup, then import only that temporary public root CA into the browser's TLS server trust store. Never bypass a certificate warning. Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP. After stopping Setup, remove the trust entry and verify the temporary PEM was deleted.
+In remote mode, Setup prints the temporary public root CA PEM block in the VM terminal. Copy the text into a local PEM file on the browser workstation; this trust bootstrap does not require SSH, scp or remote file transfer. Compare its DER SHA-256 fingerprint with the terminal value, then import only that root CA for TLS server authentication. Never bypass a browser certificate warning. Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP. After Setup exits, remove the trust entry and delete the local pasted PEM file; Setup removes its VM-side temporary PEM.
 
 1. Open the printed URL in a supported workstation browser. Verify the root CA fingerprint exactly as printed before importing that temporary public root for TLS server authentication. Never bypass a browser certificate warning or trust a certificate with a different fingerprint.
 2. Follow the browser-specific trust and cleanup instructions in [Installer Operator Runbook §4](docs/INSTALLER_OPERATOR_RUNBOOK.md#4-build-and-start-setup-on-the-workstation). Remove the temporary root from the browser trust store after Setup exits.

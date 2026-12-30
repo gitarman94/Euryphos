@@ -95,17 +95,7 @@ func run() error {
 	}
 
 	setupURL := "https://" + listener.Addr().String() + "/#access=" + app.token
-	fmt.Println("Euryphos Setup is running.")
-	fmt.Printf("Open this complete HTTPS address from the browser workstation: %s\n", setupURL)
-	fmt.Printf("Temporary Setup root CA SHA-256 fingerprint: %s\n", setupFingerprint)
-	fmt.Printf("Temporary public Setup root CA certificate file: %s\n", certificateFile)
-	fmt.Println("Copy the public root certificate to the browser workstation and import it only after comparing its SHA-256 fingerprint with this value. Remove that trust entry when Setup exits. Never bypass a certificate warning.")
-	if *remote {
-		fmt.Printf("Remote mode is enabled on IPv4 address %s only. Restrict TCP %d in the VM/network firewall to the administrator workstation; anyone with the complete access URL can control this Setup session.\n", host, listener.Addr().(*net.TCPAddr).Port)
-		fmt.Println("The access token is carried in the URL fragment, is not sent in HTTP requests or referrers, and is retained only in this browser tab's session storage.")
-	} else {
-		fmt.Println("The Setup UI is bound to IPv4 loopback only. The remote Debian server is managed through SSH.")
-	}
+	printSetupStartupInstructions(os.Stdout, setupURL, setupFingerprint, certificateFile, host, listener.Addr().(*net.TCPAddr).Port, *remote, setupRootCertificatePEM)
 	if !*remote && !*noBrowser {
 		if err := openSetupBrowser(setupURL); err != nil {
 			fmt.Printf("Could not open a browser automatically; open this URL manually: %s\n", setupURL)
@@ -124,6 +114,25 @@ func run() error {
 	}
 	fmt.Println("Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared.")
 	return nil
+}
+
+func printSetupStartupInstructions(output io.Writer, setupURL, fingerprint, certificateFile, host string, port int, remote bool, rootPEM []byte) {
+	fmt.Fprintln(output, "Euryphos Setup is running.")
+	fmt.Fprintf(output, "Open this complete HTTPS address from the browser workstation: %s\\n", setupURL)
+	fmt.Fprintf(output, "Temporary Setup root CA SHA-256 fingerprint: %s\\n", fingerprint)
+	fmt.Fprintf(output, "Temporary public Setup root CA certificate file: %s\\n", certificateFile)
+	if remote {
+		fmt.Fprintf(output, "Remote listener: %s:%d only. Restrict this TCP port to the administrator workstation's source IP.\\n", host, port)
+		fmt.Fprintln(output, "Copy the PEM block below into a local file on the browser workstation. Verify its DER SHA-256 fingerprint before importing only this root CA for TLS server authentication. SSH/file transfer is not required.")
+		fmt.Fprintln(output, "Never bypass browser certificate warnings. Remove this temporary CA trust when Setup exits.")
+		fmt.Fprintln(output, "Public root CA PEM:")
+		fmt.Fprint(output, string(rootPEM))
+		fmt.Fprintln(output, "The complete URL grants control of this Setup session; its access token remains in the URL fragment and this browser tab's session storage.")
+	} else {
+		fmt.Fprintln(output, "The Setup UI is bound to IPv4 loopback only. The remote target is managed separately through SSH.")
+		fmt.Fprintln(output, "Import only the temporary root CA from the path above after verifying its DER SHA-256 fingerprint. Never bypass a browser certificate warning.")
+	}
+	fmt.Fprintln(output, "Keep this terminal open while using Setup.")
 }
 
 // newSetupMux constructs all local Setup UI routes. Keeping registration in one
