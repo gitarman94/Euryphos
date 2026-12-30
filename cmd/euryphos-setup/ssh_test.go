@@ -709,25 +709,24 @@ func TestBuildAuthMethodsRejectsCertificateForDifferentControllerKey(t *testing.
 	}
 }
 
-func TestBuildAuthMethodsRejectsClassicalUserKey(t *testing.T) {
+func TestBuildAuthMethodsRejectsClassicalControllerKey(t *testing.T) {
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		t.Fatalf("generate classical user key: %v", err)
+		t.Fatalf("generate classical controller key: %v", err)
 	}
-	classicalBlock, err := ssh.MarshalPrivateKey(privateKey, "euryphos-test")
+	classicalSigner, err := ssh.NewSignerFromKey(privateKey)
 	if err != nil {
-		t.Fatalf("marshal classical user key: %v", err)
+		t.Fatalf("create classical controller signer: %v", err)
 	}
 	_, certificate, caKey := makeSSHUserCertificateFixture(t, "root", uint64(time.Now().Add(time.Hour).Unix()))
 	_, _, err = buildAuthMethods(connectRequest{
 		AuthMethod: "ssh_certificate",
 		Username: "root",
-		PrivateKey: string(pem.EncodeToMemory(classicalBlock)),
 		UserCertificate: certificate,
 		UserCAKey: caKey,
-	})
-	if err == nil || !strings.Contains(err.Error(), "classical or non-composite") {
-		t.Fatalf("classical private key was not rejected: %v", err)
+	}, classicalSigner)
+	if err == nil || !strings.Contains(err.Error(), "Setup controller identity must use") {
+		t.Fatalf("classical controller key was not rejected: %v", err)
 	}
 }
 
