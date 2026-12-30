@@ -60,14 +60,14 @@ The workflow built Setup from a clean checkout of the pinned source, verified th
 ## Alpha prerequisites
 
 1. Use one disposable full Debian 13 systemd VM or bare-metal Server with a recoverable snapshot. Do not use production or a host containing an existing/partial Euryphos footprint. The primary full-host profile requires SELinux Enforcing; do not set permissive to obtain a pass.
-2. Use a Linux amd64 administrator workstation for the first test. Windows and macOS Setup binaries have only been cross-compiled.
-3. Use OpenSSH 10.6+ on workstation and Server. Setup requires hybrid KEX `mlkem768x25519-sha256` and composite host signature `ssh-mldsa44-ed25519`; public-key user authentication must use the same composite signature. Debian 13 stable OpenSSH 10.0p1 is too old; follow the documented backports procedure.
+2. Run Setup on a Linux amd64 infrastructure controller host for the first test. Open its HTTPS UI from the separate administrator browser workstation. Windows and macOS Setup binaries have only been cross-compiled.
+3. Use OpenSSH 10.6+ on the Setup infrastructure controller and target Server. Setup requires hybrid KEX `mlkem768x25519-sha256` and composite host signature `ssh-mldsa44-ed25519`; public-key user authentication must use the same composite signature. Debian 13 stable OpenSSH 10.0p1 is too old; follow the documented backports procedure.
 4. The Server needs outbound HTTPS access to Debian package mirrors, GitHub, `proxy.golang.org` and `sum.golang.org`. Keep Go checksum verification enabled and allow the pinned Go toolchain to auto-select.
-5. The operator needs root or non-interactive `sudo -n` on the Server.
+5. The configured SSH account needs root or non-interactive `sudo -n` on the target Server.
 6. Select one local IPv4 address for NATS WSS. Give the Agent-facing DNS name an A record that resolves to the chosen ingress from the Agent network. The NATS server certificate must contain exactly one DNS SAN for that Agent-facing name plus the required loopback and ingress IP SANs.
-7. Prefer NATS WSS on TCP4/443. For a one-IP/one-NIC host, bind Master HTTPS to another port (for example 8443). Open inbound TCP 443 only from the intended Agent networks and permit outbound TCP 443 from those Agents. Keep native NATS TCP 4222 bound to loopback; do not expose it. Allow SSH only from the Setup workstation.
+7. Prefer NATS WSS on TCP4/443. For a one-IP/one-NIC host, bind Master HTTPS to another port (for example 8443). Open inbound TCP 443 only from the intended Agent networks and permit outbound TCP 443 from those Agents. Keep native NATS TCP 4222 bound to loopback; do not expose it. Allow SSH only from the Setup infrastructure controller.
 
-See the [installer operator runbook](INSTALLER_OPERATOR_RUNBOOK.md) for workstation trust, composite SSH, IP/port layout, certificate SAN, firewall, activation and recovery detail.
+See the [installer operator runbook](INSTALLER_OPERATOR_RUNBOOK.md) for browser-workstation HTTPS trust and controller-to-target composite SSH, IP/port layout, certificate SAN, firewall, activation and recovery detail.
 
 ## Alpha execution sequence
 
