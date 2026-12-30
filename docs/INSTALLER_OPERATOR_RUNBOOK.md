@@ -163,11 +163,19 @@ Confirm the effective output includes the ML-DSA host-key path, KEX `mlkem768x25
 sudo systemctl reload ssh
 ```
 
-Setup uses a controller-owned SSH client identity. The preferred authentication is a short-lived SSH user certificate for the target account, signed by the deployment's trusted composite ML-DSA-44/Ed25519 SSH User CA. The controller presents its private key, signed user certificate and User CA public key through the verified Setup HTTPS page. Setup validates the composite key types, CA signature, account principal, validity window and key/certificate match before connecting. The target sshd must already trust that same User CA public key through `TrustedUserCAKeys`; the CA private key stays offline and is never entered into Setup.
+Setup generates a fresh composite ML-DSA-44/Ed25519 SSH client keypair on the infrastructure controller for each Setup process. The private key remains in the controller process memory, is not written to disk, and is never sent to the browser. The authenticated UI displays only the public key and its SHA-256 fingerprint. Copy that exact public key to the offline SSH User CA signing environment and issue a short-lived user certificate for the target account. Paste the signed certificate and the User CA public key into Setup. Setup validates the composite subject/CA algorithms, CA signature, account principal, finite validity window and certificate-to-controller-key match before connecting. Restarting Setup creates a new keypair and invalidates the prior session's certificate.
 
-For the current single-target alpha, provision the public User CA key to the target before using certificate authentication. The target's own composite host key remains unique and its fingerprint must be verified out-of-band on first connection. Do not copy a server host private key between machines. Shared CA trust and automated distribution/rotation across a fleet are part of the distributed deployment work under #171, not yet implemented.
+For the current single-target alpha, provision the User CA public key to the target before using certificate authentication. The target sshd must trust that key through `TrustedUserCAKeys`. The target's own composite host key remains unique and its fingerprint must be verified out-of-band on first connection. Do not copy a server host private key between machines. Shared CA trust and automated distribution/rotation across a fleet are part of the distributed deployment work under #171, not yet implemented.
 
-Password authentication remains available only as a temporary bootstrap path inside the already-established hybrid SSH session with a verified composite host signature. It is not the preferred steady-state credential. Never enable classical KEX or signatures or weaken sshd policy to make an old client work.
+Example offline issuance on the SSH User CA system, after securely copying the controller's public key into `euryphos-controller.pub`:
+
+```bash
+ssh-keygen -s /secure/offline/ssh-user-ca \
+  -I "euryphos-setup-$(date -u +%Y%m%dT%H%M%SZ)" \
+  -n root -V +10m -O clear euryphos-controller.pub
+```
+
+Use the actual target account in `-n`; use a short validity period and `-O clear` so the certificate grants no agent/port/X11 forwarding or interactive-PTY extensions. Keep the CA private key offline. Transfer only the signed `euryphos-controller-cert.pub` and CA public key back into the authenticated Setup browser UI. Password authentication remains available only as a temporary bootstrap path inside the already-established hybrid SSH session with a verified composite host signature. Never enable classical KEX or signatures or weaken sshd policy to make an old client work.
 
 ## 4. Build and start Setup on the infrastructure controller
 
@@ -303,7 +311,7 @@ The Go `crypto/mldsa` package is part of the pinned Go 1.27.5 toolchain. Go docu
 In the Setup browser UI:
 
 1. Enter the target hostname/IP, SSH port (normally 22), and administrator account. Setup on the infrastructure controller opens the SSH connection to that target.
-2. Select **Short-lived SSH user certificate (PQC)** and provide the controller's composite private key, its signed OpenSSH user certificate, and the trusted SSH User CA public key. The certificate principal must match the administrator account. Setup validates the certificate before attempting SSH. The target sshd must already trust that User CA public key. The private key, certificate and public key are submitted to the controller over the verified Setup HTTPS session; they are not read from the browser workstation's filesystem or SSH agent. Setup clears the browser credential inputs after the connection attempt.
+2. Select **Short-lived SSH user certificate (PQC)**. Copy the public key displayed by Setup to the offline SSH User CA, obtain a short-lived signed user certificate for the selected account, then paste the certificate and User CA public key into the UI. Setup generates and retains the matching private key on the controller; no private key enters the browser. The target sshd must already trust that User CA public key. Setup clears the certificate and CA-key input fields after the connection attempt.
 3. For the first connection, compare the target's composite SSH host-key fingerprint with the value confirmed at the target console or another trusted channel. Trust it only when it matches. A changed host key is rejected; do not bypass that check. The current alpha pins each host key; shared SSH Host CA trust is a fleet-deployment enhancement under #171.
 4. Inspect the target preflight. Resolve any OS, resource, package-mirror, GitHub/TCP443, sudo, systemd or management-port issue before continuing.
 5. Select **Basic · single-node Master + SQLite + required NATS**. Enter the explicit Master HTTPS management IPv4:port. Use the selected management IP; do not use a wildcard address. Confirm the same IP:port is not assigned to NATS WSS.
