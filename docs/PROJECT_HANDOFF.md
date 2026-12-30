@@ -1,8 +1,8 @@
 # Euryphos — Project Handoff
 
 **Updated:** 2026-12-30  
-**Server main baseline:** `07ec85d07645300012ea868a1ae81b2669b07110`  
-**Reviewed Agent main baseline:** `a5498e440870d3c3e855d3ec470e47c92f06dc66`
+**Server product-code baseline:** `07ec85d07645300012ea868a1ae81b2669b07110`  
+**Reviewed Agent product-code baseline:** `a5498e440870d3c3e855d3ec470e47c92f06dc66`
 
 ## Infrastructure-hosted Setup and certificate-only SSH — merged
 
