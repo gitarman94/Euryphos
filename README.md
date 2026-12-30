@@ -57,25 +57,25 @@ Use exact-head CI as the branch validation record. Unit tests, CI and container 
 
 The current unsigned Linux amd64 Setup bundle is published as a public GitHub Actions artifact:
 
-- [Direct anonymous download — `euryphos-setup-test-candidate.zip`](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966) (no GitHub account required)
-- [Exact-source validation run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) — passed.
-- Setup source pin: `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`; PR #207 was merged to `main` as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09` with an identical Git tree.
-- Artifact ID: `17993746966`; 25,637,360 bytes; expires 2027-03-27.
-- ZIP SHA-256: `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`.
-- Linux amd64 executable SHA-256: `d0fc33d5fa2ad349b3ba424c3627b63ce8ed838f7eff2e636b46ec4610da88e6`.
+- [Direct anonymous download — `euryphos-setup-test-candidate.zip`](https://nightly.link/gitarman94/Euryphos/suites/142751731604/artifacts/18253078246) (no GitHub account required)
+- [Exact-source validation run #52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693) — all jobs passed.
+- Setup source pin: `9ad29e38848713f03b6fca207091f112bfd9dbf5`; the candidate was built from a clean checkout of this exact Server main commit.
+- Artifact ID: `18253078246`; 25,638,278 bytes; expires 2027-03-30.
+- ZIP SHA-256: `f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37`.
+- Linux amd64 executable SHA-256: `1b81bda6662586a9b2c810351ed6a38827407611991699b714333a05ebc21e0c`.
 
-The exact-source run passed Go tests/vet, supply-chain checks, Setup's headless Chrome trust lifecycle for both loopback and remote IPv4 access, Linux/macOS/Windows Setup builds, hybrid/composite OpenSSH interoperability, and Debian 13/systemd container install, Setup-over-SSH and SSH-loss recovery. This is an unsigned disposable alpha candidate, not a tagged release or production-approved build. The host integration is a container test, not full-system VM qualification.
+The exact-source run passed Go tests/vet, supply-chain checks, Setup's headless Chrome ML-DSA trust lifecycle for loopback and remote IPv4 (including terminal PEM copy/paste), Linux/macOS/Windows Setup builds, hybrid/composite OpenSSH interoperability, and Debian 13/systemd container first-install/readiness, Setup-over-SSH and injected SSH-loss/read-only recovery. This is an unsigned disposable alpha candidate, not a tagged release or production-approved build. The hosted systemd container tests are not full-system VM qualification.
 
 After downloading the ZIP, verify its archive digest before extraction. Then, in the extracted directory:
 
 ```bash
 printf '%s  %s\n' \
-  '62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7' \
+  'f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37' \
   euryphos-setup-test-candidate.zip | sha256sum --check
 
 unzip -q euryphos-setup-test-candidate.zip
 cat BUILD-INFO.txt
-grep -Fq 'ee974d57363b49e8ceb43a1b1e42d86c74d84d16' BUILD-INFO.txt
+grep -Fq '9ad29e38848713f03b6fca207091f112bfd9dbf5' BUILD-INFO.txt
 sha256sum --check SHA256SUMS
 file euryphos-setup-linux-amd64
 chmod u+x euryphos-setup-linux-amd64
@@ -103,13 +103,19 @@ For a one-NIC/one-IPv4 deployment, bind NATS WSS to `SERVER_IP:443` and Master H
 
 ### Quick launch for disposable testing
 
-For a disposable Debian 13 VM test, first install the download prerequisites as root with `apt-get update && apt-get install -y curl unzip ca-certificates openssl`. Then run the following public download and launch command without checksum verification:
+For the disposable Debian 13 VM test, install download prerequisites as root with `apt-get update && apt-get install -y curl unzip ca-certificates openssl`. Download and verify the exact candidate before executing it:
 
 ```bash
-curl -fL "https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966" -o euryphos-setup.zip && unzip -o euryphos-setup.zip && chmod +x euryphos-setup-linux-amd64 && ./euryphos-setup-linux-amd64 --remote
+curl -fL "https://nightly.link/gitarman94/Euryphos/suites/142751731604/artifacts/18253078246" -o euryphos-setup-test-candidate.zip
+printf '%s  %s\\n' 'f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37' euryphos-setup-test-candidate.zip | sha256sum --check
+unzip -q euryphos-setup-test-candidate.zip
+grep -Fq '9ad29e38848713f03b6fca207091f112bfd9dbf5' BUILD-INFO.txt
+sha256sum --check SHA256SUMS
+chmod u+x euryphos-setup-linux-amd64
+./euryphos-setup-linux-amd64 --remote
 ```
 
-This is a convenience path for testing, not the recommended supply-chain verification procedure. Run Setup as the workstation account that will own the Setup journal and SSH credentials.
+Run Setup as the normal workstation account that will own the Setup journal and SSH credentials. Keep the terminal open. Restrict the selected TCP port in the VM/network firewall to the browser workstation's source IP.
 
 ### Run Setup and install the single-node profile
 
@@ -154,7 +160,7 @@ The full procedure, exact trust lifecycle, target preflight, operation recovery 
 
 ### What is and is not qualified
 
-The remote-enabled candidate's [exact-source CI run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) passed Go tests/vet, supply-chain checks, headless Chrome trust tests for loopback and remote IPv4 Setup, cross-platform Setup builds, Debian 13/systemd container first-install, Setup-over-SSH and injected SSH-loss/read-only recovery. The remote browser test verifies the selected IPv4 certificate SAN and token-authenticated same-origin access. The CI test does not replace the separate-workstation user retest or full-system VM qualification.
+The current candidate's [exact-source CI run #52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693) passed Go tests/vet, supply-chain checks, headless Chrome trust tests for loopback and remote IPv4 Setup (including the printed public PEM), cross-platform Setup builds, OpenSSH hybrid/composite interoperability, Debian 13/systemd container first-install/readiness, Setup-over-SSH and injected SSH-loss/read-only recovery. The remote browser test verifies the selected IPv4 certificate SAN and token-authenticated same-origin access. The CI test does not replace the separate-workstation user retest or full-system VM qualification.
 
 Those are hosted CI/container results. **No full-system Debian 13 VM or bare-metal installation, owner-workstation trust/restart test, SELinux-Enforcing host acceptance or actual reboot/recovery is claimed.** Server host qualification remains open under [issue #22](https://github.com/gitarman94/Euryphos/issues/22). Separate-host Agent enrollment and external WSS reachability remain blocked until that Server gate passes; see [issue #53](https://github.com/gitarman94/Euryphos/issues/53). This procedure is for a disposable alpha only and is not production approval.
 
