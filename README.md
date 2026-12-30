@@ -70,7 +70,7 @@ The exact-source run passed Go tests/vet, supply-chain checks, Setup's headless 
 After downloading, verify the release ZIP digest before extraction:
 
 ```bash
-printf '%s  %s\\n' \
+printf '%s  %s\n' \
   '47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4' \
   euryphos-setup-test-candidate.zip | sha256sum --check
 
@@ -108,7 +108,7 @@ For the disposable Debian 13 VM test, install download prerequisites as root wit
 
 ```bash
 curl -fL "https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip" -o euryphos-setup-test-candidate.zip
-printf '%s  %s\\n' '47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4' euryphos-setup-test-candidate.zip | sha256sum --check
+printf '%s  %s\n' '47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4' euryphos-setup-test-candidate.zip | sha256sum --check
 unzip -q euryphos-setup-test-candidate.zip
 grep -Fq '8a5edc7f0d553ba5ecc8160054051beeffa8f991' BUILD-INFO.txt
 sha256sum --check SHA256SUMS
