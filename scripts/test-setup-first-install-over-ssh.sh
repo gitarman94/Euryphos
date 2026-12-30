@@ -229,7 +229,7 @@ CA_FP="$(sed -n 's/^Temporary Setup root CA SHA-256 fingerprint: //p' /var/tmp/e
 [[ -s "$CA" && "$CA_FP" =~ ^[[:xdigit:]]{64}$ ]] || fail "Setup root CA path/fingerprint is missing"
 ACTUAL_CA_FP="$(openssl x509 -in "$CA" -outform DER | sha256sum | awk '{print $1}')"
 [[ "${ACTUAL_CA_FP,,}" == "${CA_FP,,}" ]] || fail "Setup root CA fingerprint mismatch"
-SETUP_URL="$(sed -n 's/^Open this complete HTTPS address from the browser workstation: //p' /var/tmp/euryphos-setup.log | tail -1)"
+SETUP_URL="$(sed -n 's/^Open this address in the browser on this computer: //p' /var/tmp/euryphos-setup.log | tail -1)"
 TOKEN="${SETUP_URL##*#access=}"
 [[ "$SETUP_URL" == "$BASE/#access=$TOKEN" && "$TOKEN" =~ ^[[:xdigit:]]{64}$ ]] || fail "Setup did not publish its local URL and 256-bit session token"
 curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
@@ -600,7 +600,7 @@ CA_FP="$(sed -n 's/^Temporary Setup root CA SHA-256 fingerprint: //p' /var/tmp/e
 [[ -s "$CA" && "$CA_FP" =~ ^[[:xdigit:]]{64}$ ]] || fail "restarted Setup root CA path/fingerprint is missing"
 ACTUAL_CA_FP="$(openssl x509 -in "$CA" -outform DER | sha256sum | awk '{print $1}')"
 [[ "${ACTUAL_CA_FP,,}" == "${CA_FP,,}" ]] || fail "restarted Setup root CA fingerprint mismatch"
-SETUP_URL="$(sed -n 's/^Open this complete HTTPS address from the browser workstation: //p' /var/tmp/euryphos-setup-recovery.log | tail -1)"
+SETUP_URL="$(sed -n 's/^Open this address in the browser on this computer: //p' /var/tmp/euryphos-setup-recovery.log | tail -1)"
 TOKEN="${SETUP_URL##*#access=}"
 [[ "$SETUP_URL" == "$BASE/#access=$TOKEN" && "$TOKEN" =~ ^[[:xdigit:]]{64}$ ]] || fail "restarted Setup did not publish its local URL and 256-bit session token"
 curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
