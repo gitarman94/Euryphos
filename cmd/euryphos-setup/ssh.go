@@ -260,23 +260,6 @@ func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
 	}
 }
 
-// hybridSSHSigners filters identities to the interoperable composite SSH algorithm.
-func hybridSSHSigners(signers []ssh.Signer) ([]ssh.Signer, error) {
-	filtered := make([]ssh.Signer, 0, len(signers))
-	for _, signer := range signers {
-		if signer == nil || signer.PublicKey() == nil {
-			continue
-		}
-		if signer.PublicKey().Type() == ssh.KeyAlgoMLDSA44Ed25519 {
-			filtered = append(filtered, signer)
-		}
-	}
-	if len(filtered) == 0 {
-		return nil, fmt.Errorf("SSH public-key authentication requires an %s identity; classical-only identities are not permitted", ssh.KeyAlgoMLDSA44Ed25519)
-	}
-	return filtered, nil
-}
-
 // hybridSSHClientConfig returns a copy that permits only hybrid key exchange
 // and the interoperable ML-DSA-44 + Ed25519 composite host signature.
 func hybridSSHClientConfig(config *ssh.ClientConfig) (*ssh.ClientConfig, error) {
