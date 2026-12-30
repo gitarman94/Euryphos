@@ -1,5 +1,20 @@
 # Euryphos — Pending Work Queue
 
+## 0.1 Setup infrastructure controller and SSH certificate correction
+
+**Next action:** Complete exact-head tests/CI for branch `fix/infrastructure-setup-ssh-certificate`, review the resulting PR, and publish a replacement alpha only after the controller-based SSH path passes.
+
+**Owner-approved architecture:** Setup runs on infrastructure. The administrator's browser is configuration only; no SSH connection, SSH agent or local private-key path is required on that workstation. Setup initiates SSH from the controller to target servers. Authenticate with short-lived composite SSH user certificates. Use distinct SSH User CA and SSH Host CA trust roles; distribute only public CA keys, keep CA private keys offline, and preserve a unique host private key on each server. Agents remain SSH-free.
+
+**Current branch scope:** Controller-side user-certificate parsing/validation, browser-to-controller credential submission and credential-field clearing, corrected UI and operator documentation. Current alpha still requires the target to have the User CA public key preinstalled in `TrustedUserCAKeys` and uses per-host fingerprint approval. This branch does not implement multi-target component placement or automatic fleet CA distribution.
+
+**Required validation:** User certificate accepted only when composite, CA-signed by the supplied trusted User CA, matching the selected account principal and private key, and inside its validity window. Reject untrusted CA, wrong principal, expiry, classical key/signature, wrong cert type and invalid encoding. Run Setup Go tests/vet, build and full exact-head CI including OpenSSH 10.6 interoperability. No host qualification is implied by CI.
+
+**Following task:** Implement the owner-approved multi-host role-placement and automated SSH CA trust distribution/rotation contract under #171, without exposing unsupported topologies in the UI.
+
+---
+
+
 **Updated:** 2026-12-30. This file contains active work only; it is not a history or implementation diary.
 
 **How to use:** Start with the first actionable item. Open only its linked issue, code and canonical design/test references. Keep this queue ordered by dependency and delivery value.
@@ -419,11 +434,11 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 
 ## 4.5 Remote component placement and HA — issue #171
 
-**Next action:** Reconcile existing draft #187 read-only topology validation with #171 and current single-node constraints before designing one independently deployable role. Keep unsupported remote/cluster/SNI/multi-Master paths unavailable in Setup; resolve the draft's WSS 443 versus SNI backend 4223 inconsistency before accepting that design.
+**Next action:** Implement the owner-approved infrastructure deployment controller architecture after this SSH certificate correction: model each target host and its assigned Master, database and NATS roles; add topology-aware validation and preflight; then implement provisioning, SSH trust distribution and lifecycle operations in dependency order. Reconcile draft #187 read-only validation with #171 and resolve its WSS 443 versus SNI backend 4223 inconsistency before accepting that design.
 
-**Missing:** Remote SQL backend/dialect layer; separated/multiple NATS; topology-aware installer; multi-Master shared state/leases; cluster/routing; load balancer/failure domains and distributed recovery.
+**Missing:** Multi-target controller state and credentials; automated SSH User CA public-trust installation/rotation and SSH Host CA validation; component-to-host placement model for Master/DB/NATS; remote SQL backend/dialect layer; separated/multiple NATS; topology-aware installer; multi-Master shared state/leases; cluster/routing; load balancer/failure domains and distributed recovery.
 
-**Dependencies/owner:** Backend/topology decisions; identity/health/upgrade/rollback/recovery per role.
+**Dependencies/owner:** Owner has approved Setup as an infrastructure-hosted controller with outbound SSH to targets and browser-only configuration. Retain the current single-node profile as the only selectable profile until each distributed role and lifecycle passes acceptance.
 
 **Validation:** Placement matrix, DNS/SAN/port, TLS trust, partial failure, upgrade ordering, node loss, split brain and recovery.
 
