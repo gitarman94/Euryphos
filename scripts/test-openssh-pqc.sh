@@ -167,7 +167,7 @@ actual_user_signatures="$(effective_algorithm_value pubkeyacceptedalgorithms)" |
 }
 printf 'OpenSSH effective KEX policy: %s\n' "$actual_kex"
 printf 'OpenSSH effective host-key signature policy: %s\n' "$actual_host_keys"
-printf 'OpenSSH effective user-key signature policy: %s\n' "$actual_user_signatures"
+printf 'OpenSSH effective user-certificate signature policy: %s\n' "$actual_user_signatures"
 [[ "$actual_kex" == "mlkem768x25519-sha256" ]] || {
   echo "OpenSSH effective KEX policy is not exactly the approved hybrid algorithm; classical KEX is not permitted." >&2
   exit 1
@@ -176,7 +176,7 @@ printf 'OpenSSH effective user-key signature policy: %s\n' "$actual_user_signatu
   echo "OpenSSH effective host-key signature policy is not exactly the approved composite algorithm." >&2
   exit 1
 }
-[[ "$actual_user_signatures" == "ssh-mldsa44-ed25519" ]] || {
+[[ "$actual_user_signatures" == "ssh-mldsa44-ed25519-cert" ]] || {
   echo "OpenSSH effective public-key signature policy is not exactly the approved composite algorithm." >&2
   exit 1
 }
