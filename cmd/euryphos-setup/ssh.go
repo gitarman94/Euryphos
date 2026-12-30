@@ -7,14 +7,12 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
@@ -79,13 +77,12 @@ type pendingTarget struct {
 }
 
 type connectRequest struct {
-	Host           string `json:"host"`
-	Port           int    `json:"port"`
-	Username       string `json:"username"`
-	AuthMethod     string `json:"auth_method"`
-	Password       string `json:"password"`
-	PrivateKeyPath string `json:"private_key_path"`
-	KeyPassphrase  string `json:"key_passphrase"`
+	Host            string `json:"host"`
+	Port            int    `json:"port"`
+	Username        string `json:"username"`
+	AuthMethod      string `json:"auth_method"`
+	UserCertificate string `json:"user_certificate"`
+	UserCAKey       string `json:"user_ca_key"`
 }
 
 // validSSHUsername validates the SSH username for a Setup target.
@@ -133,7 +130,15 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 		return targetState{}, errors.New("enter a valid SSH username")
 	}
 
-	auth, authCloser, err := buildAuthMethods(req)
+	var controllerSigner ssh.Signer
+	if req.AuthMethod == "ssh_certificate" {
+		var signerErr error
+		controllerSigner, signerErr = a.controllerSSHSigner()
+		if signerErr != nil {
+			return targetState{}, fmt.Errorf("initialize Setup controller SSH identity: %w", signerErr)
+		}
+	}
+	auth, authCloser, err := buildAuthMethods(req, controllerSigner)
 	if err != nil {
 		return targetState{}, err
 	}
@@ -184,85 +189,90 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 	return state, nil
 }
 
-// buildAuthMethods builds the configured SSH authentication methods.
-func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
-	switch req.AuthMethod {
-	case "password":
-		if req.Password == "" || len(req.Password) > 4096 {
-			return nil, nil, errors.New("enter the SSH account password")
-		}
-		return []ssh.AuthMethod{ssh.Password(req.Password)}, nil, nil
-	case "private_key":
-		path := strings.TrimSpace(req.PrivateKeyPath)
-		if path == "" || !filepath.IsAbs(path) {
-			return nil, nil, errors.New("private key path must be an absolute path on this workstation")
-		}
-		keyBytes, err := os.ReadFile(filepath.Clean(path))
-		if err != nil {
-			return nil, nil, fmt.Errorf("read workstation private key: %w", err)
-		}
-		var signer ssh.Signer
-		if req.KeyPassphrase != "" {
-			signer, err = ssh.ParsePrivateKeyWithPassphrase(keyBytes, []byte(req.KeyPassphrase))
-		} else {
-			signer, err = ssh.ParsePrivateKey(keyBytes)
-		}
-		wipe(keyBytes)
-		if err != nil {
-			return nil, nil, fmt.Errorf("parse workstation private key: %w", err)
-		}
-		if signer.PublicKey().Type() != ssh.KeyAlgoMLDSA44Ed25519 {
-			return nil, nil, fmt.Errorf("SSH public-key authentication requires %s; classical or non-composite keys are not permitted", ssh.KeyAlgoMLDSA44Ed25519)
-		}
-		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil, nil
-	case "agent":
-		socket := os.Getenv("SSH_AUTH_SOCK")
-		if socket == "" {
-			return nil, nil, errors.New("SSH_AUTH_SOCK is not set; start your workstation SSH agent and load an identity")
-		}
-		conn, err := net.DialTimeout("unix", socket, 3*time.Second)
-		if err != nil {
-			return nil, nil, fmt.Errorf("connect to workstation SSH agent: %w", err)
-		}
-		agentClient := agent.NewClient(conn)
-		signers, err := agentClient.Signers()
-		if err != nil {
-			_ = conn.Close()
-			return nil, nil, fmt.Errorf("read workstation SSH agent identities: %w", err)
-		}
-		if _, err := hybridSSHSigners(signers); err != nil {
-			_ = conn.Close()
-			return nil, nil, err
-		}
-		callback := func() ([]ssh.Signer, error) {
-			current, err := agentClient.Signers()
-			if err != nil {
-				return nil, fmt.Errorf("refresh workstation SSH agent identities: %w", err)
-			}
-			return hybridSSHSigners(current)
-		}
-		return []ssh.AuthMethod{ssh.PublicKeysCallback(callback)}, conn, nil
-	default:
-		return nil, nil, errors.New("select password, private key, or SSH agent authentication")
+// controllerSSHSigner creates the Setup process's ephemeral SSH client identity.
+func (a *setupApp) controllerSSHSigner() (ssh.Signer, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sshUserSigner != nil {
+		return a.sshUserSigner, nil
 	}
+	privateKey, err := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
+	if err != nil {
+		return nil, fmt.Errorf("generate ephemeral composite SSH identity: %w", err)
+	}
+	signer, err := ssh.NewSignerFromKey(privateKey)
+	if err != nil {
+		return nil, fmt.Errorf("initialize ephemeral composite SSH signer: %w", err)
+	}
+	if signer.PublicKey().Type() != ssh.KeyAlgoMLDSA44Ed25519 {
+		return nil, fmt.Errorf("generated Setup controller identity is not %s", ssh.KeyAlgoMLDSA44Ed25519)
+	}
+	a.sshUserSigner = signer
+	return signer, nil
 }
 
-// hybridSSHSigners rejects every workstation-agent identity except the
-// interoperable ML-DSA-44 + Ed25519 composite signature algorithm.
-func hybridSSHSigners(signers []ssh.Signer) ([]ssh.Signer, error) {
-	filtered := make([]ssh.Signer, 0, len(signers))
-	for _, signer := range signers {
-		if signer == nil || signer.PublicKey() == nil {
-			continue
+// buildAuthMethods validates the controller's short-lived user certificate.
+func buildAuthMethods(req connectRequest, controllerSigner ssh.Signer) ([]ssh.AuthMethod, io.Closer, error) {
+	switch req.AuthMethod {
+	case "ssh_certificate":
+		if controllerSigner == nil || controllerSigner.PublicKey().Type() != ssh.KeyAlgoMLDSA44Ed25519 {
+			return nil, nil, fmt.Errorf("Setup controller identity must use %s", ssh.KeyAlgoMLDSA44Ed25519)
 		}
-		if signer.PublicKey().Type() == ssh.KeyAlgoMLDSA44Ed25519 {
-			filtered = append(filtered, signer)
+		if req.UserCertificate == "" || len(req.UserCertificate) > 16<<10 {
+			return nil, nil, errors.New("paste the signed SSH user certificate for this Setup controller")
 		}
+		if req.UserCAKey == "" || len(req.UserCAKey) > 4<<10 {
+			return nil, nil, errors.New("paste the trusted SSH user CA public key")
+		}
+		certificateKey, _, _, certificateRest, err := ssh.ParseAuthorizedKey([]byte(req.UserCertificate))
+		if err != nil || len(bytes.TrimSpace(certificateRest)) != 0 {
+			return nil, nil, errors.New("the SSH user certificate must be one valid OpenSSH certificate line")
+		}
+		certificate, ok := certificateKey.(*ssh.Certificate)
+		if !ok || certificate.CertType != ssh.UserCert {
+			return nil, nil, errors.New("the supplied SSH certificate is not a user certificate")
+		}
+		if certificate.Key.Type() != ssh.KeyAlgoMLDSA44Ed25519 ||
+			certificate.SignatureKey == nil ||
+			certificate.SignatureKey.Type() != ssh.KeyAlgoMLDSA44Ed25519 {
+			return nil, nil, fmt.Errorf("SSH user certificates require %s subject and CA signatures", ssh.KeyAlgoMLDSA44Ed25519)
+		}
+		if certificate.ValidBefore == ssh.CertTimeInfinity {
+			return nil, nil, errors.New("SSH user certificate must have a finite expiration time")
+		}
+		if certificate.ValidBefore < certificate.ValidAfter ||
+			certificate.ValidBefore-certificate.ValidAfter > uint64((15*time.Minute)/time.Second) {
+			return nil, nil, errors.New("SSH user certificate validity must not exceed 15 minutes")
+		}
+		if len(certificate.Permissions.Extensions) != 0 {
+			return nil, nil, errors.New("SSH user certificate must not grant forwarding, PTY or other extension permissions")
+		}
+		if len(certificate.Permissions.CriticalOptions) != 0 {
+			return nil, nil, errors.New("SSH user certificate must not contain critical-option overrides")
+		}
+		caKey, _, _, caRest, err := ssh.ParseAuthorizedKey([]byte(req.UserCAKey))
+		if err != nil || len(bytes.TrimSpace(caRest)) != 0 || caKey.Type() != ssh.KeyAlgoMLDSA44Ed25519 {
+			return nil, nil, fmt.Errorf("the trusted SSH user CA must be one %s public key", ssh.KeyAlgoMLDSA44Ed25519)
+		}
+		if !bytes.Equal(certificate.SignatureKey.Marshal(), caKey.Marshal()) {
+			return nil, nil, errors.New("the SSH user certificate was not issued by the supplied trusted user CA")
+		}
+		checker := ssh.CertChecker{
+			IsUserAuthority: func(candidate ssh.PublicKey) bool {
+				return bytes.Equal(candidate.Marshal(), caKey.Marshal())
+			},
+		}
+		if err := checker.CheckCert(req.Username, certificate); err != nil {
+			return nil, nil, fmt.Errorf("SSH user certificate validation failed: %w", err)
+		}
+		certificateSigner, err := ssh.NewCertSigner(certificate, controllerSigner)
+		if err != nil {
+			return nil, nil, fmt.Errorf("the SSH user certificate does not match the Setup controller's ephemeral private key: %w", err)
+		}
+		return []ssh.AuthMethod{ssh.PublicKeys(certificateSigner)}, nil, nil
+	default:
+		return nil, nil, errors.New("Setup requires a short-lived composite SSH user certificate; password bootstrap is not enabled in this alpha")
 	}
-	if len(filtered) == 0 {
-		return nil, fmt.Errorf("SSH public-key authentication requires an %s identity; classical-only identities are not permitted", ssh.KeyAlgoMLDSA44Ed25519)
-	}
-	return filtered, nil
 }
 
 // hybridSSHClientConfig returns a copy that permits only hybrid key exchange
@@ -351,18 +361,13 @@ func applySSHNegotiatedAlgorithms(state *targetState, negotiated ssh.NegotiatedA
 	state.SSHServerToClientMAC = negotiated.Read.MAC
 }
 
-// applySSHUserAuthentication records the authentication mode used by a
-// successful SSH connection. Public-key auth is composite ML-DSA/Ed25519;
-// password auth is protected by the already-established hybrid KEX.
+// applySSHUserAuthentication records the composite user-certificate authentication method.
 func applySSHUserAuthentication(state *targetState, method string) {
-	switch method {
-	case "private_key", "agent":
-		state.SSHUserAuthMethod = "publickey"
-		state.SSHUserAuthAlgorithm = ssh.KeyAlgoMLDSA44Ed25519
-	case "password":
-		state.SSHUserAuthMethod = "password"
-		state.SSHUserAuthAlgorithm = ""
+	if method != "ssh_certificate" {
+		return
 	}
+	state.SSHUserAuthMethod = "publickey"
+	state.SSHUserAuthAlgorithm = ssh.KeyAlgoMLDSA44Ed25519
 }
 
 // knownHostCallback verifies the target host key against the known-hosts store.
@@ -371,7 +376,7 @@ func (a *setupApp) knownHostCallback() (ssh.HostKeyCallback, *string) {
 	callback, err := knownhosts.New(a.knownHostsPath)
 	if err != nil {
 		return func(string, net.Addr, ssh.PublicKey) error {
-			return fmt.Errorf("load workstation known-hosts file: %w", err)
+			return fmt.Errorf("load Setup controller known-hosts file: %w", err)
 		}, &verifiedFingerprint
 	}
 	return func(host string, remote net.Addr, key ssh.PublicKey) error {

@@ -1,5 +1,20 @@
 # Euryphos — Pending Work Queue
 
+## 0.1 Setup infrastructure controller and SSH certificate correction
+
+**Next action:** Complete exact-head tests/CI for branch `fix/infrastructure-setup-ssh-certificate`, review the resulting PR, and publish a replacement alpha only after the controller-based SSH path passes.
+
+**Owner-approved architecture:** Setup runs on infrastructure. The administrator's browser is configuration only; no SSH connection, SSH agent or local private-key path is required on that workstation. Setup initiates SSH from the controller to target servers. Authenticate with short-lived composite SSH user certificates. Use distinct SSH User CA and SSH Host CA trust roles; distribute only public CA keys, keep CA private keys offline, and preserve a unique host private key on each server. Agents remain SSH-free.
+
+**Current branch scope:** Setup generates an ephemeral composite SSH client keypair on the controller, displays only its public key/fingerprint, accepts a short-lived User CA-signed certificate and CA public key through the authenticated browser UI, validates both, and clears browser inputs. The target must already trust the User CA public key in `TrustedUserCAKeys`; first-use host keys are still approved by out-of-band fingerprint. This branch does not implement multi-target component placement or automatic fleet CA distribution.
+
+**Required validation:** User certificate accepted only when composite, CA-signed by the supplied trusted User CA, matching the selected account principal and the controller's in-memory ephemeral public key, valid for no more than 15 minutes, and carrying no extension or critical-option permissions. Reject untrusted CA, wrong principal, expiry, excessive lifetime, classical key/signature, wrong cert type, invalid encoding, extensions and critical-option overrides. Run Setup Go tests/vet, build and full exact-head CI including OpenSSH 10.6 interoperability. No host qualification is implied by CI.
+
+**Following task:** Implement the owner-approved multi-host role-placement and automated SSH CA trust distribution/rotation contract under #171, without exposing unsupported topologies in the UI.
+
+---
+
+
 **Updated:** 2026-12-30. This file contains active work only; it is not a history or implementation diary.
 
 **How to use:** Start with the first actionable item. Open only its linked issue, code and canonical design/test references. Keep this queue ordered by dependency and delivery value.
@@ -17,9 +32,9 @@
 
 ## 0. First installer and Server product test — P0-A alpha
 
-**Next action:** Use the current-main Setup candidate in the [Project Handoff](PROJECT_HANDOFF.md) for the first real disposable Debian 13 install and owner feedback. Follow section 1 below and the [Alpha Test Plan](ALPHA_TEST_PLAN.md).
+**Next action:** Do not use the currently published binary; it predates the infrastructure-controller SSH correction. Complete PR #209, publish a replacement candidate, then use that exact source-pinned binary for the first real disposable Debian 13 install and owner feedback. Follow section 1 below and the [Alpha Test Plan](ALPHA_TEST_PLAN.md).
 
-**Current candidate:** The remote-enabled Setup bundle is published as a [public GitHub prerelease](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-8a5edc7f0d55); [direct anonymous download](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip), [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate-SHA256SUMS.txt). Binary source pin `8a5edc7f0d553ba5ecc8160054051beeffa8f991`. Release ZIP SHA-256 `47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4`; Linux amd64 executable SHA-256 `0b656d8bb7b2ca52fac75cd2bd1ecb0aee9684e67f59a62c9d03490c387c2f0f`; ZIP size 25,387,994 bytes. [Exact-source validation #52783804632](https://github.com/gitarman94/Euryphos/actions/runs/52783804632) passed Go tests/vet, terminal PEM/loopback/remote Setup browser tests, cross-platform Setup builds, supply chain, OpenSSH hybrid/composite, Debian 13/systemd first install, Setup-over-SSH and SSH-loss recovery. Retained Debian CI artifacts: [systemd #18254262993](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18254262993), [Setup-over-SSH #18255745115](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18255745115), [SSH-loss recovery #18253478965](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18253478965). This is an unsigned tagged alpha prerelease; CI uses hosted containers and is not full-system VM qualification.
+**Superseded published candidate (provenance only):** The remote-enabled Setup bundle is published as a [public GitHub prerelease](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-8a5edc7f0d55); [direct anonymous download](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip), [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate-SHA256SUMS.txt). Binary source pin `8a5edc7f0d553ba5ecc8160054051beeffa8f991`. Release ZIP SHA-256 `47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4`; Linux amd64 executable SHA-256 `0b656d8bb7b2ca52fac75cd2bd1ecb0aee9684e67f59a62c9d03490c387c2f0f`; ZIP size 25,387,994 bytes. [Exact-source validation #52783804632](https://github.com/gitarman94/Euryphos/actions/runs/52783804632) passed Go tests/vet, terminal PEM/loopback/remote Setup browser tests, cross-platform Setup builds, supply chain, OpenSSH hybrid/composite, Debian 13/systemd first install, Setup-over-SSH and SSH-loss recovery. Retained Debian CI artifacts: [systemd #18254262993](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18254262993), [Setup-over-SSH #18255745115](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18255745115), [SSH-loss recovery #18253478965](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18253478965). This is an unsigned tagged alpha prerelease; CI uses hosted containers and is not full-system VM qualification.
 
 **Missing:** Owner workstation trust/restart and full Debian 13/systemd/SELinux-Enforcing host installation, activation, recovery and reboot evidence.
 
@@ -33,7 +48,7 @@
 
 # 1. P0-A — Run and qualify the installer/product alpha
 
-The required sequence is owner workstation trust/restart (W1) → full Debian 13/systemd/SELinux-Enforcing Server #22 → one, then five separate Linux Agents #53 → independent source review → production runbook approval. The exact-main Setup candidate and CI evidence are recorded in Task 0. Do not put Agent license findings or independent reviews ahead of W1/#22; those gate an accepted Agent package, candidate-source integration and later production use. Do not start #53 before complete #22 acceptance. Direct WSS implementation is integrated; this queue requests actual installer/product qualification, not another broker. Follow [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md).
+The required sequence is owner workstation trust/restart (W1) → full Debian 13/systemd/SELinux-Enforcing Server #22 → one, then five separate Linux Agents #53 → independent source review → production runbook approval. The superseded candidate's provenance is recorded in Task 0; its binary must not be used for the controller-originated SSH certificate flow. Do not put Agent license findings or independent reviews ahead of W1/#22; those gate an accepted Agent package, candidate-source integration and later production use. Do not start #53 before complete #22 acceptance. Direct WSS implementation is integrated; this queue requests actual installer/product qualification, not another broker. Follow [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md).
 
 ## 1.1 Owner-workstation Setup trust and restart/reconnect
 
@@ -419,11 +434,11 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 
 ## 4.5 Remote component placement and HA — issue #171
 
-**Next action:** Reconcile existing draft #187 read-only topology validation with #171 and current single-node constraints before designing one independently deployable role. Keep unsupported remote/cluster/SNI/multi-Master paths unavailable in Setup; resolve the draft's WSS 443 versus SNI backend 4223 inconsistency before accepting that design.
+**Next action:** Implement the owner-approved infrastructure deployment controller architecture after this SSH certificate correction: model each target host and its assigned Master, database and NATS roles; add topology-aware validation and preflight; then implement provisioning, SSH trust distribution and lifecycle operations in dependency order. Reconcile draft #187 read-only validation with #171 and resolve its WSS 443 versus SNI backend 4223 inconsistency before accepting that design.
 
-**Missing:** Remote SQL backend/dialect layer; separated/multiple NATS; topology-aware installer; multi-Master shared state/leases; cluster/routing; load balancer/failure domains and distributed recovery.
+**Missing:** Multi-target controller state and credentials; automated SSH User CA public-trust installation/rotation and SSH Host CA validation; component-to-host placement model for Master/DB/NATS; remote SQL backend/dialect layer; separated/multiple NATS; topology-aware installer; multi-Master shared state/leases; cluster/routing; load balancer/failure domains and distributed recovery.
 
-**Dependencies/owner:** Backend/topology decisions; identity/health/upgrade/rollback/recovery per role.
+**Dependencies/owner:** Owner has approved Setup as an infrastructure-hosted controller with outbound SSH to targets and browser-only configuration. Retain the current single-node profile as the only selectable profile until each distributed role and lifecycle passes acceptance.
 
 **Validation:** Placement matrix, DNS/SAN/port, TLS trust, partial failure, upgrade ordering, node loss, split brain and recovery.
 
@@ -519,10 +534,10 @@ Do not turn an unresolved row into a default without owner approval.
 
 - Current selectable Server profile is one host: Master + local SQLite + mandatory NATS. Unsupported separated roles, multi-NATS, multi-Master, clustering and HA stay disabled in Setup.
 - Agent management is outbound per-device NATS WSS/TLS on TCP 443. No Agent HTTPS enrollment/management fallback. Agents never use SSH.
-- SSH is only workstation Setup → Server infrastructure installation/maintenance. Require hybrid ML-KEM/X25519 KEX and composite ML-DSA/Ed25519 host/user signatures; reject classical-only fallback.
+- SSH is only infrastructure Setup controller → target-server installation/maintenance. The browser workstation is never an SSH endpoint. Require hybrid ML-KEM/X25519 KEX and composite ML-DSA/Ed25519 host signatures plus short-lived User CA-signed controller certificates; reject classical-only fallback.
 - Require TLS 1.3 with approved standardized hybrid key establishment on every Euryphos TLS leg, including private/inter-server links. No downgrade, silent fallback or unapproved termination.
 - TCP4 preferred. NATS WSS uses dedicated ingress IPv4/TCP 443. Master and NATS share TCP 443 only on distinct local IPs; one-NIC layouts use distinct IP aliases or a distinct Master port.
-- Private keys stay on destination hosts. Never copy private keys between workstations/server nodes.
+- Each target retains its own unique host private key; never copy host private keys between servers. Setup's client private key is ephemeral and remains in controller process memory only. Keep User CA and Host CA signing keys offline or in dedicated signing services; distribute public trust anchors only.
 - No live CA/device/NKEY/JWT/XKey identity migration without reviewed interoperability and rollback.
 - Agent Linux service identity is root; Windows is SYSTEM. Agent operational data is encrypted locally; encryption does not protect against a privileged local administrator.
 - Do not execute Policy definitions until policy semantics and execution security are approved.

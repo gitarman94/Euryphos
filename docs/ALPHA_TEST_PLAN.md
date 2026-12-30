@@ -60,14 +60,14 @@ The workflow built Setup from a clean checkout of the pinned source, verified th
 ## Alpha prerequisites
 
 1. Use one disposable full Debian 13 systemd VM or bare-metal Server with a recoverable snapshot. Do not use production or a host containing an existing/partial Euryphos footprint. The primary full-host profile requires SELinux Enforcing; do not set permissive to obtain a pass.
-2. Use a Linux amd64 administrator workstation for the first test. Windows and macOS Setup binaries have only been cross-compiled.
-3. Use OpenSSH 10.6+ on workstation and Server. Setup requires hybrid KEX `mlkem768x25519-sha256` and composite host signature `ssh-mldsa44-ed25519`; public-key user authentication must use the same composite signature. Debian 13 stable OpenSSH 10.0p1 is too old; follow the documented backports procedure.
+2. Run Setup on a Linux amd64 infrastructure controller host for the first test. Open its HTTPS UI from the separate administrator browser workstation. Windows and macOS Setup binaries have only been cross-compiled.
+3. Use OpenSSH 10.6+ on the Setup infrastructure controller and target Server. Setup requires hybrid KEX `mlkem768x25519-sha256` and composite host signature `ssh-mldsa44-ed25519`; public-key user authentication must use the same composite signature. Debian 13 stable OpenSSH 10.0p1 is too old; follow the documented backports procedure.
 4. The Server needs outbound HTTPS access to Debian package mirrors, GitHub, `proxy.golang.org` and `sum.golang.org`. Keep Go checksum verification enabled and allow the pinned Go toolchain to auto-select.
-5. The operator needs root or non-interactive `sudo -n` on the Server.
+5. The configured SSH account needs root or non-interactive `sudo -n` on the target Server.
 6. Select one local IPv4 address for NATS WSS. Give the Agent-facing DNS name an A record that resolves to the chosen ingress from the Agent network. The NATS server certificate must contain exactly one DNS SAN for that Agent-facing name plus the required loopback and ingress IP SANs.
-7. Prefer NATS WSS on TCP4/443. For a one-IP/one-NIC host, bind Master HTTPS to another port (for example 8443). Open inbound TCP 443 only from the intended Agent networks and permit outbound TCP 443 from those Agents. Keep native NATS TCP 4222 bound to loopback; do not expose it. Allow SSH only from the Setup workstation.
+7. Prefer NATS WSS on TCP4/443. For a one-IP/one-NIC host, bind Master HTTPS to another port (for example 8443). Open inbound TCP 443 only from the intended Agent networks and permit outbound TCP 443 from those Agents. Keep native NATS TCP 4222 bound to loopback; do not expose it. Allow SSH only from the Setup infrastructure controller.
 
-See the [installer operator runbook](INSTALLER_OPERATOR_RUNBOOK.md) for workstation trust, composite SSH, IP/port layout, certificate SAN, firewall, activation and recovery detail.
+See the [installer operator runbook](INSTALLER_OPERATOR_RUNBOOK.md) for browser-workstation HTTPS trust and controller-to-target composite SSH, IP/port layout, certificate SAN, firewall, activation and recovery detail.
 
 ## Alpha execution sequence
 
@@ -75,30 +75,19 @@ See the [installer operator runbook](INSTALLER_OPERATOR_RUNBOOK.md) for workstat
 
 This checklist is for the owner on disposable hosts, not authorization for this coding workstation to install, reboot or alter trust. Record each row as **PASS / FAIL / BLOCKED / NOT RUN**, with timestamp, executor, exact command/UI action and redacted evidence filename. No row starts as passed. Stop on a failure or unavailable prerequisite; do not convert a skipped test into acceptance.
 
-**Order:** actual owner workstation trust/restart acceptance → full Server #22 acceptance (including failures and reboot) → one separate Linux Agent → five separate Linux Agents under #53. Activation/readiness alone is not #22 acceptance. Independent source review and production runbook approval remain post-alpha gates. The runbook approval register is unchanged.
+**Order:** actual browser-workstation HTTPS trust acceptance and controller/target SSH qualification → full Server #22 acceptance (including failures and reboot) → one separate Linux Agent → five separate Linux Agents under #53. Activation/readiness alone is not #22 acceptance. Independent source review and production runbook approval remain post-alpha gates. The runbook approval register is unchanged.
 
-1. Download artifact **18253078246** from run **52781644693** using the [direct anonymous download](https://nightly.link/gitarman94/Euryphos/suites/142751731604/artifacts/18253078246). It is the remote-enabled candidate. Verify ZIP SHA-256 `f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37` before extraction. A client that repackages files may produce a different ZIP: do not call that archive-digest verified.
-2. In the extracted candidate directory on the Linux amd64 workstation:
+1. **Do not use the previously published alpha bundle for an installation.** It predates the infrastructure-controller SSH correction and labels SSH credentials as workstation-based. The replacement candidate will be published only after the controller-originated SSH certificate path passes exact-source CI. Until then, this test is BLOCKED.
+2. Install and execute the replacement Setup binary on the Linux amd64 **infrastructure controller host**. Open its authenticated HTTPS UI from the separate administrator browser workstation. The browser workstation must not provide an SSH agent, SSH private-key file or network route to target SSH.
+3. Verify the replacement's build metadata and SHA256SUMS against its immutable release manifest before execution. Record the exact release URL, source pin, ZIP and executable checksums. Do not use a moving branch build or any prior Actions artifact.
 
-   ```bash
-   set -euo pipefail
-   cat BUILD-INFO.txt
-   grep -Fq '9ad29e38848713f03b6fca207091f112bfd9dbf5' BUILD-INFO.txt
-   sha256sum --check SHA256SUMS
-   file euryphos-setup-linux-amd64
-   chmod u+x euryphos-setup-linux-amd64
-   ./euryphos-setup-linux-amd64 -h
-   sha256sum euryphos-setup-linux-amd64 BUILD-INFO.txt SHA256SUMS
-   ```
-
-   Require ELF x86-64, exact installer source pin above and all manifest entries passing. GitHub artifact uploads do not preserve executable permission; restore it only after checksum verification, before invoking the binary. Retain metadata/hashes; no Windows/macOS native qualification is implied. The source-built target may have a different binary hash; record it separately with the source pin/installer digest from the reviewed Setup plan and protected manifest.
-3. Fill the host record before execution: workstation OS/browser/OpenSSH versions; target image/kernel/architecture and console/snapshot ID; Server management IPv4/port; NATS local ingress IPv4, exclusive A record and exact DNS/IP/SPIFFE SANs; firewall rules; operator account and independently verified composite SSH host fingerprint. Linux baseline is 2 vCPU/2 GiB RAM/10 GB disk/5 GB free. Run target `cat /etc/os-release`, `uname -a`, `systemctl --version`, `getenforce`, `ip -4 address`, `df -h`, `free -h`, `ss -ltnp`, `ssh -V`, `sudo -n true` and `sudo sshd -T`. Require full Debian 13/systemd, SELinux **Enforcing**, OpenSSH 10.6+ effective hybrid/composite policy and snapshot/console recovery. Do not install packages or change sshd until the owner follows runbook §3 with a rollback plan.
-4. Verify package/GitHub/Go proxy/checksum access, with checksum verification enabled. Inspect existing Euryphos state only through Setup clean-target scan. Any prior/partial footprint or ambiguous scan blocks installation; never purge it to make preflight pass.
+4. Fill the host record before execution: controller OS/OpenSSH versions; separate browser-workstation OS/browser version; target image/kernel/architecture and console/snapshot ID; Server management IPv4/port; NATS local ingress IPv4, exclusive A record and exact DNS/IP/SPIFFE SANs; firewall rules; operator account and independently verified composite SSH host fingerprint. Linux baseline is 2 vCPU/2 GiB RAM/10 GB disk/5 GB free. Run target `cat /etc/os-release`, `uname -a`, `systemctl --version`, `getenforce`, `ip -4 address`, `df -h`, `free -h`, `ss -ltnp`, `ssh -V`, `sudo -n true` and `sudo sshd -T`. Require full Debian 13/systemd, SELinux **Enforcing**, OpenSSH 10.6+ effective hybrid/composite policy and snapshot/console recovery. Do not install packages or change sshd until the owner follows runbook §3 with a rollback plan.
+5. Verify package/GitHub/Go proxy/checksum access, with checksum verification enabled. Inspect existing Euryphos state only through Setup clean-target scan. Any prior/partial footprint or ambiguous scan blocks installation; never purge it to make preflight pass.
 
 | ID / owner | Execute using the unchanged runbook | Required evidence / successor |
 |---|---|---|
 | W1 — workstation owner | §4 and **Owner-workstation profile acceptance**: verify default mode binds loopback only; start `--remote` on the VM, confirm sole-IP auto-selection or numbered multi-interface selection occurs before bind; confirm only the selected IPv4 listens and the TLS SAN matches it; check Host/origin rejection, token-required API access and that served HTML does not expose the token; copy/paste the printed public PEM into a workstation-local file and verify rejection before exact-root import, acceptance after import, rejection after removal, normal/forced-exit cleanup and a new root after restart. No SSH/scp transfer is required for this trust step. Never bypass certificate warnings. Restrict the remote port to the workstation IP. | OS/browser/binary/source/fingerprint, selected interface/address, listener/port, Host/origin/token checks and trust lifecycle record. |
-| W2 — workstation owner | §5.2/owner restart case: interrupt at the documented initial-CRL transaction boundary on the disposable target; restart as same user; reconnect only to same host/port/account/fingerprint; read-only inspection, fresh proof rotation, no bearer persistence or consumed-plan replay. | Redacted operation ID, before/after receipt, restart/reconnect result; keep raw private journal local. W1/W2 acceptance permits S1, not Agents. |
+| W2 — controller owner | §5.2/owner restart case: interrupt at the documented initial-CRL transaction boundary on the disposable target; restart on the controller as the same controller OS user; reconnect only to the same host/port/account/fingerprint; read-only inspection, fresh proof rotation, no bearer persistence or consumed-plan replay. | Redacted operation ID, before/after receipt, restart/reconnect result; keep raw private journal local. W1/W2 acceptance permits S1, not Agents. |
 
 The separate [W2 interruption procedure review draft](W2-REVIEW-DRAFT.md) is **not approved and has not been executed**. It does not change the runbook approval register. The owner and an independent maintainer must approve the exact observer, process identity, synchronization boundary and stop/restart method before W2 begins.
 | S1 — host owner, #22 | §§5–6.6: clean target, approve exact pinned-source/digest plan, install once; verify staged NATS, protected manifest/service identities, initial signed CRL #1 and SELinux labels. First-admin remains blocked before readiness. Confirm NATS fingerprint, then Master/server fingerprints and authorized ACL probe, then readiness and first login. | Plan/manifest public metadata, account/mode/label observations, activation/readiness/first-admin receipts; no keys/env secrets. |
@@ -116,7 +105,7 @@ The separate [W2 interruption procedure review draft](W2-REVIEW-DRAFT.md) is **n
 ### Stage 1 — Install and qualify the single Server
 
 1. Snapshot the clean target. Confirm there is no prior release, protected configuration/data, Euryphos service or partial install. Stop if clean-target detection is ambiguous.
-2. On the workstation, obtain the remote-enabled candidate from run #52781644693, verify the ZIP digest and internal `SHA256SUMS`, and run `./euryphos-setup-linux-amd64 -h`. Start Setup and keep its terminal open.
+2. On the infrastructure controller, obtain the remote-enabled candidate from run #52781644693, verify the ZIP digest and internal `SHA256SUMS`, and run `./euryphos-setup-linux-amd64 -h`. Start Setup and keep its terminal open.
 3. In remote mode, copy the public PEM block printed in the VM terminal into a workstation-local file. Compare its DER SHA-256 fingerprint with the terminal value before importing only that root into the local browser trust store. No SSH/scp transfer is required for this trust step. Never bypass a browser certificate warning. Remove the temporary trust entry and local PEM file when Setup exits.
 4. Connect to the Server through Setup. Independently verify the SSH host fingerprint and confirm hybrid KEX/composite host signature; reject classical fallback.
 5. Generate and review the single-node plan: one Master, local SQLite and mandatory co-located NATS. Confirm the management IP:port, NATS ingress IP:443, target, account and host-key fingerprint before approving.
@@ -160,6 +149,6 @@ The alpha pass records separate results for both stages.
 - Presence, inventory, Job/result, disconnect/reconnect and service restart work for all five.
 - Wrong bootstrap credentials are rejected; no Agent HTTPS or SSH fallback occurs.
 
-Retain a redacted evidence record with exact Server/Agent source SHAs, Setup/Agent binary hashes, workstation/target/Agent OS and OpenSSH versions, DNS/IP/port and firewall observations, certificate fingerprints, per-Agent identity IDs, phase outcomes and pass/fail. Never record private keys, tokens, passwords or private certificate material.
+Retain a redacted evidence record with exact Server/Agent source SHAs, Setup/Agent binary hashes, controller/browser-workstation/target/Agent OS and OpenSSH versions, DNS/IP/port and firewall observations, certificate fingerprints, per-Agent identity IDs, phase outcomes and pass/fail. Never record private keys, tokens, passwords or private certificate material.
 
 A successful five-Agent alpha proves this small single-server use case only. It does not close Gate 0, full production qualification, Windows/macOS native qualification, distributed/HA support or release approval.

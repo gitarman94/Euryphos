@@ -149,10 +149,9 @@ unset PASS_HASH
 usermod -aG sudo "$SSH_USER"
 printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$SSH_USER" >"$SUDOERS"
 chmod 0440 "$SUDOERS"; visudo --check --file="$SUDOERS" >/dev/null
-install -d -o "$SSH_USER" -g "$SSH_USER" -m 0700 "/home/$SSH_USER/.ssh"
 "$KEYGEN" -q -t mldsa44-ed25519 -N "" -f "$WORK/host_key"
-"$KEYGEN" -q -t mldsa44-ed25519 -N "" -f "$WORK/user_key"
-install -o "$SSH_USER" -g "$SSH_USER" -m 0600 "$WORK/user_key.pub" "/home/$SSH_USER/.ssh/authorized_keys"
+"$KEYGEN" -q -t mldsa44-ed25519 -N "" -f "$WORK/user_ca"
+install -o root -g root -m 0644 "$WORK/user_ca.pub" "$WORK/trusted_user_ca.pub"
 PORT="$(shuf -i 22000-59000 -n 1)"
 cat >"$WORK/sshd_config" <<EOF
 AddressFamily inet
@@ -162,14 +161,16 @@ Port $PORT
 HostKey $WORK/host_key
 HostKeyAlgorithms ssh-mldsa44-ed25519
 KexAlgorithms mlkem768x25519-sha256
-PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519
+PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519-cert
+CASignatureAlgorithms ssh-mldsa44-ed25519
 PubkeyAuthentication yes
 AuthenticationMethods publickey
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
 AllowUsers $SSH_USER
-AuthorizedKeysFile .ssh/authorized_keys
+AuthorizedKeysFile none
+TrustedUserCAKeys $WORK/trusted_user_ca.pub
 StrictModes yes
 AllowTcpForwarding no
 AllowAgentForwarding no
@@ -194,12 +195,15 @@ effective_algorithm_value() {
 ACTUAL_KEX="$(effective_algorithm_value kexalgorithms)" || fail "sshd did not report its effective KEX policy"
 ACTUAL_HOST_KEYS="$(effective_algorithm_value hostkeyalgorithms)" || fail "sshd did not report its effective host-key policy"
 ACTUAL_USER_SIGNATURES="$(effective_algorithm_value pubkeyacceptedalgorithms)" || fail "sshd did not report its effective user-signature policy"
+ACTUAL_CA_SIGNATURES="$(effective_algorithm_value casignaturealgorithms)" || fail "sshd did not report its effective CA-signature policy"
 echo "[setup-ci] OpenSSH effective KEX policy: $ACTUAL_KEX"
 echo "[setup-ci] OpenSSH effective host-key policy: $ACTUAL_HOST_KEYS"
-echo "[setup-ci] OpenSSH effective user-signature policy: $ACTUAL_USER_SIGNATURES"
+echo "[setup-ci] OpenSSH effective user-certificate policy: $ACTUAL_USER_SIGNATURES"
+echo "[setup-ci] OpenSSH effective CA-signature policy: $ACTUAL_CA_SIGNATURES"
 [[ "$ACTUAL_KEX" == "mlkem768x25519-sha256" ]] || fail "sshd KEX is not strictly hybrid"
 [[ "$ACTUAL_HOST_KEYS" == "ssh-mldsa44-ed25519" ]] || fail "sshd host signatures are not composite-only"
-[[ "$ACTUAL_USER_SIGNATURES" == "ssh-mldsa44-ed25519" ]] || fail "sshd user signatures are not composite-only"
+[[ "$ACTUAL_USER_SIGNATURES" == "ssh-mldsa44-ed25519-cert" ]] || fail "sshd user certificate signatures are not composite-only"
+[[ "$ACTUAL_CA_SIGNATURES" == "ssh-mldsa44-ed25519" ]] || fail "sshd CA signatures are not composite-only"
 HOST_FP="$("$KEYGEN" -lf "$WORK/host_key.pub" | awk '{print $2}')"
 "$SSHD" -D -E "$WORK/sshd.log" -f "$WORK/sshd_config" &
 SSHD_PID=$!
@@ -225,7 +229,7 @@ CA_FP="$(sed -n 's/^Temporary Setup root CA SHA-256 fingerprint: //p' /var/tmp/e
 [[ -s "$CA" && "$CA_FP" =~ ^[[:xdigit:]]{64}$ ]] || fail "Setup root CA path/fingerprint is missing"
 ACTUAL_CA_FP="$(openssl x509 -in "$CA" -outform DER | sha256sum | awk '{print $1}')"
 [[ "${ACTUAL_CA_FP,,}" == "${CA_FP,,}" ]] || fail "Setup root CA fingerprint mismatch"
-SETUP_URL="$(sed -n 's/^Open this complete HTTPS address from the browser workstation: //p' /var/tmp/euryphos-setup.log | tail -1)"
+SETUP_URL="$(sed -n 's/^Open this address in the browser on this computer: //p' /var/tmp/euryphos-setup.log | tail -1)"
 TOKEN="${SETUP_URL##*#access=}"
 [[ "$SETUP_URL" == "$BASE/#access=$TOKEN" && "$TOKEN" =~ ^[[:xdigit:]]{64}$ ]] || fail "Setup did not publish its local URL and 256-bit session token"
 curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
@@ -267,10 +271,37 @@ get_expect() {
 }
 get_status() { api GET /api/status; }
 
+# Obtain and certify the Setup controller's ephemeral SSH identity.
+issue_controller_certificate() {
+  local expect_new_process="${1:-false}"
+  get_expect 200 /api/ssh-identity
+  jq -e '.algorithm == "ssh-mldsa44-ed25519" and (.public_key | startswith("ssh-mldsa44-ed25519 ")) and (.fingerprint | startswith("SHA256:"))' "$RESPONSE" >/dev/null ||
+    fail "Setup did not expose the expected composite controller public identity"
+  CONTROLLER_PUBLIC_KEY="$(jq -er '.public_key' "$RESPONSE")"
+  CONTROLLER_FINGERPRINT="$(jq -er '.fingerprint' "$RESPONSE")"
+  if [[ -z "${FIRST_CONTROLLER_PUBLIC_KEY:-}" ]]; then
+    FIRST_CONTROLLER_PUBLIC_KEY="$CONTROLLER_PUBLIC_KEY"
+    FIRST_CONTROLLER_FINGERPRINT="$CONTROLLER_FINGERPRINT"
+  elif [[ "$expect_new_process" == "true" ]]; then
+    [[ "$CONTROLLER_PUBLIC_KEY" != "$FIRST_CONTROLLER_PUBLIC_KEY" &&
+       "$CONTROLLER_FINGERPRINT" != "$FIRST_CONTROLLER_FINGERPRINT" ]] ||
+      fail "restarted Setup reused its prior process's ephemeral SSH private identity"
+  else
+    [[ "$CONTROLLER_PUBLIC_KEY" == "$FIRST_CONTROLLER_PUBLIC_KEY" &&
+       "$CONTROLLER_FINGERPRINT" == "$FIRST_CONTROLLER_FINGERPRINT" ]] ||
+      fail "Setup changed its ephemeral SSH identity without a process restart"
+  fi
+  printf '%s\n' "$CONTROLLER_PUBLIC_KEY" >"$WORK/controller.pub"
+  "$KEYGEN" -q -s "$WORK/user_ca" \
+    -I "euryphos-setup-ci-$SSH_USER" -n "$SSH_USER" -V -1m:+14m -O clear "$WORK/controller.pub"
+  [[ -s "$WORK/controller-cert.pub" ]] || fail "User CA did not issue the Setup controller certificate"
+  CONNECT="$(jq -cn --arg host "$BIND_IP" --argjson port "$PORT" --arg user "$SSH_USER" \
+    --arg cert "$(cat "$WORK/controller-cert.pub")" --arg ca "$(cat "$WORK/user_ca.pub")" \
+    '{host:$host,port:$port,username:$user,auth_method:"ssh_certificate",user_certificate:$cert,user_ca_key:$ca}')"
+}
 # Establish SSH, display the host fingerprint, explicitly approve it, then keep
 # the authenticated session. This uses Setup's real host-key callback/storage.
-CONNECT="$(jq -cn --arg host "$BIND_IP" --argjson port "$PORT" --arg user "$SSH_USER" \
-  --arg key "$WORK/user_key" '{host:$host,port:$port,username:$user,auth_method:"private_key",private_key_path:$key}')"
+issue_controller_certificate
 post_expect 202 /api/connect "$CONNECT"
 PRESENTED_FP="$(jq -er '.target.fingerprint' "$RESPONSE")"
 [[ "$PRESENTED_FP" == "$HOST_FP" ]] || fail "Setup presented a different SSH host fingerprint"
@@ -344,6 +375,7 @@ if [[ "$FAULT_INJECTION" == "ssh-loss" ]]; then
   [[ "$(jq -er --arg id "$PLAN_ID" '.operations[] | select(.id == $id) | .steps[] | select(.name == "installer_execution") | .status' "$RESPONSE")" == "unknown" ]] || fail "interrupted installer step was not marked unknown"
 
   echo "[setup-ci] Reconnecting to the exact SSH endpoint and fingerprint."
+  issue_controller_certificate
   post_expect 200 /api/connect "$CONNECT"
   jq -e --arg fingerprint "$PRESENTED_FP" '.target.connected == true and .target.fingerprint == $fingerprint and .target.ssh_key_exchange == "mlkem768x25519-sha256" and .target.ssh_host_key_algorithm == "ssh-mldsa44-ed25519" and .target.ssh_user_auth_algorithm == "ssh-mldsa44-ed25519"' "$RESPONSE" >/dev/null || fail "Setup reconnect did not preserve the verified target identity and PQC SSH algorithms"
 
@@ -421,7 +453,7 @@ READY="$(curl --silent --show-error --noproxy '*' --cacert "$TRUST" --connect-to
 [[ "$READY" == 503 ]] || fail "Master readiness was not denied before activation"
 
 # Exercise the production Setup CA and internal-service issuance workflow. The
-# offline root key is age-encrypted at the Setup workstation; the intermediate
+# offline root key is age-encrypted by the Setup controller; the intermediate
 # private key and all service private keys are generated and retained on target.
 echo "[setup-ci] Creating the offline root and target-held intermediate through Setup."
 ROOT_PASSPHRASE="$(openssl rand -hex 32)"
@@ -583,12 +615,16 @@ CA_FP="$(sed -n 's/^Temporary Setup root CA SHA-256 fingerprint: //p' /var/tmp/e
 [[ -s "$CA" && "$CA_FP" =~ ^[[:xdigit:]]{64}$ ]] || fail "restarted Setup root CA path/fingerprint is missing"
 ACTUAL_CA_FP="$(openssl x509 -in "$CA" -outform DER | sha256sum | awk '{print $1}')"
 [[ "${ACTUAL_CA_FP,,}" == "${CA_FP,,}" ]] || fail "restarted Setup root CA fingerprint mismatch"
-SETUP_URL="$(sed -n 's/^Open this complete HTTPS address from the browser workstation: //p' /var/tmp/euryphos-setup-recovery.log | tail -1)"
+SETUP_URL="$(sed -n 's/^Open this address in the browser on this computer: //p' /var/tmp/euryphos-setup-recovery.log | tail -1)"
 TOKEN="${SETUP_URL##*#access=}"
 [[ "$SETUP_URL" == "$BASE/#access=$TOKEN" && "$TOKEN" =~ ^[[:xdigit:]]{64}$ ]] || fail "restarted Setup did not publish its local URL and 256-bit session token"
 curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
   --output "$WORK/setup-recovery.html" "$BASE/"
 ! grep -Fq "$TOKEN" "$WORK/setup-recovery.html" || fail "restarted Setup served its session token in the HTML page"
+# The new process intentionally has a different in-memory SSH keypair. Fetch
+# that process's public identity and have the User CA issue a fresh certificate
+# before reconnecting to the same target host and previously approved host key.
+issue_controller_certificate true
 api POST /api/connect "$CONNECT"
 [[ "$CODE" == "200" || "$CODE" == "202" ]] || fail "restarted Setup SSH reconnect returned HTTP $CODE, expected verified-connected 200 or first-contact approval 202"
 RECOVERY_PRESENTED_FP="$(jq -er '.target.fingerprint' "$RESPONSE")"
@@ -603,7 +639,7 @@ else
 fi
 
 # Setup deliberately marks every previously installed operation interrupted
-# when the workstation process exits. Before continuing PKI or administrator
+# when the Setup controller process exits. Before continuing PKI or administrator
 # bootstrap, exercise the same explicit read-only inspection action exposed in
 # the Recent Setup operations UI. It must verify the exact original SSH target,
 # protected manifest, installed release/service, HTTPS health and SQLite
@@ -917,4 +953,4 @@ echo "[setup-ci] PASS: Setup rejected wrong fingerprints, recovered failed NATS 
 echo "[setup-ci] PASS: Setup retained a Master journal after rollback failure, exercised pre-start recovery and reconciled a lost Master response."
 echo "[setup-ci] PASS: killed NATS and Master activation helpers left durable journals and exercised fail-closed/systemd pre-start recovery."
 echo "[setup-ci] PASS: Setup created exactly one first administrator after NATS and Master mTLS readiness."
-echo "[setup-ci] LIMIT: systemd pre-start restart recovery is exercised in a privileged Debian 13 container; a real VM/bare-metal reboot, SELinux-Enforcing host, owner-workstation trust and SSH loss during install remain unqualified."
+echo "[setup-ci] LIMIT: systemd pre-start restart recovery is exercised in a privileged Debian 13 container; a real VM/bare-metal reboot, SELinux-Enforcing host, browser-workstation HTTPS trust and SSH loss during install remain unqualified."

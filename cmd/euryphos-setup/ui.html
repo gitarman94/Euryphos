@@ -10,7 +10,7 @@
 main{max-width:1050px;margin:42px auto;padding:0 22px}.brand{font-size:13px;letter-spacing:.18em;color:var(--accent);font-weight:700}.intro{margin:8px 0 28px}.intro h1{font-size:30px;margin:0}.intro p{color:var(--muted);max-width:760px;margin:6px 0}
 .steps{display:flex;gap:8px;margin:24px 0}.step{border:1px solid var(--line);border-radius:9px;padding:8px 12px;color:var(--muted)}.step.active{border-color:var(--accent);color:var(--text)}
 section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;margin:14px 0}.hidden{display:none}h2{margin:0 0 8px;font-size:20px}p.help{color:var(--muted);margin:4px 0 16px}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.field{display:flex;flex-direction:column;gap:5px}.field.full{grid-column:1/-1}label{font-size:13px;color:#bfccda}input,select{width:100%;background:#111923;color:var(--text);border:1px solid #405064;border-radius:8px;padding:11px 12px;font:inherit}input:focus,select:focus{outline:2px solid #4b8dca;border-color:transparent}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.field{display:flex;flex-direction:column;gap:5px}.field.full{grid-column:1/-1}label{font-size:13px;color:#bfccda}input,select,textarea{width:100%;background:#111923;color:var(--text);border:1px solid #405064;border-radius:8px;padding:11px 12px;font:inherit}textarea{min-height:88px;resize:vertical;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}input:focus,select:focus,textarea:focus{outline:2px solid #4b8dca;border-color:transparent}
 button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16px;font:600 14px system-ui;cursor:pointer}button.secondary{background:#303d4d}button:disabled{opacity:.4;cursor:not-allowed}.actions{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
 .notice{border:1px solid var(--line);border-radius:9px;padding:12px 14px;color:var(--muted);margin:14px 0}.notice.warn{border-color:#7d673c;color:#f0d8a9}.notice.good{border-color:#326d53;color:#b5e9ce}.notice.bad{border-color:#824747;color:#ffc2c2}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}.plan{display:grid;grid-template-columns:220px 1fr;gap:8px}.plan div{padding:8px 0;border-bottom:1px solid var(--line)}.muted{color:var(--muted)}pre{background:#0b1118;border:1px solid var(--line);border-radius:8px;padding:14px;white-space:pre-wrap;max-height:300px;overflow:auto;font:12px/1.55 ui-monospace,monospace}
@@ -20,20 +20,18 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <body>
 <main>
 <div class="brand">EURYPHOS · DEPLOYMENT SETUP</div>
-<div class="intro"><h1>Install to a remote server</h1><p>Run Setup from your administrator workstation or VM. By default, this browser UI is served only on IPv4 loopback; use <code>--remote</code> to bind one selected IPv4 address for a separate browser workstation. The target Linux server does not need a desktop, browser or pre-installed Euryphos services. The initial management connection is SSH.</p></div>
+<div class="intro"><h1>Infrastructure deployment controller</h1><p>Run Setup on an infrastructure controller host or VM. Open its HTTPS page from your administrator workstation; the browser is only the configuration interface. Setup makes outbound SSH connections from the controller to the selected infrastructure targets and performs installation there. It does not SSH into the browser workstation. By default, the page is loopback-only; use <code>--remote</code> to expose the HTTPS page on one selected IPv4 address.</p></div>
 <div class="steps"><div class="step active" id="step-1">1 · Connect</div><div class="step" id="step-2">2 · Layout</div><div class="step" id="step-3">3 · Review</div><div class="step" id="step-4">4 · Install</div></div>
 
 <section id="connect">
-<h2>Connect to the target server</h2><p class="help">Enter the SSH endpoint and credentials for an account with root access. Credentials are held in memory for this Setup session only.</p>
+<h2>Connect to an infrastructure target</h2><p class="help">Enter the target server endpoint and its deployment account. The SSH connection originates from this Setup controller, not from your browser workstation. Credentials are sent to the controller over the verified HTTPS session and held in memory only for this Setup session.</p>
 <div class="grid">
 <div class="field"><label for="host">Hostname or IP address</label><input id="host" placeholder="server01.example.com" autocomplete="off"></div>
 <div class="field"><label for="port">SSH port</label><input id="port" type="number" value="22" min="1" max="65535"></div>
 <div class="field"><label for="username">SSH administrator username</label><input id="username" value="root" autocomplete="username"></div>
-<div class="field"><label for="auth">Authentication method</label><select id="auth"><option value="password">Password</option><option value="private_key">Private key on this workstation</option><option value="agent">SSH agent</option></select></div>
-<div class="field full" id="password-field"><label for="password">SSH password</label><input id="password" type="password" autocomplete="current-password"></div>
-<div class="field full hidden" id="key-field"><label for="keypath">Absolute path to private key on this workstation</label><input id="keypath" placeholder="/home/admin/.ssh/id_ed25519"><label for="keypass">Private key passphrase (if required)</label><input id="keypass" type="password" autocomplete="off"></div>
+<div class="field full" id="certificate-fields"><label for="ssh-controller-public-key">Setup controller SSH public key · this session</label><textarea id="ssh-controller-public-key" rows="3" readonly spellcheck="false" placeholder="Loading ephemeral controller public key…"></textarea><p id="ssh-controller-fingerprint" class="help">Setup generates a composite ML-DSA-44/Ed25519 private key on the infrastructure controller and keeps it only in process memory. This public key is unique to this Setup process; it changes when Setup restarts. Have the offline SSH User CA sign this exact public key for the account below, then paste the signed certificate here. The private key is never sent to the browser.</p><label for="ssh-user-certificate">Signed SSH user certificate for this controller key</label><textarea id="ssh-user-certificate" rows="3" autocomplete="off" spellcheck="false" placeholder="ssh-mldsa44-ed25519-cert-v01@openssh.com ..."></textarea><label for="ssh-user-ca">Trusted SSH user CA public key</label><textarea id="ssh-user-ca" rows="2" autocomplete="off" spellcheck="false" placeholder="ssh-mldsa44-ed25519 ..."></textarea><p class="help">The target server must already trust this User CA public key through sshd <code>TrustedUserCAKeys</code>. The same User CA public key may be trusted by every target; each server retains its own host key. Keep the CA private key offline. Use a short-lived certificate with the SSH account as its principal.</p></div>
 </div>
-<div class="notice">Requirements: Debian 13 or RHEL, Rocky Linux or AlmaLinux 9/10; SSH, systemd, root or non-interactive sudo. Red Hat-family targets require SELinux Enforcing or Permissive. First-time host keys are shown for verification; changed host keys are rejected.</div>
+<div class="notice">Requirements: Debian 13 or RHEL, Rocky Linux or AlmaLinux 9/10; SSH, systemd, root or non-interactive sudo. Red Hat-family targets require SELinux Enforcing or Permissive. The Setup controller must be able to reach the target SSH endpoint. First-time host keys are shown for out-of-band verification; changed host keys are rejected. The current alpha configures one target host; multi-host component placement remains a separate deployment-profile gate.</div>
 <div class="actions"><button id="connect-button" onclick="connectTarget()">Connect and inspect server</button><button class="secondary" onclick="clearCredentials()">Clear credentials</button></div>
 <div id="host-key" class="notice warn hidden"></div>
 <div id="connect-result" class="notice hidden"></div>
@@ -42,7 +40,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <p>Inspect the Master-held manifest and live service state through the verified SSH connection. Checks are read-only; repair, reconfiguration and upgrades remain disabled.</p>
 <button id="inspect-deployment-button" onclick="inspectExistingDeployment()">Inspect deployment manifest over SSH</button>
 <div class="notice">
-<h3>Pair this workstation with Maintenance</h3>
+<h3>Pair the Setup controller with Maintenance</h3>
 <p>Generate a one-time Setup handoff code from Main Server → Maintenance → Deployment, then enter it here. Setup redeems the code only through this verified SSH connection. The code expires after five minutes and can be used once.</p>
 <div class="field"><label for="maintenance-handoff-code">One-time handoff code</label><input id="maintenance-handoff-code" type="text" maxlength="64" autocomplete="one-time-code" spellcheck="false" placeholder="64-character code"></div>
 <div class="actions"><button id="redeem-maintenance-handoff" onclick="redeemMaintenanceHandoff()">Pair with Main Server</button></div>
@@ -63,7 +61,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <p class="help">The recovery snapshot is created on the target server using SQLite's online backup API, then checked for integrity, foreign-key violations, required schema tables and the active primary administrator. It is a same-host recovery copy only. Store a verified copy off-host before any future upgrade approval.</p>
 <div class="actions"><button id="existing-backup-button" onclick="createExistingDeploymentBackup()" disabled>Create verified same-host SQLite backup</button></div>
 <div id="existing-backup-status" class="notice hidden"></div>
-<div class="notice">Signed release verification requires GitHub CLI 2.63.0 or newer on this workstation. Setup verifies the selected Linux archive and SHA256SUMS separately before it records approval. This step does not change the target server.</div>
+<div class="notice">Signed release verification requires GitHub CLI 2.63.0 or newer on the Setup controller. Setup verifies the selected Linux archive and SHA256SUMS separately before it records approval. This step does not change the target server.</div>
 <div class="field">
 <label for="existing-release-tag">Exact published version tag</label>
 <input id="existing-release-tag" type="text" maxlength="64" placeholder="v1.2.3" autocomplete="off">
@@ -104,7 +102,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="muted">Master</div><div>Install Euryphos Master service</div>
 <div class="muted">Database</div><div>Embedded local SQLite</div>
 <div class="muted">NATS</div><div>Pinned NATS Server v2.15.3 is installed; disabled until controlled mTLS activation</div>
-<div class="muted">Initial transport</div><div>SSH from workstation</div>
+<div class="muted">Initial transport</div><div>SSH from Setup infrastructure controller to target</div>
 <div class="muted">Manifest</div><div>Written to the Master after successful installation</div>
 </div>
 <div class="notice warn">Euryphos requires HTTPS from its first launch. Initial installation provisions a self-signed Master HTTPS certificate when a customer-issued certificate has not been supplied. Establish trust in the exact server certificate or trusted CA before browsers and Agents connect. Never bypass hostname or certificate verification.</div>
@@ -203,9 +201,9 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 
 <hr>
 <h2>Optional: Euryphos two-tier private CA</h2>
-<p class="help">Use this path only when the deployment will use an Euryphos-managed CA. Customer PKI users can skip it. Run Setup on a trusted administrator workstation that is separate from the Master; do not create the offline root while running Setup on the Master host. The root is generated and signed locally by this Setup workstation; only its public certificate and the signed issuing chain are sent to the Master. The encrypted root-key export must be backed up offline with its passphrase stored separately.</p>
+<p class="help">Use this path only when the deployment will use an Euryphos-managed CA. Customer PKI users can skip it. Setup must run on a dedicated infrastructure controller separate from the Master. The controller generates the root key in process memory and returns the public certificate plus an encrypted root-key export for the operator to download and back up offline. When signing the online intermediate CSR, the operator submits the encrypted export and passphrase through this authenticated UI; the controller decrypts the key in process memory, signs the CSR, and returns only the public issuing chain. The plaintext root key is never persisted or copied to the Master.</p>
 <div class="notice warn">The online intermediate signing key remains root-only on the Master. The offline root private key is never sent to the Master. Installing this chain stores trust material only; it does not activate TLS or start signing leaf certificates.</div>
-<h3>1. Create the offline root on this workstation</h3>
+<h3>1. Create the offline root on the Setup controller</h3>
 <div class="grid">
 <div class="field"><label for="pki-root-passphrase">Offline root passphrase (minimum 16 characters)</label><input id="pki-root-passphrase" type="password" minlength="16" maxlength="4096" autocomplete="new-password"></div>
 <div class="field"><label for="pki-root-passphrase-confirm">Confirm offline root passphrase</label><input id="pki-root-passphrase-confirm" type="password" minlength="16" maxlength="4096" autocomplete="new-password"></div>
@@ -217,13 +215,13 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="actions"><button id="pki-intermediate-csr-button" onclick="createIntermediatePKICSR()">Generate / retrieve intermediate CSR</button><button class="secondary" id="pki-intermediate-csr-download" onclick="downloadIntermediatePKICSR()" disabled>Download intermediate CSR</button></div>
 <div id="pki-intermediate-csr-status" class="notice hidden"></div>
 <div class="field"><label for="pki-intermediate-csr-output">Online intermediate CSR (public; signing key remains on Master)</label><textarea id="pki-intermediate-csr-output" rows="8" readonly spellcheck="false"></textarea></div>
-<h3>3. Sign the intermediate CSR locally with the offline root</h3>
+<h3>3. Sign the intermediate CSR on the Setup controller with the offline root export</h3>
 <div class="grid">
 <div class="field"><label for="pki-root-certificate-file">Offline root certificate file (root-ca.crt)</label><input id="pki-root-certificate-file" type="file" accept=".crt,.pem,application/x-pem-file"></div>
 <div class="field"><label for="pki-root-encrypted-key-file">Encrypted offline root key file (root-ca.key.age)</label><input id="pki-root-encrypted-key-file" type="file" accept=".age,text/plain"></div>
 <div class="field full"><label for="pki-root-sign-passphrase">Offline root passphrase</label><input id="pki-root-sign-passphrase" type="password" maxlength="4096" autocomplete="off"></div>
 </div>
-<div class="actions"><button id="pki-sign-intermediate-button" onclick="signIntermediateLocally()">Sign intermediate CSR locally</button></div>
+<div class="actions"><button id="pki-sign-intermediate-button" onclick="signIntermediateLocally()">Sign intermediate CSR on Setup controller</button></div>
 <div id="pki-sign-intermediate-status" class="notice hidden"></div>
 <div class="field"><label for="pki-ca-chain-output">Public issuing chain (intermediate followed by root)</label><textarea id="pki-ca-chain-output" rows="10" readonly spellcheck="false"></textarea></div>
 <div class="actions"><button id="pki-install-intermediate-button" onclick="installIntermediateChain()" disabled>Install public issuing chain on Master</button></div>
@@ -351,18 +349,24 @@ async function api(path,body){
  }
  return {status:response.status,data};
 }
+async function loadSSHIdentity(){
+ const publicKey=document.getElementById("ssh-controller-public-key");
+ const fingerprint=document.getElementById("ssh-controller-fingerprint");
+ try{
+  const result=await api("/api/ssh-identity");
+  publicKey.value=result.data.public_key||"";
+  fingerprint.textContent="Algorithm: "+result.data.algorithm+" · Fingerprint: "+result.data.fingerprint+". The matching private key remains on the Setup controller for this process only.";
+ }catch(e){
+  publicKey.value="";
+  fingerprint.textContent="Could not create the Setup controller SSH identity: "+e.message;
+ }
+}
 function show(id){for(const x of ["connect","layout","review","progress","admin"])document.getElementById(x).classList.toggle("hidden",x!==id)}
 function step(n){for(let i=1;i<=4;i++)document.getElementById("step-"+i).classList.toggle("active",i===n)}
-document.getElementById("auth").addEventListener("change",()=>{
- const method=document.getElementById("auth").value;
- const key=method==="private_key", agent=method==="agent";
- document.getElementById("password-field").classList.toggle("hidden",key||agent);
- document.getElementById("key-field").classList.toggle("hidden",!key);
-});
 async function connectTarget(){
  const button=document.getElementById("connect-button");button.disabled=true;
  document.getElementById("host-key").classList.add("hidden");document.getElementById("connect-result").classList.add("hidden");
- const body={host:document.getElementById("host").value,port:Number(document.getElementById("port").value),username:document.getElementById("username").value,auth_method:document.getElementById("auth").value,password:document.getElementById("password").value,private_key_path:document.getElementById("keypath").value,key_passphrase:document.getElementById("keypass").value};
+ const body={host:document.getElementById("host").value,port:Number(document.getElementById("port").value),username:document.getElementById("username").value,auth_method:"ssh_certificate",user_certificate:document.getElementById("ssh-user-certificate").value,user_ca_key:document.getElementById("ssh-user-ca").value};
  try{
   const result=await api("/api/connect",body);
   if(result.status===202 && result.data.status==="host_key_confirmation_required"){
@@ -375,7 +379,7 @@ async function connectTarget(){
    targetState=result.data.target;connected();
   }
  }catch(e){showConnectError(e.message)}
- finally{button.disabled=false}
+ finally{clearCredentials();button.disabled=false}
 }
 async function trustHost(fingerprint){
  try{const r=await api("/api/trust-host-key",{fingerprint});targetState=r.data.target;connected()}
@@ -671,7 +675,7 @@ async function buildExistingDeploymentPlan(){
   const result=await api("/api/plan-existing-deployment",{operation:document.getElementById("existing-operation").value});
   renderExistingDeploymentPlan(result.data.plan);
   if(result.data.journaled===true){
-   status.textContent+=" A read-only review record was saved in this workstation's private operation journal.";
+   status.textContent+=" A read-only review record was saved in the Setup controller's private operation journal.";
    await refreshStatus();
   }
  }catch(e){
@@ -680,7 +684,7 @@ async function buildExistingDeploymentPlan(){
   button.disabled=false;button.textContent="Re-read live server and generate review";
  }
 }
-function clearCredentials(){document.getElementById("password").value="";document.getElementById("keypass").value=""}
+function clearCredentials(){for(const id of ["ssh-user-certificate","ssh-user-ca"])document.getElementById(id).value=""}
 async function goReview(){
  if(!targetState){showConnectError("Connect to a remote server first.");return}
  const button=document.getElementById("review-plan-button");
@@ -764,7 +768,7 @@ function renderOperationHistory(items,available,error){
  if(!available){
   const p=document.createElement("p");p.textContent="Durable operation journal unavailable: "+(error||"local persistence could not be initialized")+". Plan approval is disabled until this is corrected.";root.append(p);refreshExistingOperationControls();return;
  }
- if(!items.length){root.textContent="No previous Setup operations are recorded on this workstation.";refreshExistingOperationControls();return}
+ if(!items.length){root.textContent="No previous Setup operations are recorded on the Setup controller.";refreshExistingOperationControls();return}
  for(const op of items){
   const entry=document.createElement("div");
   const heading=document.createElement("strong");
@@ -808,7 +812,7 @@ function renderOperationHistory(items,available,error){
      entry.append(verified);
     }else{
      const instructions=document.createElement("p");
-     instructions.textContent="Download this backup from Main Server → Maintenance → Database, move it to separate storage, then browse to and select the copy from that separate location below. Setup streams the selected file through the local workstation app to compare its exact size and SHA-256; it discards the file data and does not save another copy. The destination label is your attestation; Setup cannot inspect the physical storage location.";
+     instructions.textContent="Download this backup from Main Server → Maintenance → Database, move it to separate storage, then browse to and select the copy from that separate location below. Setup streams the selected file through the infrastructure controller process to compare its exact size and SHA-256; it discards the file data and does not save another copy. The destination label is your attestation; Setup cannot inspect the physical storage location.";
      entry.append(instructions);
      const file=document.createElement("input");
      file.type="file";file.accept=".sqlite,application/octet-stream";
@@ -1532,7 +1536,7 @@ async function inspectExistingDeploymentActivationTransactionFromUI(operation,st
    if(allowed.includes(data.status)&&data.final_backup_verified===true&&data.rollback_inputs_verified===true){
     const panel=document.createElement("div");panel.setAttribute("data-activation-reconcile","1");panel.className="detail-item";
     const expected="RECONCILE EURYPHOS OPERATION "+operation.id+" AS "+data.status;
-    const note=document.createElement("p");note.textContent="The read-only inspector verified this state and both target-side rollback inputs. To accept only this observed state into the workstation journal, select the exact off-host snapshot again and type: "+expected+". This action does not change the remote host.";
+    const note=document.createElement("p");note.textContent="The read-only inspector verified this state and both target-side rollback inputs. To accept only this observed state into the Setup controller journal, select the exact off-host snapshot again and type: "+expected+". This action does not change the remote host.";
     const file=document.createElement("input");file.type="file";file.accept=".sqlite,application/octet-stream";file.setAttribute("aria-label","Reselect exact off-host final SQLite rollback snapshot for journal reconciliation");
     const destination=document.createElement("input");destination.type="text";destination.maxLength=128;destination.value=(operation.existing_operation||{}).final_rollback_offhost_destination||"";destination.placeholder="Previously verified off-host destination label";
     const confirmation=document.createElement("input");confirmation.type="text";confirmation.maxLength=220;confirmation.placeholder=expected;confirmation.setAttribute("aria-label","Type exact activation reconciliation phrase");
@@ -1914,7 +1918,7 @@ async function refreshPKIRenewals(){
   const result=await api("/api/pki/renewals");
   const records=result.data.records||[];
   if(!result.data.journal_available){root.textContent="Durable PKI renewal journal unavailable: "+(result.data.journal_error||"unknown error");return}
-  if(records.length===0){root.textContent="No pending or previously approved renewal operations are recorded on this workstation.";return}
+  if(records.length===0){root.textContent="No pending or previously approved renewal operations are recorded on the Setup controller.";return}
   for(const record of records){
    const card=document.createElement("div");
    const heading=document.createElement("strong");
@@ -2035,7 +2039,7 @@ async function createMasterPKICSR(){
   output.value=result.data.csr_pem;
   document.getElementById("pki-download-csr-button").disabled=false;
   document.getElementById("pki-issue-internal-ca-button").disabled=false;
-  status.className="notice good";status.textContent="CSR generated. The private key is stored on the target and was not transferred to this workstation. This key slot is create-once; use a reviewed replacement workflow rather than overwriting it.";
+  status.className="notice good";status.textContent="CSR generated. The private key is stored on the target and was not transferred to the Setup controller or browser workstation. This key slot is create-once; use a reviewed replacement workflow rather than overwriting it.";
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
 }
@@ -2744,6 +2748,7 @@ async function revokeInstructionSigningKey(){
  }catch(e){setInstructionSignerStatus(e.message||"Instruction signer revocation failed.","bad");ensureInstructionSigningKeyLoaded()}
 }
 
+loadSSHIdentity();
 refreshStatus();
 </script>
 </body></html>

@@ -29,14 +29,14 @@ The first real-host test is **one full Debian 13 systemd VM or bare-metal Server
 
 There are two different programs involved:
 
-- **Workstation Setup:** `cmd/euryphos-setup`, a temporary HTTPS browser UI that runs on the administrator's workstation or a remote Linux VM. It connects to the target Linux server over SSH. By default the UI is loopback-only; remote browser access is an explicit, token-authenticated mode described below. It is not installed as a permanent service.
+- **Setup controller:** `cmd/euryphos-setup` runs on an infrastructure host or VM and serves a temporary HTTPS configuration UI. The administrator's workstation runs only the browser. The Setup controller originates SSH connections to infrastructure targets. By default the UI is loopback-only; remote browser access is an explicit, token-authenticated mode described below. Setup is not installed as a permanent service.
 - **Target installer:** `scripts/install.sh`, which Setup transfers to the target over the verified SSH session. Setup pins the Server source commit and the exact installer-script SHA-256 in the reviewed plan. The target source-builds the Server.
 
 This is a development/qualification source-build workflow, not a signed downloadable release.
 
 ### Running Setup on a VM with a remote browser
 
-The default command binds Setup to `127.0.0.1` only. Keep that mode when the browser runs on the same machine. When Setup runs on a headless VM or remote workstation and the operator's browser runs elsewhere, start it with explicit remote mode:
+The default command binds Setup to `127.0.0.1` only. Keep that mode when the browser runs on the same machine. When Setup runs on a headless infrastructure controller VM and the operator's browser runs elsewhere, start it with explicit remote mode:
 
 ```bash
 ./euryphos-setup-linux-amd64 --remote
@@ -80,13 +80,13 @@ Starting resource baseline: 2 vCPU, 2 GiB RAM, 10 GB total disk and 5 GB free. M
 
 Prepare the following before Setup:
 
-- The target is reachable from the workstation over SSH.
+- The target SSH endpoint is reachable from the infrastructure controller host. The administrator's browser workstation does not need target SSH network access.
 - The target can reach the Debian package mirrors, GitHub over HTTPS/TCP 443, and the configured Go module proxy/checksum services over HTTPS. With the default Go settings these are `proxy.golang.org` and `sum.golang.org`; allow the corresponding endpoints through your outbound policy. The source installer uses the Go package from the distribution only as a bootstrap (Go 1.23 or later), then selects the exact toolchain declared by the pinned Server `go.mod` (Go 1.27.5 on this PR branch) using `GOTOOLCHAIN=auto`. Go's normal module checksum verification must remain enabled: do not set `GOSUMDB=off` or force `GOTOOLCHAIN=local`.
 - The operator has root access or a non-root account with non-interactive `sudo -n` privileges. Setup does not retain an interactive sudo prompt for remote commands.
 - Choose one local IPv4 address for the single-node host. A second local IPv4 is optional and is needed only when Master HTTPS and NATS WSS must both bind TCP 443 on the same host.
 - Preferred simple layout for one NIC/one IPv4: NATS WSS on `<server-ip>:443` and Master HTTPS on the same `<server-ip>` using a different port such as `8443`. If Master HTTPS must also use TCP 443, assign a second local IPv4 (which may be an IP alias on the same NIC) and bind each process to its own IP. The two processes cannot share one local IP:443.
 - Create one DNS A record for the NATS ingress FQDN, resolving exclusively to the selected Agent-ingress IPv4. For this initial run, do not publish extra A/AAAA records that point elsewhere. Create/confirm the Master HTTPS DNS name separately.
-- Allow inbound TCP 443 to the target's NATS ingress IP and inbound SSH from the administrator workstation. Allow the test Agent host outbound TCP 443 to the NATS ingress. Do not expose native NATS TCP 4222 or other internal listeners publicly.
+- Allow inbound TCP 443 to the target's NATS ingress IP and inbound SSH from the Setup infrastructure controller. Allow the test Agent host outbound TCP 443 to the NATS ingress. Do not expose native NATS TCP 4222 or other internal listeners publicly.
 
 Example address plan (replace every documentation address/name):
 
@@ -101,14 +101,14 @@ The example IPs above are documentation-only and must not be copied literally.
 
 ## 3. SSH prerequisites — target server only
 
-Setup's SSH client is used only for administrator workstation → Server infrastructure installation/maintenance. **Agents never use SSH and receive no SSH keys, credentials or trust material.**
+Setup's SSH client runs on the infrastructure controller and is used only for controller → target-server installation/maintenance. The administrator's browser workstation is never an SSH endpoint. **Agents never use SSH and receive no SSH keys, credentials or trust material.**
 
 The current Setup branch requires:
 
 - KEX: `mlkem768x25519-sha256`
 - Host signature: `ssh-mldsa44-ed25519`
 - If public-key user authentication is selected, the user key must also be `ssh-mldsa44-ed25519`.
-- Password authentication is supported only inside the already-established hybrid-protected SSH session.
+- Password authentication is disabled in this alpha. Use the short-lived composite SSH user certificate; the target must already trust the User CA. A separate bounded password path may be added only for the dedicated User CA trust-bootstrap operation under #171.
 
 Debian 13 stable OpenSSH 10.0p1 is below the composite-signature requirement. Debian `trixie-backports` currently publishes OpenSSH 10.6p2. Use the official Debian backports instructions and package metadata:
 
@@ -163,17 +163,23 @@ Confirm the effective output includes the ML-DSA host-key path, KEX `mlkem768x25
 sudo systemctl reload ssh
 ```
 
-For the first Setup qualification, use a composite private-key file rather than assuming the workstation SSH agent supports this signature. The workstation must also have an OpenSSH 10.6+ `ssh-keygen` to create the key. Generate it on the workstation and install only its public half into the target account's `authorized_keys`:
+Setup generates a fresh composite ML-DSA-44/Ed25519 SSH client keypair on the infrastructure controller for each Setup process. The private key remains in the controller process memory, is not written to disk, and is never sent to the browser. The authenticated UI displays only the public key and its SHA-256 fingerprint. Copy that exact public key to the offline SSH User CA signing environment and issue a short-lived user certificate for the target account. Paste the signed certificate and the User CA public key into Setup. Setup validates the composite subject/CA algorithms, CA signature, account principal, finite validity window and certificate-to-controller-key match before connecting. Restarting Setup creates a new keypair and invalidates the prior session's certificate.
+
+For the current single-target alpha, provision the User CA public key to the target before using certificate authentication. The target sshd must trust that key through `TrustedUserCAKeys`. The target's own composite host key remains unique and its fingerprint must be verified out-of-band on first connection. Do not copy a server host private key between machines. Shared CA trust and automated distribution/rotation across a fleet are part of the distributed deployment work under #171, not yet implemented.
+
+Example offline issuance on the SSH User CA system, after securely copying the controller's public key into `euryphos-controller.pub`:
 
 ```bash
-ssh-keygen -t mldsa44-ed25519 -f ~/.ssh/euryphos-setup
+ssh-keygen -s /secure/offline/ssh-user-ca \
+  -I "euryphos-setup-$(date -u +%Y%m%dT%H%M%SZ)" \
+  -n root -V +10m -O clear euryphos-controller.pub
 ```
 
-Select **Private key on this workstation** in Setup and provide that private-key path. Password authentication is also possible only when the target sshd already permits it; it is still protected inside the required hybrid SSH session. Do not enable classical host/user signatures or weaken sshd algorithms to make an old client work.
+Use the actual target account in `-n`; use a short validity period and `-O clear` so the certificate grants no agent/port/X11 forwarding or interactive-PTY extensions. Keep the CA private key offline. Transfer only the signed `euryphos-controller-cert.pub` and CA public key back into the authenticated Setup browser UI. The current alpha does not expose password authentication: the target must already trust the User CA, and all Setup operations require the controller's short-lived composite user certificate. A separate bounded bootstrap path may be added only with the dedicated CA-trust provisioning flow under #171. Never enable classical KEX or signatures or weaken sshd policy to make an old client work.
 
-## 4. Build and start Setup on the workstation
+## 4. Build and start Setup on the infrastructure controller
 
-For owner alpha testing, download only the public GitHub Release asset linked above. Do not use an earlier Actions artifact or a moving-branch binary.
+**BLOCKED pending PR #209:** The only published GitHub Release asset predates the infrastructure-controller SSH correction and must not be used for installation or SSH certificate testing. After PR #209 passes exact-head CI and a replacement release is published, download that replacement onto the infrastructure controller host that will execute Setup. The administrator's workstation only opens the browser UI and does not need an SSH client, SSH private key file, SSH agent or network route to the target SSH port. Do not use an earlier Actions artifact or a moving-branch binary.
 
 After downloading and extracting the artifact:
 
@@ -209,7 +215,7 @@ The repository pins Go toolchain 1.27.5. Build with that toolchain. A build may 
 
 - The complete HTTPS URL for the browser workstation. In remote mode, it is displayed as a separate first step and contains a private session access token.
 - The temporary Setup root CA SHA-256 fingerprint (calculated over DER, not PEM bytes). Loopback mode also prints the VM-side public PEM path. Remote mode instead displays four numbered operator steps, the Desktop filename `euryphos-setup-root.pem`, the Linux fingerprint-check command and the complete public PEM block under separate copy headings.
-- The local SSH known-hosts path.
+- The Setup controller's SSH known-hosts path.
 
 Keep the terminal open while using Setup. In remote mode, save only the complete PEM certificate block from the end of the output into the named Desktop file on the browser workstation; do not copy the surrounding heading lines or transfer the VM-side PEM file. The local server leaf is signed by a temporary, path-length-zero ML-DSA-44 root CA. The root CA and server leaf each use ML-DSA-44 keys and signatures; the TLS handshake additionally requires TLS 1.3 with the configured X25519MLKEM768 hybrid key exchange. Chrome 150 or later supports ML-DSA certificates in private PKI hierarchies ([Google Chrome release notes](https://support.google.com/chrome/a/answer/10314655)); Mozilla reports Firefox post-quantum TLS authentication is usable for private certificate infrastructures ([Mozilla's post-quantum transition update](https://blog.mozilla.org/en/mozilla/post-quantum-transition/)). Verify the actual browser version/build on the workstation before use; the automated Go TLS test does not replace the browser test. Compare the root certificate SHA-256 fingerprint (the DER certificate fingerprint printed by Setup) against the exact imported root before trusting it. Never bypass a certificate warning, import a leaf as a trust anchor, or proceed when the fingerprint differs. A browser that cannot negotiate/validate the ML-DSA-44 chain and hybrid group must fail closed; there is no ECDSA or classical fallback.
 
@@ -280,7 +286,7 @@ if certutil -d "sql:$NSS_DB" -L -n "$ROOT_NICK" >/dev/null 2>&1; then
 fi
 ```
 
-Setup attempts to remove the temporary PEM file on every process exit. If filesystem permissions or another OS error prevents removal, Setup prints a visible warning with the exact path; verify that path is absent before considering workstation cleanup complete. The PEM contains only the public root certificate, but it is still temporary trust material and should not be left behind. Browser trust-store entries are separate and are not removed by Setup; verify removal of the exact root entry before considering workstation cleanup complete.
+Setup attempts to remove the temporary PEM file on every process exit. If filesystem permissions or another OS error prevents removal, Setup prints a visible warning with the exact path; verify that path is absent before considering browser-workstation cleanup complete. The PEM contains only the public root certificate, but it is still temporary trust material and should not be left behind. Browser trust-store entries are separate and are not removed by Setup; verify removal of the exact root entry before considering browser-workstation cleanup complete.
 
 ### Owner-workstation profile acceptance — mandatory; not covered by headless CI
 
@@ -293,7 +299,7 @@ Perform this procedure on the actual administrator workstation, under the normal
 3. Copy the complete PEM block from the VM terminal and paste it into `$HOME/euryphos-setup-root.pem` on the browser workstation using the here-document in Section 4. This is text copy/paste, not file transfer; SSH/scp are not needed for certificate trust bootstrapping. Compare the local certificate's DER SHA-256 fingerprint with the exact value printed by Setup, then import only that root CA into the browser/OS trust store for TLS server authentication. Restart the actual browser process and verify that the remote Setup URL loads. Do not import the leaf, enable email/object-signing trust, or add a classical fallback.
 4. Stop Setup normally. Verify the VM-side temporary PEM path no longer exists. Remove the exact root entry from the same browser profile/OS trust store, delete `$HOME/euryphos-setup-root.pem`, restart the browser and verify the former Setup URL is rejected again. Record the browser version, trust-store/profile used, fingerprint, import result, removal result and restart evidence.
 5. Restart Setup under the same OS account and profile. Verify the new root fingerprint differs from the previous run and that the removed root does not trust it. Import the new root, restart the real browser, and verify the UI loads. Stop Setup, verify PEM cleanup, remove the new root, restart the browser and verify the URL is rejected.
-6. For the reconnect portion, use the disposable target from Section 5.2. Start an approved, non-production Setup operation, interrupt the Setup process/session at a documented transaction boundary, then restart Setup under the same workstation account. Verify the existing `operations.json` journal is read rather than replaced; reconnect only to the original SSH host, port, account and out-of-band verified host-key fingerprint; select **Inspect first-install outcome**; and verify the consumed plan is not replayed. Preserve the journal and logs if the state is partial or uncertain.
+6. For the reconnect portion, use the disposable target from Section 5.2. Start an approved, non-production Setup operation, interrupt the Setup process/session at a documented transaction boundary, then restart Setup on the infrastructure controller under the same controller OS account. Verify the existing `operations.json` journal is read rather than replaced; reconnect only to the original SSH host, port, account and out-of-band verified host-key fingerprint; select **Inspect first-install outcome**; and verify the consumed plan is not replayed. Preserve the journal and logs if the state is partial or uncertain.
 7. Verify that no temporary root entry remains in the actual trust store and no temporary root PEM remains on the VM or browser workstation. Do not upload the private Setup journal, private keys, passwords, bootstrap credentials or unredacted authorization material.
 
 **Pass criteria:** the actual profile rejects before import, accepts only after exact-root import, rejects again after exact-root removal, accepts a new ephemeral root only after its own verified import, and successfully restarts/reconnects to the exact original target without replaying a consumed plan. Any fingerprint mismatch, retained trust entry, missing PEM cleanup, changed SSH identity, lost journal or non-read-only recovery action is a fail. Attach redacted evidence to Server issue #22. For the owner-authorized disposable alpha, complete this workstation profile before proceeding to the full-system Server stage. Independent runbook review is not a prerequisite to this alpha; it remains required before release/production use.
@@ -304,9 +310,9 @@ The Go `crypto/mldsa` package is part of the pinned Go 1.27.5 toolchain. Go docu
 
 In the Setup browser UI:
 
-1. Enter the target hostname/IP, SSH port (normally 22), and administrator account.
-2. Select password, a workstation private key, or the workstation SSH agent. For public-key authentication, only the composite ML-DSA-44/Ed25519 key is accepted.
-3. On the first connection, compare the displayed SSH host-key fingerprint with the value confirmed at the target console. Trust it only when it matches. A changed host key is rejected; do not bypass that check.
+1. Enter the target hostname/IP, SSH port (normally 22), and administrator account. Setup on the infrastructure controller opens the SSH connection to that target.
+2. Select **Short-lived SSH user certificate (PQC)**. Copy the public key displayed by Setup to the offline SSH User CA, obtain a short-lived signed user certificate for the selected account, then paste the certificate and User CA public key into the UI. Setup generates and retains the matching private key on the controller; no private key enters the browser. The target sshd must already trust that User CA public key. Setup clears the certificate and CA-key input fields after the connection attempt.
+3. For the first connection, compare the target's composite SSH host-key fingerprint with the value confirmed at the target console or another trusted channel. Trust it only when it matches. A changed host key is rejected; do not bypass that check. The current alpha pins each host key; shared SSH Host CA trust is a fleet-deployment enhancement under #171.
 4. Inspect the target preflight. Resolve any OS, resource, package-mirror, GitHub/TCP443, sudo, systemd or management-port issue before continuing.
 5. Select **Basic · single-node Master + SQLite + required NATS**. Enter the explicit Master HTTPS management IPv4:port. Use the selected management IP; do not use a wildcard address. Confirm the same IP:port is not assigned to NATS WSS.
 6. Generate the plan, review its target, source commit, installer SHA-256, network binding and action list, then approve the exact plan.
@@ -318,7 +324,7 @@ The target-side source build is pinned by the reviewed plan. Setup currently res
 
 Do not approve a replacement plan or rerun the old operation when a Setup install ends with an uncertain outcome.
 
-1. Restart the same Workstation Setup build under the same workstation OS user/profile. Setup stores its durable journal at `<os.UserConfigDir()>/Euryphos/Setup/operations.json`; on Linux this is `${XDG_CONFIG_HOME:-$HOME/.config}/Euryphos/Setup/operations.json` (when `XDG_CONFIG_HOME` is unset, it defaults to `$HOME/.config`), and on Windows it is `%AppData%\Euryphos\Setup\operations.json`. On Unix-like workstations, Setup creates the containing directories with mode 0700 and the journal with mode 0600; on Windows, preserve the current user's profile ACLs. Do not run the restarted app under root or a different workstation user, delete/move the journal, or replace it with a backup; doing so changes or loses the operation history.
+1. Restart the same Setup controller build under the same infrastructure-controller OS user/profile. Setup stores its durable journal at `<os.UserConfigDir()>/Euryphos/Setup/operations.json`; on Linux this is `${XDG_CONFIG_HOME:-$HOME/.config}/Euryphos/Setup/operations.json` (when `XDG_CONFIG_HOME` is unset, it defaults to `$HOME/.config`), and on Windows it is `%AppData%\Euryphos\Setup\operations.json`. On Unix-like controller hosts, Setup creates the containing directories with mode 0700 and the journal with mode 0600; on Windows, preserve the controller service account's profile ACLs. Do not run the restarted app under root or a different workstation user, delete/move the journal, or replace it with a backup; doing so changes or loses the operation history.
 2. Reconnect to the original target using the same hostname/IP, SSH port, account and host-key fingerprint. If the fingerprint changed, stop and verify the host identity through the target console or another trusted channel. Confirm the supported browser validates the ML-DSA-44 server leaf through the temporary root CA and establishes TLS 1.3 X25519MLKEM768; after Setup exits, remove the exact root trust entry and verify it is gone. Never accept a classical certificate or group fallback.
 3. Open **Recent Setup operations** and select **Inspect first-install outcome** for the interrupted operation. This is a read-only inspection; the consumed plan is never replayed.
 4. Interpret the result:
@@ -396,11 +402,11 @@ The Setup UI's **Optional: Euryphos two-tier private CA** workflow is for deploy
 
 For the Euryphos-managed test path:
 
-1. Run Setup on a trusted administrator workstation separate from the Master.
+1. Run Setup on the infrastructure controller, separate from the Master; access its HTTPS interface from a trusted administrator workstation.
 2. Create the offline root using a passphrase of at least 16 characters. Download the public root certificate and encrypted root-key export.
 3. Back up the encrypted private-key export offline. Keep the passphrase separately. Never copy the offline root private key to the Master.
 4. Generate/retrieve the online intermediate CSR on the Master; download it.
-5. Sign the CSR locally on the trusted Setup workstation with the offline root.
+5. Submit the encrypted offline-root export, passphrase and CSR through the authenticated Setup UI. The Setup controller decrypts the root key in process memory, signs the CSR, and returns the intermediate certificate. Do not persist the unencrypted root key or copy it to the target.
 6. Install the public issuing chain on the Master. The online intermediate signing key remains root-only on the Master; the offline root does not.
 
 Do not proceed until the public root and intermediate chain are backed up and the operator can identify which trust bundle will be supplied to the external Agent.

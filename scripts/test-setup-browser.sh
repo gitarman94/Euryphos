@@ -30,7 +30,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-command -v go >/dev/null 2>&1 || fail "Go is required to build Workstation Setup"
+command -v go >/dev/null 2>&1 || fail "Go is required to build the Setup controller"
 command -v certutil >/dev/null 2>&1 || fail "NSS certutil is required; install libnss3-tools"
 command -v python3 >/dev/null 2>&1 || fail "Python 3 is required to verify the DER certificate fingerprint"
 playwright_python="${EURYPHOS_PLAYWRIGHT_PYTHON:-python3}"
@@ -61,7 +61,7 @@ else
   (
     cd "$repo_root"
     go build -trimpath -o "$setup_bin" ./cmd/euryphos-setup
-  ) || fail "could not build Workstation Setup"
+  ) || fail "could not build Setup controller"
 fi
 
 nss_db="$HOME/.local/share/pki/nssdb"
@@ -72,10 +72,14 @@ certutil -N -d "sql:$nss_db" --empty-password
 read_setup_identity() {
   local log_file="$1"
   local attempt
+  local url_line=""
   for attempt in $(seq 1 100); do
-    if grep -Fq "Open this complete HTTPS address from the browser workstation:" "$log_file" &&
-       grep -Fq "Temporary Setup root CA SHA-256 fingerprint:" "$log_file" &&
-       grep -Fq "Temporary public Setup root CA certificate file:" "$log_file"; then
+    url_line="$(grep -Eo 'https://([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]+/#access=[a-f0-9]{64}' "$log_file" | tail -n 1 || true)"
+    if [[ -n "$url_line" ]] &&
+       { grep -Fq "Temporary Setup root CA SHA-256 fingerprint:" "$log_file" ||
+         grep -Fq "Expected SHA-256 fingerprint (DER):" "$log_file"; } &&
+       { grep -Fq "Temporary public Setup root CA certificate file:" "$log_file" ||
+         [[ -n "$(find "$tmp_root" -maxdepth 1 -type f -name 'euryphos-setup-https-*.pem' -print -quit)" ]]; }; then
       break
     fi
     if [[ -n "$setup_pid" ]] && ! kill -0 "$setup_pid" 2>/dev/null; then
@@ -85,14 +89,19 @@ read_setup_identity() {
     sleep 0.1
   done
 
-  SETUP_URL="$(sed -n 's/^Open this complete HTTPS address from the browser workstation: //p' "$log_file" | tail -n 1)"
-  ROOT_FINGERPRINT="$(sed -n 's/^Temporary Setup root CA SHA-256 fingerprint: //p' "$log_file" | tail -n 1)"
+  SETUP_URL="$(sed -n -e 's/^Open this address in the browser on this computer: //p' \
+    -e 's/^Open this complete HTTPS address from the browser workstation: //p' "$log_file" | tail -n 1)"
+  [[ -n "$SETUP_URL" ]] || SETUP_URL="$url_line"
+  ROOT_FINGERPRINT="$(sed -n -e 's/^Temporary Setup root CA SHA-256 fingerprint: //p' \
+    -e 's/^[[:space:]]*Expected SHA-256 fingerprint (DER): //p' "$log_file" | tail -n 1)"
   ROOT_PEM="$(sed -n 's/^Temporary public Setup root CA certificate file: //p' "$log_file" | tail -n 1)"
+  [[ -n "$ROOT_PEM" ]] || ROOT_PEM="$(find "$tmp_root" -maxdepth 1 -type f -name 'euryphos-setup-https-*.pem' -print -quit)"
 
   [[ "$SETUP_URL" =~ ^https://[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+/#access=[a-f0-9]{64}$ ]] || {
     cat "$log_file" >&2
     fail "Setup did not print an IPv4 HTTPS URL with a 256-bit token fragment"
   }
+  
   actual_url_host="${SETUP_URL#https://}"
   actual_url_host="${actual_url_host%%:*}"
   [[ "$actual_url_host" == "$expected_setup_ipv4" ]] || {
@@ -130,7 +139,7 @@ PY
     sed -n '/^-----BEGIN CERTIFICATE-----$/,/^-----END CERTIFICATE-----$/p' "$log_file" > "$printed_root"
     cmp -s "$printed_root" "$ROOT_PEM" || fail "remote Setup did not print the exact public root PEM"
     grep -Fq "SSH/file transfer is not required." "$log_file" || fail "remote Setup did not explain the terminal copy/paste trust path"
-    grep -Fq "Never bypass browser certificate warnings." "$log_file" || fail "remote Setup did not warn against bypassing browser certificate warnings"
+    grep -Fq "Never bypass a browser certificate warning." "$log_file" || fail "remote Setup did not warn against bypassing browser certificate warnings"
   fi
 }
 
@@ -207,7 +216,7 @@ with sync_playwright() as playwright:
         if title != "Euryphos Setup":
             raise SystemExit(f"Chrome loaded an unexpected page after trust import: {title!r}")
         body = page.locator("body").inner_text(timeout=5000)
-        if "Install to a remote server" not in body:
+        if "Infrastructure deployment controller" not in body:
             raise SystemExit("Chrome did not render the expected Setup UI body")
         expected_token = url.partition("#access=")[2]
         if not expected_token or page.url.find("#access=") >= 0:
@@ -248,7 +257,7 @@ remove_setup_root() {
   fi
 }
 
-echo "Starting default Workstation Setup with a fresh temporary ML-DSA root CA."
+echo "Starting default local Setup controller with a fresh temporary ML-DSA root CA."
 expected_setup_ipv4="127.0.0.1"
 start_setup "$tmp_root/setup.log" "$expected_setup_ipv4"
 first_fingerprint="$ROOT_FINGERPRINT"
@@ -269,7 +278,7 @@ echo "PASS: default Setup shutdown removes its temporary public root PEM and tru
 
 remote_ipv4="$(ip -o -4 address show scope global | awk '{split($4, address, "/"); print address[1]; exit}')"
 [[ "$remote_ipv4" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "could not discover a non-loopback IPv4 address for remote Setup browser qualification"
-echo "Starting remote Workstation Setup bound to $remote_ipv4."
+echo "Starting remote Setup controller bound to $remote_ipv4."
 start_setup "$tmp_root/setup-remote.log" "$remote_ipv4" --ipv4 "$remote_ipv4"
 second_fingerprint="$ROOT_FINGERPRINT"
 second_pem="$ROOT_PEM"

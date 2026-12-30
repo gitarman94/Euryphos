@@ -98,12 +98,13 @@ sudo useradd --user-group --create-home --shell /bin/bash "${ssh_user}"
 ssh_user_created=1
 printf '%s:%s\n' "${ssh_user}" "${test_password_hash}" | sudo chpasswd --encrypted
 unset test_password_hash
-sudo install -d -o "${ssh_user}" -g "${ssh_user}" -m 0700 "/home/${ssh_user}/.ssh"
-
 "${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/host_key"
+"${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/user_ca"
 "${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/user_key"
-sudo install -o "${ssh_user}" -g "${ssh_user}" -m 0600 "${work}/user_key.pub" "/home/${ssh_user}/.ssh/authorized_keys"
-sudo -u "${ssh_user}" test -r "/home/${ssh_user}/.ssh/authorized_keys"
+# The daemon trusts only the generated composite SSH User CA.
+"${ssh_keygen}" -q -s "${work}/user_ca" \
+  -I "euryphos-ci-${ssh_user}" -n "${ssh_user}" -V +10m -O clear "${work}/user_key.pub"
+sudo install -o root -g root -m 0644 "${work}/user_ca.pub" "${work}/trusted_user_ca.pub"
 # Choose a high, ephemeral TCP port and let sshd bind only to loopback.
 port="$(shuf -i 22000-59000 -n 1)"
 cat > "${work}/sshd_config" <<EOF
@@ -113,14 +114,16 @@ Port ${port}
 HostKey ${work}/host_key
 HostKeyAlgorithms ssh-mldsa44-ed25519
 KexAlgorithms mlkem768x25519-sha256
-PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519
+PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519-cert
+CASignatureAlgorithms ssh-mldsa44-ed25519
 PubkeyAuthentication yes
 AuthenticationMethods publickey
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin yes
 AllowUsers ${ssh_user}
-AuthorizedKeysFile .ssh/authorized_keys
+AuthorizedKeysFile none
+TrustedUserCAKeys ${work}/trusted_user_ca.pub
 StrictModes no
 AllowTcpForwarding no
 AllowAgentForwarding no
@@ -159,12 +162,18 @@ actual_host_keys="$(effective_algorithm_value hostkeyalgorithms)" || {
 }
 actual_user_signatures="$(effective_algorithm_value pubkeyacceptedalgorithms)" || {
   echo "OpenSSH did not report its effective public-key authentication signature policy." >&2
-  grep -iE '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms) ' <<< "$effective_config" >&2 || true
+  grep -iE '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms|casignaturealgorithms) ' <<< "$effective_config" >&2 || true
+  exit 1
+}
+actual_ca_signatures="$(effective_algorithm_value casignaturealgorithms)" || {
+  echo "OpenSSH did not report its effective certificate-authority signature policy." >&2
+  grep -iE '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms|casignaturealgorithms) ' <<< "$effective_config" >&2 || true
   exit 1
 }
 printf 'OpenSSH effective KEX policy: %s\n' "$actual_kex"
 printf 'OpenSSH effective host-key signature policy: %s\n' "$actual_host_keys"
-printf 'OpenSSH effective user-key signature policy: %s\n' "$actual_user_signatures"
+printf 'OpenSSH effective user-certificate signature policy: %s\n' "$actual_user_signatures"
+printf 'OpenSSH effective CA signature policy: %s\n' "$actual_ca_signatures"
 [[ "$actual_kex" == "mlkem768x25519-sha256" ]] || {
   echo "OpenSSH effective KEX policy is not exactly the approved hybrid algorithm; classical KEX is not permitted." >&2
   exit 1
@@ -173,8 +182,12 @@ printf 'OpenSSH effective user-key signature policy: %s\n' "$actual_user_signatu
   echo "OpenSSH effective host-key signature policy is not exactly the approved composite algorithm." >&2
   exit 1
 }
-[[ "$actual_user_signatures" == "ssh-mldsa44-ed25519" ]] || {
-  echo "OpenSSH effective public-key signature policy is not exactly the approved composite algorithm." >&2
+[[ "$actual_user_signatures" == "ssh-mldsa44-ed25519-cert" ]] || {
+  echo "OpenSSH effective user-certificate policy is not exactly the approved composite certificate algorithm." >&2
+  exit 1
+}
+[[ "$actual_ca_signatures" == "ssh-mldsa44-ed25519" ]] || {
+  echo "OpenSSH effective CA signature policy is not exactly the approved composite algorithm." >&2
   exit 1
 }
 host_key_type="$(awk '{print $1}' "${work}/host_key.pub")"
@@ -221,6 +234,8 @@ chmod 0600 "${work}/known_hosts" "${work}/user_key"
 export EURY_OPENSSH_PQC_ADDR="127.0.0.1:${port}"
 export EURY_OPENSSH_PQC_USER="${ssh_user}"
 export EURY_OPENSSH_PQC_PRIVATE_KEY="${work}/user_key"
+export EURY_OPENSSH_PQC_USER_CERT="${work}/user_key-cert.pub"
+export EURY_OPENSSH_PQC_USER_CA="${work}/user_ca.pub"
 export EURY_OPENSSH_PQC_KNOWN_HOSTS="${work}/known_hosts"
 
 go test ./cmd/euryphos-setup -run '^TestOpenSSH10PQCInterop$' -count=1 -v
