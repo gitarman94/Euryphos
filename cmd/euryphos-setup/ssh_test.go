@@ -614,6 +614,26 @@ func makeSSHUserCertificateFixture(t *testing.T, principal string, validBefore u
 		string(ssh.MarshalAuthorizedKey(caSigner.PublicKey()))
 }
 
+func TestControllerSSHSignerIsStableAndProcessScoped(t *testing.T) {
+	app := &setupApp{}
+	first, err := app.controllerSSHSigner()
+	if err != nil {
+		t.Fatalf("create controller SSH signer: %v", err)
+	}
+	second, err := app.controllerSSHSigner()
+	if err != nil {
+		t.Fatalf("retrieve controller SSH signer: %v", err)
+	}
+	if first.PublicKey().Type() != ssh.KeyAlgoMLDSA44Ed25519 ||
+		!bytes.Equal(first.PublicKey().Marshal(), second.PublicKey().Marshal()) {
+		t.Fatal("controller SSH identity is not composite or changed during one Setup process")
+	}
+	app.close()
+	if app.sshUserSigner != nil {
+		t.Fatal("Setup close retained the ephemeral controller SSH identity")
+	}
+}
+
 func TestBuildAuthMethodsAcceptsPQCUserCertificate(t *testing.T) {
 	controllerSigner, certificate, caKey := makeSSHUserCertificateFixture(t, "root", uint64(time.Now().Add(10*time.Minute).Unix()))
 	methods, closer, err := buildAuthMethods(connectRequest{
