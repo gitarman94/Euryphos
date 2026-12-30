@@ -26,7 +26,7 @@ func TestRemoteSetupStartupInstructionsPrintCopyableRootPEM(t *testing.T) {
 	text := output.String()
 	for _, expected := range []string{
 		"EURYPHOS SETUP — REMOTE BROWSER SESSION",
-		"1. OPEN SETUP ON YOUR BROWSER WORKSTATION",
+		"1. COPY THE SETUP URL",
 		setupURL,
 		"2. SAVE THE ROOT CERTIFICATE ON YOUR BROWSER WORKSTATION",
 		"euryphos-setup-root.pem",
@@ -34,6 +34,7 @@ func TestRemoteSetupStartupInstructionsPrintCopyableRootPEM(t *testing.T) {
 		"Expected SHA-256 fingerprint (DER): " + fingerprint,
 		"openssl x509 -in ~/Desktop/euryphos-setup-root.pem -outform DER | sha256sum",
 		"4. TRUST THE ROOT, THEN OPEN THE URL",
+		"A certificate warning before this root is trusted is expected.",
 		"Never bypass a browser certificate warning.",
 		"Setup listens only on 192.0.2.10:443.",
 		"remove the temporary root CA from the",
