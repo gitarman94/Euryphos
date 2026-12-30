@@ -2,7 +2,7 @@
 
 Euryphos is a self-hosted systems-management platform. The Server maintains device inventory, groups, jobs, results and audit records; separately installed Agents report device state and execute authorized work.
 
-**Status:** active development; not production-ready. PR #192 has a hosted-CI-qualified P0-A alpha candidate. Full-system Debian 13/systemd VM or bare-metal installation, owner-workstation trust/restart qualification and real external Agent reachability remain unproven; the next step is controlled alpha testing on a disposable target.
+**Status:** active development; not production-ready. The published P0-A alpha candidate predates the controller-originated SSH correction in [PR #209](https://github.com/gitarman94/Euryphos/pull/209) and must not be used for remote installation. A replacement candidate requires exact-head CI and release publication first. Full-system Debian 13/systemd VM or bare-metal installation, separate browser-workstation trust qualification and real external Agent reachability remain unproven.
 
 ## Supported reference deployment
 
