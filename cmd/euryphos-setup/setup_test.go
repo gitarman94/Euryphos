@@ -372,6 +372,36 @@ func TestGenerateSetupHTTPSIdentityCoversOnlyTheSelectedRemoteIPv4(t *testing.T)
 	}
 }
 
+func TestSetupSSHIdentityEndpointReturnsEphemeralPublicKeyOnly(t *testing.T) {
+	app := newSetupApp("controller-token")
+	defer app.close()
+	mux := newSetupMux(app)
+
+	request := httptest.NewRequest(http.MethodGet, "/api/ssh-identity", nil)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated SSH identity status = %d, want %d", recorder.Code, http.StatusUnauthorized)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/api/ssh-identity", nil)
+	request.Header.Set("X-Euryphos-Setup-Token", "controller-token")
+	recorder = httptest.NewRecorder()
+	mux.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("authorized SSH identity status = %d, want %d: %s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, `"algorithm":"ssh-mldsa44-ed25519"`) ||
+		!strings.Contains(body, `"public_key":"ssh-mldsa44-ed25519 `) ||
+		!strings.Contains(body, `"fingerprint":"SHA256:`) {
+		t.Fatalf("SSH identity response lacks algorithm, public key or fingerprint: %s", body)
+	}
+	if strings.Contains(body, "BEGIN OPENSSH PRIVATE KEY") {
+		t.Fatal("SSH identity endpoint exposed private key material")
+	}
+}
+
 func TestLocalSetupTokenRequired(t *testing.T) {
 	app := newSetupApp("local-token")
 	handler := app.requireLocalToken(app.status)
