@@ -2,9 +2,18 @@
 
 **Status:** Alpha candidate available for controlled testing. This is not a production release or production-readiness approval.
 
-**Integration order:** Server PR #190 and P0-A PR #192 are merged. Setup remote-workstation PR #207 is merged as Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`. The current remote-enabled Setup candidate is source-pinned to `9ad29e38848713f03b6fca207091f112bfd9dbf5` and was built from a clean checkout of that exact commit. This is a disposable alpha build, not production authorization.
+**Integration order:** Server PR #190 and P0-A PR #192 are merged. Setup remote-workstation PR #207 is merged as Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`. The current remote-enabled Setup candidate is source-pinned to `8a5edc7f0d553ba5ecc8160054051beeffa8f991` and was built from a clean checkout of that exact commit. This is a disposable alpha build, not production authorization.
 
-**Candidate source:** Server main / binary source pin `9ad29e38848713f03b6fca207091f112bfd9dbf5`. This is an unsigned CI test candidate only.
+**Candidate source:** Server main / binary source pin `8a5edc7f0d553ba5ecc8160054051beeffa8f991`. This is an unsigned tagged alpha prerelease only.
+
+## Current public Setup candidate
+
+- [Direct public download](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip) — no GitHub account required.
+- [Public prerelease page](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-8a5edc7f0d55) and [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate-SHA256SUMS.txt).
+- Release ZIP SHA-256: `47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4`.
+- Linux amd64 executable SHA-256: `0b656d8bb7b2ca52fac75cd2bd1ecb0aee9684e67f59a62c9d03490c387c2f0f`.
+- [Exact-source validation run #52783804632](https://github.com/gitarman94/Euryphos/actions/runs/52783804632) passed all jobs. It is hosted-CI evidence only; full-system Debian 13 VM/bare-metal qualification remains required.
+
 
 ## Intended topology
 
