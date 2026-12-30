@@ -1,6 +1,12 @@
 name: Publish Setup alpha candidate
 
 on:
+  # One-time bootstrap: expose the already fully validated candidate while
+  # this publisher is first installed. Future candidates use workflow_run below.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/publish-setup-alpha.yml
   workflow_run:
     workflows: ["Go validation"]
     types: [completed]
@@ -13,16 +19,38 @@ permissions:
 jobs:
   publish:
     if: >-
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      github.event_name == 'push' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Download the candidate from this exact successful validation run
+      - name: Select the validated candidate run
+        id: source
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -Eeuo pipefail
+          if [[ "$EVENT_NAME" == push ]]; then
+            # This is the previously completed, exact-source CI run recorded
+            # in the repository handoff before the public publisher existed.
+            echo "run_id=52783804632" >> "$GITHUB_OUTPUT"
+            echo "source_sha=8a5edc7f0d553ba5ecc8160054051beeffa8f991" >> "$GITHUB_OUTPUT"
+            echo "run_url=https://github.com/gitarman94/Euryphos/actions/runs/52783804632" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+            echo "source_sha=$RUN_SHA" >> "$GITHUB_OUTPUT"
+            echo "run_url=$RUN_URL" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download the candidate from the exact successful validation run
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_RUN_ID: ${{ steps.source.outputs.run_id }}
         run: |
           set -Eeuo pipefail
           mkdir -m 0700 -p "$RUNNER_TEMP/euryphos-setup-candidate"
@@ -33,7 +61,7 @@ jobs:
 
       - name: Verify candidate source pin and internal checksums
         env:
-          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
         run: |
           set -Eeuo pipefail
           bundle="$RUNNER_TEMP/euryphos-setup-candidate"
@@ -59,10 +87,11 @@ jobs:
               awk '{ print $1 "  euryphos-setup-linux-amd64" }' >> euryphos-setup-test-candidate-SHA256SUMS.txt
           )
 
-      - name: Publish immutable, public alpha prerelease
+      - name: Publish public alpha prerelease
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+          VALIDATION_URL: ${{ steps.source.outputs.run_url }}
         run: |
           set -Eeuo pipefail
           short_sha="${SOURCE_SHA:0:12}"
@@ -71,7 +100,7 @@ jobs:
           Disposable Debian 13 Setup test candidate.
 
           Source commit: ${SOURCE_SHA}
-          Validation run: ${{ github.event.workflow_run.html_url }}
+          Validation run: ${VALIDATION_URL}
 
           This is an unsigned alpha test candidate, not a production release.
           Full-system Debian 13 VM/bare-metal qualification remains outstanding.
