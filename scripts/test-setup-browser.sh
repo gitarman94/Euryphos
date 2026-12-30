@@ -290,4 +290,4 @@ expect_untrusted
 stop_setup "$second_pem" "$tmp_root/setup-remote.log"
 
 echo "PASS: explicit --ipv4 Setup was reachable via the selected remote IPv4, its certificate SAN was trusted, and its temporary root was removed."
-echo "All headless Chrome/NSS loopback and remote Setup browser trust-lifecycle checks passed." "$log_file"; } &&
+echo "All headless Chrome/NSS loopback and remote Setup browser trust-lifecycle checks passed."
