@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -379,7 +380,7 @@ func (a *setupApp) knownHostCallback() (ssh.HostKeyCallback, *string) {
 	callback, err := knownhosts.New(a.knownHostsPath)
 	if err != nil {
 		return func(string, net.Addr, ssh.PublicKey) error {
-			return fmt.Errorf("load workstation known-hosts file: %w", err)
+			return fmt.Errorf("load Setup controller known-hosts file: %w", err)
 		}, &verifiedFingerprint
 	}
 	return func(host string, remote net.Addr, key ssh.PublicKey) error {
