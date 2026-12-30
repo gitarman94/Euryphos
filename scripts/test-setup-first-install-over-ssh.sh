@@ -276,7 +276,7 @@ issue_controller_certificate() {
     fail "Setup did not expose the expected composite controller public identity"
   jq -er '.public_key' "$RESPONSE" >"$WORK/controller.pub"
   "$KEYGEN" -q -s "$WORK/user_ca" \
-    -I "euryphos-setup-ci-$SSH_USER" -n "$SSH_USER" -V +15m -O clear "$WORK/controller.pub"
+    -I "euryphos-setup-ci-$SSH_USER" -n "$SSH_USER" -V -1m:+14m -O clear "$WORK/controller.pub"
   [[ -s "$WORK/controller-cert.pub" ]] || fail "User CA did not issue the Setup controller certificate"
   CONNECT="$(jq -cn --arg host "$BIND_IP" --argjson port "$PORT" --arg user "$SSH_USER" \
     --arg cert "$(cat "$WORK/controller-cert.pub")" --arg ca "$(cat "$WORK/user_ca.pub")" \
