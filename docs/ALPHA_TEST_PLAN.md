@@ -2,9 +2,9 @@
 
 **Status:** Alpha candidate available for controlled testing. This is not a production release or production-readiness approval.
 
-**Integration order:** Server PR #190 and P0-A PR #192 are merged. Setup remote-workstation PR #207 is merged as Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`. The fresh remote-enabled Setup candidate is source-pinned to `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`; its Git tree is identical to the merged main tree. This is a disposable alpha build, not production authorization.
+**Integration order:** Server PR #190 and P0-A PR #192 are merged. Setup remote-workstation PR #207 is merged as Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`. The current remote-enabled Setup candidate is source-pinned to `9ad29e38848713f03b6fca207091f112bfd9dbf5` and was built from a clean checkout of that exact commit. This is a disposable alpha build, not production authorization.
 
-**Candidate source:** Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`; binary source pin `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`.
+**Candidate source:** Server main / binary source pin `9ad29e38848713f03b6fca207091f112bfd9dbf5`. This is an unsigned CI test candidate only.
 
 ## Intended topology
 
@@ -38,13 +38,13 @@ The remaining work is real network/host qualification and Agent installer/packag
 
 ## Exact candidate and CI evidence
 
-Use the remote-enabled Setup candidate from exact-source validation [run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198):
-- GitHub Actions artifact: `euryphos-setup-test-candidate`, [artifact ID 17993746966](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993746966), [direct anonymous download](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966).
-- Binary source pin: `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`; the exact tree is merged to Server main as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`.
-- GitHub artifact ZIP SHA-256: `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`; 25,637,360 bytes; expires 2027-03-27.
-- Internal Linux amd64 executable SHA-256: `d0fc33d5fa2ad349b3ba424c3627b63ce8ed838f7eff2e636b46ec4610da88e6`.
-- Exact-source CI [#52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) passed Go tests/vet, supply-chain checks, Setup browser trust tests for loopback and remote IPv4, cross-platform Setup builds, OpenSSH hybrid/composite interoperability, Debian 13/systemd container first-install, Setup-over-SSH and SSH-loss/read-only recovery.
-- Retained Debian 13 evidence: [systemd installer #17993446442](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993446442), [Setup-over-SSH #17993517785](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993517785), and [SSH-loss recovery #17993561922](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993561922).
+Use the remote-enabled Setup candidate from exact-source validation [run #52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693):
+- GitHub Actions artifact: `euryphos-setup-test-candidate`, [artifact ID 18253078246](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18253078246), [direct anonymous download](https://nightly.link/gitarman94/Euryphos/suites/142751731604/artifacts/18253078246).
+- Binary source pin: `9ad29e38848713f03b6fca207091f112bfd9dbf5`; `BUILD-INFO.txt` confirms the VCS revision and clean source tree.
+- GitHub artifact ZIP SHA-256: `f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37`; 25,638,278 bytes; expires 2027-03-30.
+- Internal Linux amd64 executable SHA-256: `1b81bda6662586a9b2c810351ed6a38827407611991699b714333a05ebc21e0c`. The internal `SHA256SUMS` was verified for Linux, Windows and macOS binaries; Windows/macOS are cross-compiled and not native runtime-qualified.
+- Exact-source CI [#52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693) passed Go tests/vet, supply-chain checks, Setup browser trust tests for loopback and remote IPv4 (including terminal PEM copy/paste), cross-platform Setup builds, OpenSSH hybrid/composite interoperability, Debian 13/systemd container first-install/readiness, Setup-over-SSH and SSH-loss/read-only recovery.
+- Retained Debian 13 evidence: [systemd installer #18254350551](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18254350551), [Setup-over-SSH #18254457033](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18254457033), and [SSH-loss recovery #18252994407](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18252994407). These are hosted container results, not full-system VM qualification.
 
 The workflow built Setup from a clean checkout of the pinned source, verified the VCS revision and clean-tree flag, checked the binaries against the included `SHA256SUMS`, confirmed formats and ran Linux Setup help. The archive digest is the ZIP SHA-256, not the executable checksum. This is an unsigned disposable test candidate, not a signed release or production-approved installer.
 
@@ -68,13 +68,13 @@ This checklist is for the owner on disposable hosts, not authorization for this 
 
 **Order:** actual owner workstation trust/restart acceptance → full Server #22 acceptance (including failures and reboot) → one separate Linux Agent → five separate Linux Agents under #53. Activation/readiness alone is not #22 acceptance. Independent source review and production runbook approval remain post-alpha gates. The runbook approval register is unchanged.
 
-1. Download artifact **17993746966** from run **52153005198** using the [direct anonymous download](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966). It is the remote-enabled candidate. Verify ZIP SHA-256 `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7` before extraction. A client that repackages files may produce a different ZIP: do not call that archive-digest verified.
+1. Download artifact **18253078246** from run **52781644693** using the [direct anonymous download](https://nightly.link/gitarman94/Euryphos/suites/142751731604/artifacts/18253078246). It is the remote-enabled candidate. Verify ZIP SHA-256 `f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37` before extraction. A client that repackages files may produce a different ZIP: do not call that archive-digest verified.
 2. In the extracted candidate directory on the Linux amd64 workstation:
 
    ```bash
    set -euo pipefail
    cat BUILD-INFO.txt
-   grep -Fq 'ee974d57363b49e8ceb43a1b1e42d86c74d84d16' BUILD-INFO.txt
+   grep -Fq '9ad29e38848713f03b6fca207091f112bfd9dbf5' BUILD-INFO.txt
    sha256sum --check SHA256SUMS
    file euryphos-setup-linux-amd64
    chmod u+x euryphos-setup-linux-amd64
@@ -107,7 +107,7 @@ The separate [W2 interruption procedure review draft](W2-REVIEW-DRAFT.md) is **n
 ### Stage 1 — Install and qualify the single Server
 
 1. Snapshot the clean target. Confirm there is no prior release, protected configuration/data, Euryphos service or partial install. Stop if clean-target detection is ambiguous.
-2. On the workstation, obtain the remote-enabled candidate from run #52153005198, verify the ZIP digest and internal `SHA256SUMS`, and run `./euryphos-setup-linux-amd64 -h`. Start Setup and keep its terminal open.
+2. On the workstation, obtain the remote-enabled candidate from run #52781644693, verify the ZIP digest and internal `SHA256SUMS`, and run `./euryphos-setup-linux-amd64 -h`. Start Setup and keep its terminal open.
 3. In remote mode, copy the public PEM block printed in the VM terminal into a workstation-local file. Compare its DER SHA-256 fingerprint with the terminal value before importing only that root into the local browser trust store. No SSH/scp transfer is required for this trust step. Never bypass a browser certificate warning. Remove the temporary trust entry and local PEM file when Setup exits.
 4. Connect to the Server through Setup. Independently verify the SSH host fingerprint and confirm hybrid KEX/composite host signature; reject classical fallback.
 5. Generate and review the single-node plan: one Master, local SQLite and mandatory co-located NATS. Confirm the management IP:port, NATS ingress IP:443, target, account and host-key fingerprint before approving.
