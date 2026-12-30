@@ -73,7 +73,8 @@ read_setup_identity() {
   local log_file="$1"
   local attempt
   for attempt in $(seq 1 100); do
-    if grep -Fq "Open this complete HTTPS address from the browser workstation:" "$log_file" &&
+    if { grep -Fq "Open this address in the browser on this computer:" "$log_file" ||
+         grep -Fq "Open this complete HTTPS address from the browser workstation:" "$log_file"; } &&
        grep -Fq "Temporary Setup root CA SHA-256 fingerprint:" "$log_file" &&
        grep -Fq "Temporary public Setup root CA certificate file:" "$log_file"; then
       break
@@ -85,7 +86,8 @@ read_setup_identity() {
     sleep 0.1
   done
 
-  SETUP_URL="$(sed -n 's/^Open this complete HTTPS address from the browser workstation: //p' "$log_file" | tail -n 1)"
+  SETUP_URL="$(sed -n -e 's/^Open this address in the browser on this computer: //p' \
+    -e 's/^Open this complete HTTPS address from the browser workstation: //p' "$log_file" | tail -n 1)"
   ROOT_FINGERPRINT="$(sed -n 's/^Temporary Setup root CA SHA-256 fingerprint: //p' "$log_file" | tail -n 1)"
   ROOT_PEM="$(sed -n 's/^Temporary public Setup root CA certificate file: //p' "$log_file" | tail -n 1)"
 
