@@ -115,7 +115,7 @@ Port ${port}
 HostKey ${work}/host_key
 HostKeyAlgorithms ssh-mldsa44-ed25519
 KexAlgorithms mlkem768x25519-sha256
-PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519
+PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519-cert
 PubkeyAuthentication yes
 AuthenticationMethods publickey
 PasswordAuthentication no
