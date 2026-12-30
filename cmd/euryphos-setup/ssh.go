@@ -82,10 +82,8 @@ type connectRequest struct {
 	Username        string `json:"username"`
 	AuthMethod      string `json:"auth_method"`
 	Password        string `json:"password"`
-	PrivateKey      string `json:"private_key"`
 	UserCertificate string `json:"user_certificate"`
 	UserCAKey       string `json:"user_ca_key"`
-	KeyPassphrase   string `json:"key_passphrase"`
 }
 
 // validSSHUsername validates the SSH username for a Setup target.
@@ -133,7 +131,14 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 		return targetState{}, errors.New("enter a valid SSH username")
 	}
 
-	auth, authCloser, err := buildAuthMethods(req)
+	var controllerSigner ssh.Signer
+	if req.AuthMethod == "ssh_certificate" {
+		controllerSigner, err = a.controllerSSHSigner()
+		if err != nil {
+			return targetState{}, fmt.Errorf("initialize Setup controller SSH identity: %w", err)
+		}
+	}
+	auth, authCloser, err := buildAuthMethods(req, controllerSigner)
 	if err != nil {
 		return targetState{}, err
 	}
@@ -184,8 +189,32 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 	return state, nil
 }
 
-// buildAuthMethods validates a short-lived SSH user certificate before creating its auth method.
-func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
+// controllerSSHSigner creates one ephemeral composite SSH identity for this Setup process.
+func (a *setupApp) controllerSSHSigner() (ssh.Signer, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sshUserSigner != nil {
+		return a.sshUserSigner, nil
+	}
+	privateKey, err := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
+	if err != nil {
+		return nil, fmt.Errorf("generate ephemeral composite SSH identity: %w", err)
+	}
+	signer, err := ssh.NewSignerFromKey(privateKey)
+	if err != nil {
+		return nil, fmt.Errorf("initialize ephemeral composite SSH signer: %w", err)
+	}
+	if signer.PublicKey().Type() != ssh.KeyAlgoMLDSA44Ed25519 {
+		return nil, fmt.Errorf("generated Setup controller identity is not %s", ssh.KeyAlgoMLDSA44Ed25519)
+	}
+	a.sshUserSigner = signer
+	return signer, nil
+}
+
+// buildAuthMethods validates the controller's short-lived SSH user certificate
+// before creating its authentication method. The private key never enters the
+// browser request; it is generated and retained by the Setup controller.
+func buildAuthMethods(req connectRequest, controllerSigner ssh.Signer) ([]ssh.AuthMethod, io.Closer, error) {
 	switch req.AuthMethod {
 	case "password":
 		if req.Password == "" || len(req.Password) > 4096 {
@@ -193,31 +222,15 @@ func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
 		}
 		return []ssh.AuthMethod{ssh.Password(req.Password)}, nil, nil
 	case "ssh_certificate":
-		if req.PrivateKey == "" || len(req.PrivateKey) > 32<<10 {
-			return nil, nil, errors.New("paste the Setup controller SSH private key")
+		if controllerSigner == nil || controllerSigner.PublicKey().Type() != ssh.KeyAlgoMLDSA44Ed25519 {
+			return nil, nil, fmt.Errorf("Setup controller identity must use %s", ssh.KeyAlgoMLDSA44Ed25519)
 		}
 		if req.UserCertificate == "" || len(req.UserCertificate) > 16<<10 {
-			return nil, nil, errors.New("paste the signed SSH user certificate")
+			return nil, nil, errors.New("paste the signed SSH user certificate for this Setup controller")
 		}
 		if req.UserCAKey == "" || len(req.UserCAKey) > 4<<10 {
 			return nil, nil, errors.New("paste the trusted SSH user CA public key")
 		}
-		keyBytes := []byte(req.PrivateKey)
-		defer wipe(keyBytes)
-		var signer ssh.Signer
-		var err error
-		if req.KeyPassphrase != "" {
-			signer, err = ssh.ParsePrivateKeyWithPassphrase(keyBytes, []byte(req.KeyPassphrase))
-		} else {
-			signer, err = ssh.ParsePrivateKey(keyBytes)
-		}
-		if err != nil {
-			return nil, nil, fmt.Errorf("parse the Setup controller SSH private key: %w", err)
-		}
-		if signer.PublicKey().Type() != ssh.KeyAlgoMLDSA44Ed25519 {
-			return nil, nil, fmt.Errorf("SSH user authentication requires %s; classical or non-composite keys are not permitted", ssh.KeyAlgoMLDSA44Ed25519)
-		}
-
 		certificateKey, _, _, certificateRest, err := ssh.ParseAuthorizedKey([]byte(req.UserCertificate))
 		if err != nil || len(bytes.TrimSpace(certificateRest)) != 0 {
 			return nil, nil, errors.New("the SSH user certificate must be one valid OpenSSH certificate line")
@@ -234,7 +247,6 @@ func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
 		if certificate.ValidBefore == ssh.CertTimeInfinity {
 			return nil, nil, errors.New("SSH user certificate must have a finite expiration time")
 		}
-
 		caKey, _, _, caRest, err := ssh.ParseAuthorizedKey([]byte(req.UserCAKey))
 		if err != nil || len(bytes.TrimSpace(caRest)) != 0 || caKey.Type() != ssh.KeyAlgoMLDSA44Ed25519 {
 			return nil, nil, fmt.Errorf("the trusted SSH user CA must be one %s public key", ssh.KeyAlgoMLDSA44Ed25519)
@@ -250,9 +262,9 @@ func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
 		if err := checker.CheckCert(req.Username, certificate); err != nil {
 			return nil, nil, fmt.Errorf("SSH user certificate validation failed: %w", err)
 		}
-		certificateSigner, err := ssh.NewCertSigner(certificate, signer)
+		certificateSigner, err := ssh.NewCertSigner(certificate, controllerSigner)
 		if err != nil {
-			return nil, nil, fmt.Errorf("the SSH user certificate does not match the supplied private key: %w", err)
+			return nil, nil, fmt.Errorf("the SSH user certificate does not match the Setup controller's ephemeral private key: %w", err)
 		}
 		return []ssh.AuthMethod{ssh.PublicKeys(certificateSigner)}, nil, nil
 	default:
