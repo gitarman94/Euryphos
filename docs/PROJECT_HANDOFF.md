@@ -1,7 +1,7 @@
 # Euryphos — Project Handoff
 
 **Updated:** 2026-12-30  
-**Server product-code baseline:** `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`  
+**Server source baseline:** `9ad29e38848713f03b6fca207091f112bfd9dbf5`  
 **Reviewed Agent product-code baseline:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`
 
 ## Setup remote-workstation correction — implemented and CI-validated
@@ -15,13 +15,13 @@
 
 ## Current install-test candidate
 
-- [Direct anonymous Setup download](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966) — [artifact #17993746966](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993746966).
-- [Exact-source validation run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) — passed Go tests/vet, supply chain, Setup browser trust tests for loopback and remote IPv4, cross-platform Setup builds, OpenSSH hybrid/composite interoperability, Debian 13/systemd container installation, Setup-over-SSH and injected SSH-loss/read-only recovery.
-- Candidate build source pin: `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`. The candidate tree is identical to merged Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`.
-- Setup ZIP SHA-256: `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`; Linux amd64 executable SHA-256: `d0fc33d5fa2ad349b3ba424c3627b63ce8ed838f7eff2e636b46ec4610da88e6`.
-- Artifact size 25,637,360 bytes; expires 2027-03-27. Candidate is unsigned and for disposable alpha testing only.
-- Debian 13 evidence artifacts: [systemd installer #17993446442](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993446442), [Setup-over-SSH #17993517785](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993517785), [SSH-loss recovery #17993561922](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993561922). These are hosted container/CI results, not full-system VM qualification.
-- The candidate includes the remote Setup correction. The terminal-printed PEM copy/paste improvement is included in the new source revision; use the fresh source-pinned candidate produced by its Go validation workflow. The owner must use `--remote` or `--ipv4 VM_IP`, keep the firewall limited to the browser workstation and verify the exact temporary-root fingerprint before importing trust.
+- [Direct anonymous Setup download](https://nightly.link/gitarman94/Euryphos/suites/142751731604/artifacts/18253078246) — [artifact #18253078246](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18253078246).
+- [Exact-source validation run #52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693) — **all jobs passed**, including Go tests/vet, supply-chain, Setup browser trust for loopback and remote IPv4, cross-platform Setup builds, hybrid/composite OpenSSH interoperability, Debian 13/systemd first-install/readiness, Setup-over-SSH and injected SSH-loss/read-only recovery.
+- Candidate binary source pin: `9ad29e38848713f03b6fca207091f112bfd9dbf5`; build metadata records the exact VCS revision and a clean source tree.
+- Setup ZIP SHA-256: `f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37`; Linux amd64 executable SHA-256: `1b81bda6662586a9b2c810351ed6a38827407611991699b714333a05ebc21e0c`.
+- Artifact size 25,638,278 bytes; expires 2027-03-30. The artifact is unsigned and intended for disposable alpha testing only.
+- Debian 13 CI evidence: [systemd installer #18254350551](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18254350551), [Setup-over-SSH #18254457033](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18254457033), and [SSH-loss recovery #18252994407](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18252994407). These are hosted container/CI results, not full-system VM qualification.
+- The candidate includes the remote Setup terminal PEM copy/paste trust bootstrap. Use `--remote` or `--ipv4 VM_IP`, restrict the Setup port to the browser workstation's source IP, compare the printed PEM's DER SHA-256 fingerprint, and import only that root for TLS server authentication. Certificate trust bootstrap does not need SSH/scp; Setup-to-Server administration continues to use the separately verified SSH channel.
 
 ## Delivery order
 
