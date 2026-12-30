@@ -115,6 +115,7 @@ HostKey ${work}/host_key
 HostKeyAlgorithms ssh-mldsa44-ed25519
 KexAlgorithms mlkem768x25519-sha256
 PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519-cert
+CASignatureAlgorithms ssh-mldsa44-ed25519
 PubkeyAuthentication yes
 AuthenticationMethods publickey
 PasswordAuthentication no
@@ -161,12 +162,18 @@ actual_host_keys="$(effective_algorithm_value hostkeyalgorithms)" || {
 }
 actual_user_signatures="$(effective_algorithm_value pubkeyacceptedalgorithms)" || {
   echo "OpenSSH did not report its effective public-key authentication signature policy." >&2
-  grep -iE '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms) ' <<< "$effective_config" >&2 || true
+  grep -iE '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms|casignaturealgorithms) ' <<< "$effective_config" >&2 || true
+  exit 1
+}
+actual_ca_signatures="$(effective_algorithm_value casignaturealgorithms)" || {
+  echo "OpenSSH did not report its effective certificate-authority signature policy." >&2
+  grep -iE '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms|casignaturealgorithms) ' <<< "$effective_config" >&2 || true
   exit 1
 }
 printf 'OpenSSH effective KEX policy: %s\n' "$actual_kex"
 printf 'OpenSSH effective host-key signature policy: %s\n' "$actual_host_keys"
 printf 'OpenSSH effective user-certificate signature policy: %s\n' "$actual_user_signatures"
+printf 'OpenSSH effective CA signature policy: %s\n' "$actual_ca_signatures"
 [[ "$actual_kex" == "mlkem768x25519-sha256" ]] || {
   echo "OpenSSH effective KEX policy is not exactly the approved hybrid algorithm; classical KEX is not permitted." >&2
   exit 1
@@ -176,7 +183,11 @@ printf 'OpenSSH effective user-certificate signature policy: %s\n' "$actual_user
   exit 1
 }
 [[ "$actual_user_signatures" == "ssh-mldsa44-ed25519-cert" ]] || {
-  echo "OpenSSH effective public-key signature policy is not exactly the approved composite algorithm." >&2
+  echo "OpenSSH effective user-certificate policy is not exactly the approved composite certificate algorithm." >&2
+  exit 1
+}
+[[ "$actual_ca_signatures" == "ssh-mldsa44-ed25519" ]] || {
+  echo "OpenSSH effective CA signature policy is not exactly the approved composite algorithm." >&2
   exit 1
 }
 host_key_type="$(awk '{print $1}' "${work}/host_key.pub")"

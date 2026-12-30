@@ -162,6 +162,7 @@ HostKey $WORK/host_key
 HostKeyAlgorithms ssh-mldsa44-ed25519
 KexAlgorithms mlkem768x25519-sha256
 PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519-cert
+CASignatureAlgorithms ssh-mldsa44-ed25519
 PubkeyAuthentication yes
 AuthenticationMethods publickey
 PasswordAuthentication no
@@ -194,12 +195,15 @@ effective_algorithm_value() {
 ACTUAL_KEX="$(effective_algorithm_value kexalgorithms)" || fail "sshd did not report its effective KEX policy"
 ACTUAL_HOST_KEYS="$(effective_algorithm_value hostkeyalgorithms)" || fail "sshd did not report its effective host-key policy"
 ACTUAL_USER_SIGNATURES="$(effective_algorithm_value pubkeyacceptedalgorithms)" || fail "sshd did not report its effective user-signature policy"
+ACTUAL_CA_SIGNATURES="$(effective_algorithm_value casignaturealgorithms)" || fail "sshd did not report its effective CA-signature policy"
 echo "[setup-ci] OpenSSH effective KEX policy: $ACTUAL_KEX"
 echo "[setup-ci] OpenSSH effective host-key policy: $ACTUAL_HOST_KEYS"
-echo "[setup-ci] OpenSSH effective user-signature policy: $ACTUAL_USER_SIGNATURES"
+echo "[setup-ci] OpenSSH effective user-certificate policy: $ACTUAL_USER_SIGNATURES"
+echo "[setup-ci] OpenSSH effective CA-signature policy: $ACTUAL_CA_SIGNATURES"
 [[ "$ACTUAL_KEX" == "mlkem768x25519-sha256" ]] || fail "sshd KEX is not strictly hybrid"
 [[ "$ACTUAL_HOST_KEYS" == "ssh-mldsa44-ed25519" ]] || fail "sshd host signatures are not composite-only"
 [[ "$ACTUAL_USER_SIGNATURES" == "ssh-mldsa44-ed25519-cert" ]] || fail "sshd user certificate signatures are not composite-only"
+[[ "$ACTUAL_CA_SIGNATURES" == "ssh-mldsa44-ed25519" ]] || fail "sshd CA signatures are not composite-only"
 HOST_FP="$("$KEYGEN" -lf "$WORK/host_key.pub" | awk '{print $2}')"
 "$SSHD" -D -E "$WORK/sshd.log" -f "$WORK/sshd_config" &
 SSHD_PID=$!
