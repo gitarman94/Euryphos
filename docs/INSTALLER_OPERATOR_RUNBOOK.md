@@ -1,14 +1,14 @@
 ## Current source-pinned Setup alpha candidate
 
-Use only the remote-enabled Setup candidate from exact-source validation [run #52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198):
-- Binary source pin: `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`; its Git tree is identical to merged Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`.
-- GitHub Actions artifact: `euryphos-setup-test-candidate`, [ID `17993746966`](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993746966), [anonymous download](https://nightly.link/gitarman94/Euryphos/suites/141010245099/artifacts/17993746966).
-- GitHub artifact ZIP SHA-256: `62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`; 25,637,360 bytes; expires 2027-03-27.
-- Linux amd64 executable SHA-256: `d0fc33d5fa2ad349b3ba424c3627b63ce8ed838f7eff2e636b46ec4610da88e6`. Windows amd64 and macOS arm64 executables are cross-compiled only.
-- Exact-source CI [#52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198) passed Go/vet, supply chain, Setup browser trust for loopback and remote IPv4, cross-platform Setup builds, hybrid/composite OpenSSH, Debian 13/systemd container first install, Setup-over-SSH and SSH-loss/read-only recovery.
-- Retained Debian 13 test artifacts: [installer](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993446442), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993517785), [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993561922).
+Use only the remote-enabled Setup candidate from exact-source validation [run #52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693):
+- Binary source pin: `9ad29e38848713f03b6fca207091f112bfd9dbf5`; `BUILD-INFO.txt` records the exact Go VCS revision, event revision and clean source tree.
+- GitHub Actions artifact: `euryphos-setup-test-candidate`, [ID `18253078246`](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18253078246), [anonymous download](https://nightly.link/gitarman94/Euryphos/suites/142751731604/artifacts/18253078246).
+- GitHub artifact ZIP SHA-256: `f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37`; 25,638,278 bytes; expires 2027-03-30.
+- Linux amd64 executable SHA-256: `1b81bda6662586a9b2c810351ed6a38827407611991699b714333a05ebc21e0c`. Windows amd64 and macOS arm64 are cross-compiled only, not native runtime-qualified.
+- Exact-source CI [#52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693) passed Go/vet, supply chain, Setup browser trust for loopback and remote IPv4 (including terminal PEM copy/paste), cross-platform Setup builds, hybrid/composite OpenSSH, Debian 13/systemd container first install, Setup-over-SSH and SSH-loss/read-only recovery.
+- Retained Debian 13 test artifacts: [installer](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18254350551), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18254457033), [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18252994407).
 
-The workflow verified the Setup VCS revision/clean-tree state, internal executable `SHA256SUMS`, binary formats and Linux help output. Verify the downloaded ZIP digest and internal executable checksums before running. The archive digest is not an individual executable checksum. This is a disposable alpha test candidate, not a signed release or production-approved installer. It supersedes the loopback-only artifact `17986247314` for remote browser testing.
+The workflow verified the Setup VCS revision/clean-tree state, internal executable `SHA256SUMS`, binary formats and Linux help output. The archive digest is the ZIP SHA-256, not an individual executable checksum. This is an unsigned disposable alpha test candidate, not a signed release or production-approved installer. It supersedes earlier loopback-only and prior remote-enabled candidate artifacts.
 # Euryphos Server — First-install qualification runbook
 
 **Status: ALPHA TEST ONLY — LIMITED OWNER EXECUTION ON DISPOSABLE TEST SYSTEMS; NOT APPROVED FOR PRODUCTION**
@@ -19,7 +19,7 @@ PR #190 merged as `b01436660bb398701aef135eeb3dd0265e383f25`; P0-A PR #192 merge
 
 The validated source checkpoint `fb829a5a` passed push Go [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR Go [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live Agent/NATS lifecycle [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796). Before this documentation synchronization, branch tip `7c4e00763e6034ea81d4aa5b99dce18d1365293e` also passed exact-head push Go [#50868874445](https://github.com/gitarman94/Euryphos/actions/runs/50868874445), PR Go [#50868886487](https://github.com/gitarman94/Euryphos/actions/runs/50868886487) and paired live Agent/NATS lifecycle [#50868886288](https://github.com/gitarman94/Euryphos/actions/runs/50868886288). Hosted CI covered Go tests/vet, supply-chain, hybrid/composite OpenSSH, seven installer-lock images, clean-source Setup build, Debian 13/systemd container first install/readiness, Setup-over-SSH and SSH-loss/read-only recovery. These are hosted CI/container results only; they do not qualify an owner workstation or full-system host. Independent review remains deferred as the owner directed.
 
-- Setup remote-workstation PR #207 merged into `main` as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`. The remote-enabled candidate is artifact `17993746966` from exact-source run [#52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198), source-pinned to `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`. It adds numbered active-interface selection, `--ipv4` non-interactive selection, IP-SAN TLS identity and token-authenticated remote browser access. Its CI browser/installer results are in the candidate section above; owner workstation and full-system host testing remain pending.
+- Setup remote-workstation PR #207 merged into `main` as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`. The current remote-enabled candidate is artifact `18253078246` from exact-source run [#52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693), source-pinned to `9ad29e38848713f03b6fca207091f112bfd9dbf5`. It adds numbered active-interface selection, `--ipv4` non-interactive selection, IP-SAN TLS identity and token-authenticated remote browser access. Its CI browser/installer results are in the candidate section above; owner workstation and full-system host testing remain pending.
 
 The first real-host test is **one full Debian 13 systemd VM or bare-metal Server**, with Master + local SQLite + co-located NATS. This is also the intended small-fleet topology: separate Agents connect outbound to the NATS WSS listener on that same Server; they do not need a separate broker host. The merged Server `main` implementation already provides the explicit local-interface WSS bind on TCP4/443. First pass the Server install/activation/readiness stage, then qualify the selected DNS, firewall/routing and remote Agent connection under [#53](https://github.com/gitarman94/Euryphos/issues/53). The merged direct-ingress code is implemented; external host/network qualification remains outstanding. Do not hand-edit the generated NATS config or use a wildcard bind.
 
@@ -182,12 +182,12 @@ file euryphos-setup-linux-amd64
 ./euryphos-setup-linux-amd64 -h
 ```
 
-Confirm the source SHA in BUILD-INFO.txt equals the immutable source SHA recorded for the selected candidate in the Alpha Test Plan (`ee974d57363b49e8ceb43a1b1e42d86c74d84d16` for artifact `17993746966`). Do not substitute the superseded loopback-only candidate or a moving-branch build. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This artifact is unsigned and is not a tagged release or production-approved installer.
+Confirm the source SHA in BUILD-INFO.txt equals the immutable source SHA recorded for the selected candidate in the Alpha Test Plan (`9ad29e38848713f03b6fca207091f112bfd9dbf5` for artifact `18253078246`). Do not substitute the superseded loopback-only candidate or a moving-branch build. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This artifact is unsigned and is not a tagged release or production-approved installer.
 
 For a local build, pin the exact reviewed PR commit. Do not use a moving branch or omit the linker pin:
 
 ```bash
-SOURCE_SHA="ee974d57363b49e8ceb43a1b1e42d86c74d84d16" # exact alpha candidate source pin
+SOURCE_SHA="9ad29e38848713f03b6fca207091f112bfd9dbf5" # exact alpha candidate source pin
 git clone https://github.com/gitarman94/Euryphos.git
 cd Euryphos
 git checkout --detach "$SOURCE_SHA"
@@ -211,7 +211,7 @@ The repository pins Go toolchain 1.27.5. Build with that toolchain. A build may 
 
 Keep the terminal open while using Setup. For remote mode, copy the complete PEM block printed in that terminal into a local file on the browser workstation; do not transfer the VM-side PEM file. The local server leaf is signed by a temporary, path-length-zero ML-DSA-44 root CA. The root CA and server leaf each use ML-DSA-44 keys and signatures; the TLS handshake additionally requires TLS 1.3 with the configured X25519MLKEM768 hybrid key exchange. Chrome 150 or later supports ML-DSA certificates in private PKI hierarchies ([Google Chrome release notes](https://support.google.com/chrome/a/answer/10314655)); Mozilla reports Firefox post-quantum TLS authentication is usable for private certificate infrastructures ([Mozilla's post-quantum transition update](https://blog.mozilla.org/en/mozilla/post-quantum-transition/)). Verify the actual browser version/build on the workstation before use; the automated Go TLS test does not replace the browser test. Compare the root certificate SHA-256 fingerprint (the DER certificate fingerprint printed by Setup) against the exact imported root before trusting it. Never bypass a certificate warning, import a leaf as a trust anchor, or proceed when the fingerprint differs. A browser that cannot negotiate/validate the ML-DSA-44 chain and hybrid group must fail closed; there is no ECDSA or classical fallback.
 
-For remote mode, create the workstation-local file from the terminal block. Replace the placeholder with the complete PEM block, including both boundary lines:
+For remote mode, create the workstation-local file from the printed terminal block. Replace the placeholder with the complete PEM block, including both boundary lines. In loopback mode, the remote PEM block is not printed: use the local temporary PEM path printed by Setup instead. In either mode, verify the DER SHA-256 fingerprint before import:
 
 ```bash
 cat > "$HOME/euryphos-setup-root.pem" <<'EURYPHOS_SETUP_ROOT'
@@ -222,7 +222,7 @@ chmod 0600 "$HOME/euryphos-setup-root.pem"
 
 Use this local file for the browser import and fingerprint check below. Do not import the VM-side path.
 
-**Chrome on Linux:** Open `chrome://certificate-manager` and use the local-trust/Authorities area to import the workstation-local root CA file. Inspect its certificate details and confirm the SHA-256 fingerprint equals the Setup terminal value before adding trust; enable trust only for TLS server authentication. Chrome's local trust decisions apply to TCP connections, which is what this loopback Setup listener uses. On Linux Chromium uses an NSS shared database; if the built-in manager is unavailable, use the NSS procedure below. Since Chromium M146 the default is `$HOME/.local/share/pki/nssdb`; if the older `$HOME/.pki/nssdb` already exists, Chromium continues using that database. See the [Chromium Linux certificate-management instructions](https://chromium.googlesource.com/chromium/src.git/+/dd6626cdd58e0ccd306599507de9a47e5a2573e9/docs/linux/cert_management.md).
+**Chrome on Linux:** Open `chrome://certificate-manager` and use the local-trust/Authorities area to import the verified workstation-local root CA file in remote mode or the verified local PEM path printed by Setup in loopback mode. Inspect its certificate details and confirm the SHA-256 fingerprint equals the Setup terminal value before adding trust; enable trust only for TLS server authentication. Chrome's local trust decisions apply to TCP connections, which is what this loopback Setup listener uses. On Linux Chromium uses an NSS shared database; if the built-in manager is unavailable, use the NSS procedure below. Since Chromium M146 the default is `$HOME/.local/share/pki/nssdb`; if the older `$HOME/.pki/nssdb` already exists, Chromium continues using that database. See the [Chromium Linux certificate-management instructions](https://chromium.googlesource.com/chromium/src.git/+/dd6626cdd58e0ccd306599507de9a47e5a2573e9/docs/linux/cert_management.md).
 
 ```bash
 sudo apt-get install -y libnss3-tools
@@ -235,6 +235,8 @@ mkdir -p "$NSS_DB"
 if [ ! -f "$NSS_DB/cert9.db" ]; then
   certutil -d "sql:$NSS_DB" -N --empty-password
 fi
+# Remote mode: use the workstation-local file created from the terminal PEM block.
+# Loopback mode: set ROOT_CERT to the temporary PEM file path printed by Setup.
 ROOT_CERT="$HOME/euryphos-setup-root.pem"
 ROOT_FP='<paste the 64-character SHA-256 root fingerprint printed by Setup>'
 ROOT_NICK="Euryphos-Setup-${ROOT_FP:0:16}"
@@ -256,7 +258,7 @@ certutil -d "sql:$NSS_DB" -L -n "$ROOT_NICK"
 
 The `C,,` trust flag marks this certificate as a CA trusted to issue TLS server certificates; do not use the self-signed-server `P,,` flag. This command-line fingerprint check requires OpenSSL 3.5 or newer with ML-DSA X.509 support. If unavailable, stop and use the browser certificate-details view to compare the fingerprint manually; do not skip the comparison or fall back to a classical certificate. Restart Chrome after the import. If the root cannot be imported or the resulting TLS chain is rejected, stop; do not use a warning bypass or another signature algorithm.
 
-**Firefox:** Open Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import. Select the workstation-local `euryphos-setup-root.pem`, enable only “Trust this CA to identify websites,” and confirm. Restart Firefox. After Setup exits, remove this exact root from Authorities and restart the browser again. Do not import the server leaf or enable email/object-signing trust.
+**Firefox:** Open Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import. Select the verified workstation-local `euryphos-setup-root.pem` in remote mode or the local PEM path printed by Setup in loopback mode; enable only “Trust this CA to identify websites,” and confirm. Restart Firefox. After Setup exits, remove this exact root from Authorities and restart the browser again. Do not import the server leaf or enable email/object-signing trust.
 
 **Cleanup is mandatory:** after closing Setup, remove the temporary root from the browser trust store. For the Linux Chrome NSS database, use the same `NSS_DB` and `ROOT_NICK` values from the import shell:
 
@@ -530,10 +532,10 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 
 Current state:
 - PR #190 is merged to `main` as `b01436660bb398701aef135eeb3dd0265e383f25`; its numeric NATS/Master listener-port collision regression passed exact-head CI.
-- Setup remote-workstation PR #207 is merged as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`; use candidate artifact `17993746966` from run `52153005198`, not the previous loopback-only artifact.
+- Setup remote-workstation PR #207 is merged as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`; use current candidate artifact `18253078246` from run `52781644693`, not any earlier candidate.
 - PR #192 is merged into `main` as `ac9dc419aca4eb577fabba177a8d456b46a95dcc`; its installer/source checkpoint is `fb829a5a1760c7d841981454899b30e2b79f3f39`.
 - Installer source-head push [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live NATS [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) passed.
-- Exact-source Setup test candidate: exact-source workflow [#52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198), artifact [17993746966](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993746966). It is source-pinned to `ee974d57363b49e8ceb43a1b1e42d86c74d84d16`; archive digest and internal checksum instructions are recorded above.
+- Exact-source Setup test candidate: exact-source workflow [#52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693), artifact [18253078246](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18253078246). It is source-pinned to `9ad29e38848713f03b6fca207091f112bfd9dbf5`; archive digest and internal checksum instructions are recorded above.
 - The controlled owner sequence is in [docs/ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md). First target is one full Debian 13 systemd VM or bare-metal host with Master + local SQLite + mandatory co-located NATS, no separate Agent.
 
 **Alpha execution order:**
@@ -558,8 +560,8 @@ Current state:
 
 | Gate | Required evidence | Status | Reviewer / evidence reference |
 |---|---|---|---|
-| Source-pinned Setup candidate | Remote-enabled exact-source pin, clean build, internal checksums, formats, Linux help | **PASS — UNSIGNED ALPHA CANDIDATE** | Run [#52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198), artifact [17993746966](https://github.com/gitarman94/Euryphos/actions/runs/52153005198/artifacts/17993746966); source `ee974d5`; ZIP digest `sha256:62fb3356d126ae64f193fe2c15cce69155f6f74214355725b40ddfd9ef00b4a7`. |
-| Installer source-head automation | Go/vet, supply-chain, Setup browser trust (loopback and remote IPv4), hybrid/composite SSH, cross-platform Setup builds, Debian 13/systemd, Setup-over-SSH and SSH-loss recovery | **PASS — HOSTED CI ONLY** | Exact-source run [#52153005198](https://github.com/gitarman94/Euryphos/actions/runs/52153005198). This does not replace owner separate-workstation network access or full-VM qualification. |
+| Source-pinned Setup candidate | Remote-enabled exact-source pin, clean build, internal checksums, formats, Linux help | **PASS — UNSIGNED ALPHA CANDIDATE** | Run [#52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693), artifact [18253078246](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18253078246); source `9ad29e38848713f03b6fca207091f112bfd9dbf5`; ZIP digest `sha256:f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37`. |
+| Installer source-head automation | Go/vet, supply-chain, Setup browser trust (loopback and remote IPv4, including terminal PEM copy/paste), hybrid/composite SSH, cross-platform Setup builds, Debian 13/systemd, Setup-over-SSH and SSH-loss recovery | **PASS — HOSTED CI ONLY** | Exact-source run [#52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693). This does not replace owner separate-workstation network access or full-VM qualification. |
 | Owner workstation alpha | Browser trust import/removal, fingerprint, Setup restart/reconnect | **PENDING — ALPHA** | Owner test; record results. |
 | Full Debian 13/systemd Server | Full-system VM/bare metal, SELinux Enforcing, activation/failure/rollback/interruption and reboot/recovery | **PENDING — ISSUE #22** | Hosted container CI is not a substitute. |
 | Independent review and production runbook approval | Review #190 then #192; approve exact source/runbook for production use | **DEFERRED UNTIL AFTER ALPHA** | No independent review submitted. |
