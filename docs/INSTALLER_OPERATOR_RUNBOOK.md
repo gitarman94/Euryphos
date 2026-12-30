@@ -449,7 +449,7 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 
 **Current known limits:** No corrected browser-only Setup run or controller-managed node trust bootstrap has passed. No full-system Debian 13 host result has been recorded. Production execution is not authorized.
 
-## Approval and qualification evidence register — 2026-12-30## Approval and qualification evidence register — 2026-12-30
+## Approval and qualification evidence register — 2026-12-30
 
 | Gate | Required evidence | Status | Reviewer / evidence reference |
 |---|---|---|---|
