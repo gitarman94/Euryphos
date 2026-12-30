@@ -11,6 +11,8 @@ Use the replacement controller-hosted Setup candidate published as a public GitH
 
 This is an unsigned alpha prerelease for disposable testing, not a production release. Hosted CI/container results do not qualify a full-system Debian 13 VM/bare-metal host, SELinux-Enforcing host behavior, owner-workstation trust/restart or actual reboot.
 
+> **P0 BLOCKER — DO NOT USE THIS CANDIDATE FOR REMOTE SETUP.** The published source pin `07ec85d07645300012ea868a1ae81b2669b07110` creates a self-signed Setup HTTPS root and tells the operator to install it in the browser workstation. That is the wrong trust boundary. It also requires the target's SSH User CA to be preinstalled. Server issue [#210](https://github.com/gitarman94/Euryphos/issues/210) tracks removal of workstation trust handling and controller-managed infrastructure trust bootstrap. The candidate and its historical CI results are retained for provenance only; they are not approval to perform the owner alpha remotely. Do not copy/import any Setup root into the workstation, and do not bypass browser certificate warnings.
+
 # Euryphos Server — First-install qualification runbook
 
 **Status: ALPHA TEST ONLY — LIMITED OWNER EXECUTION ON DISPOSABLE TEST SYSTEMS; NOT APPROVED FOR PRODUCTION**
@@ -34,28 +36,18 @@ There are two different programs involved:
 
 This is a development/qualification source-build workflow, not a signed downloadable release.
 
-### Running Setup on a VM with a remote browser
+### Running Setup on a VM with a remote browser — blocked pending #210
 
-The default command binds Setup to `127.0.0.1` only. Keep that mode when the browser runs on the same machine. When Setup runs on a headless infrastructure controller VM and the operator's browser runs elsewhere, start it with explicit remote mode:
+The current published candidate is not acceptable for the remote-browser workflow. Its unique URL contains a high-entropy session bearer token, but the candidate presents a self-signed TLS certificate and asks the workstation to install a temporary Euryphos root CA. A URL token authorizes a Setup session; it does not authenticate the HTTPS server. The browser must be able to validate the controller's HTTPS identity using trust it already has. Without that server authentication, a network attacker could impersonate Setup and capture the bearer URL or submitted credentials.
 
-```bash
-./euryphos-setup-linux-amd64 --remote
-```
+**Do not** create a PEM file on the workstation, import an Euryphos root certificate, modify the workstation trust store, use HTTP, or bypass a certificate warning. Issue [#210](https://github.com/gitarman94/Euryphos/issues/210) blocks remote Setup until a corrected controller-side browser HTTPS identity path and node-trust bootstrap are implemented and validated. If the controller cannot provide a browser-trusted HTTPS identity for the exact URL host, Setup must fail closed.
 
-Remote mode enumerates active, non-loopback IPv4 addresses. If exactly one is available, Setup selects it automatically. If more than one is available, Setup prints a numbered list of interface names and IPv4 addresses and waits for the operator to select one before it creates the listener. Invalid selections are rejected and prompted again; EOF or interruption does not start Setup.
+The eventual workflow keeps the unique URL and its short-lived/high-entropy fragment token. Browser TLS identity is separate from deployment PKI and SSH CAs. The controller owns all infrastructure SSH sessions and trust provisioning. For one physical host, provision only the local/service trust required by that single-node layout; do not create artificial inter-node trust. For multiple selected infrastructure hosts, distribute only the required public trust anchors to each node that must authenticate peer services. Each node retains its own unique private service and SSH host keys. SSH User CA, SSH Host CA and deployment service-identity CA remain distinct authorities; CA private keys are never copied to target nodes. Agents never receive SSH trust material.
 
-For a non-interactive launch or a system where terminal input/output is unavailable, pass the desired local IPv4 address directly:
+The current source candidate remains available for reproducibility and code review only. Do not use it for owner workstation or full-system qualification. Wait for a new source-pinned release explicitly marked as clearing #210.
 
-```bash
-./euryphos-setup-linux-amd64 --ipv4 192.168.1.50
-```
 
-The `--ipv4` option implies remote mode, selects an available TCP port, and accepts only a numeric IPv4 address assigned to an active interface on the VM. Do not combine it with `--listen`. The equivalent explicit form is `--remote --listen 192.168.1.50:0`. Replace the example with the VM's actual IPv4 address.
-
-The temporary public root CA PEM is created mode 0600 on the VM and, in remote mode, its complete PEM block is also printed in the Setup terminal. Copy the certificate text from the VM console and paste it into a local PEM file on the browser workstation; SSH, scp and remote file transfer are not required for this trust bootstrap. Compare the certificate's DER SHA-256 fingerprint with the terminal value before importing only that root CA for TLS server authentication. Never bypass a browser certificate warning. Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP; do not expose Setup to a subnet or the public Internet. Setup does not create firewall rules. After Setup exits, remove the temporary CA trust entry and local pasted PEM file; verify the VM-side PEM was also removed.
-
-Remote mode binds only to the selected IPv4 interface; it does not bind all interfaces or create a reverse proxy. The browser must connect directly to the selected VM IPv4 and port. Setup rejects unexpected Host headers and non-HTTPS/cross-origin browser origins. SSH remains the separate Setup-to-target management channel. Setup itself is not installed on the target by this mode.
-
+The clean-install path has two stages:
 
 The clean-install path has two stages:
 
@@ -179,140 +171,27 @@ Use the actual target account in `-n`; use a short validity period and `-O clear
 
 ## 4. Build and start Setup on the infrastructure controller
 
-**Current candidate — controller-hosted Setup:** PR #209 is merged and the replacement alpha is published at https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-07ec85d07645. Download it onto the infrastructure controller that will execute Setup. The administrator workstation opens only the authenticated browser UI; it does not need an SSH client, SSH private-key file, SSH agent or network route to the target SSH port. Use the exact release ZIP and SHA-256 manifest above, not an earlier Actions artifact or moving-branch build.
+**BLOCKED — no remote execution with the currently published alpha.** Issue [#210](https://github.com/gitarman94/Euryphos/issues/210) must be implemented, reviewed and released before the first owner remote Setup run.
 
-After downloading and extracting the artifact:
+The current candidate remains available as historical provenance:
+- [Existing public prerelease](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-07ec85d07645) (source pin `07ec85d07645300012ea868a1ae81b2669b07110`).
+- [Existing direct ZIP](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate.zip); ZIP SHA-256 `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2`.
+- This build contains the rejected workstation-root workflow. Do not run it remotely or treat its browser CI as acceptance for the corrected design.
 
-```bash
-cat BUILD-INFO.txt
-sha256sum --check SHA256SUMS
-file euryphos-setup-linux-amd64
-./euryphos-setup-linux-amd64 -h
-```
+The corrected Setup must continue to run on the infrastructure controller and keep the workstation browser-only. It must preserve the unique URL and session-token protections while serving HTTPS with a certificate already trusted by the browser for the exact URL host. The TLS identity must be provisioned/managed on the controller or by an approved trusted ingress; a self-signed Euryphos root must not be exported to the workstation. A bearer token is not a substitute for authenticated TLS. If a trusted HTTPS identity cannot be established, Setup must stop rather than offer HTTP or certificate-warning bypasses.
 
-Confirm the source SHA in BUILD-INFO.txt equals the immutable source SHA recorded for the selected candidate in the Alpha Test Plan (`07ec85d07645300012ea868a1ae81b2669b07110`). Do not substitute the superseded loopback-only candidate or a moving-branch build. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This is an unsigned tagged prerelease for disposable alpha testing, not a production-approved installer.
+Infrastructure trust is established separately by Setup over controller-originated hybrid/composite SSH. The controller provisions the appropriate public trust anchors to the infrastructure nodes selected in the deployment plan, validates SSH/service identities and reloads only after configuration checks pass. A one-node topology gets only the trust required on that node. Multi-node topologies receive the relevant public trust anchors on every participating node that must authenticate peer services. Each node retains unique private keys; public CA material may be distributed, never CA private keys. SSH User CA, SSH Host CA and deployment service-identity CA have separate roles.
 
-For a local build, pin the exact reviewed PR commit. Do not use a moving branch or omit the linker pin:
+Do not continue with §5 until a replacement candidate explicitly records the #210 implementation commit, trusted-HTTPS behavior, node-trust bootstrap tests, and release/checksum provenance. Once that candidate is available, this section must be replaced with its exact commands and acceptance steps.
 
-```bash
-SOURCE_SHA="07ec85d07645300012ea868a1ae81b2669b07110" # exact alpha candidate source pin
-git clone https://github.com/gitarman94/Euryphos.git
-cd Euryphos
-git checkout --detach "$SOURCE_SHA"
-test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-go version
-
-mkdir -p bin
-go build -trimpath \
-  -ldflags "-X main.setupInstallerSourceCommit=$SOURCE_SHA" \
-  -o bin/euryphos-setup ./cmd/euryphos-setup
-./bin/euryphos-setup
-```
-
-The linker variable is a security-relevant source pin: it makes the Setup deployment plan and target installer fetch the same immutable source commit used to build Setup. A binary with an empty `setupInstallerSourceCommit` may resolve from moving `main` and must not be used as the reviewed candidate.
-
-The repository pins Go toolchain 1.27.5. Build with that toolchain. A build may download the pinned Go toolchain and Go modules through the configured Go proxy; standard checksum-database verification remains enabled. The target installer follows the same pinned `go.mod` toolchain when source-building Server and PKI. The program prints:
-
-- The complete HTTPS URL for the browser workstation. In remote mode, it is displayed as a separate first step and contains a private session access token.
-- The temporary Setup root CA SHA-256 fingerprint (calculated over DER, not PEM bytes). Loopback mode also prints the VM-side public PEM path. Remote mode instead displays four numbered operator steps, the Desktop filename `euryphos-setup-root.pem`, the Linux fingerprint-check command and the complete public PEM block under separate copy headings.
-- The Setup controller's SSH known-hosts path.
-
-Keep the terminal open while using Setup. In remote mode, save only the complete PEM certificate block from the end of the output into the named Desktop file on the browser workstation; do not copy the surrounding heading lines or transfer the VM-side PEM file. The local server leaf is signed by a temporary, path-length-zero ML-DSA-44 root CA. The root CA and server leaf each use ML-DSA-44 keys and signatures; the TLS handshake additionally requires TLS 1.3 with the configured X25519MLKEM768 hybrid key exchange. Chrome 150 or later supports ML-DSA certificates in private PKI hierarchies ([Google Chrome release notes](https://support.google.com/chrome/a/answer/10314655)); Mozilla reports Firefox post-quantum TLS authentication is usable for private certificate infrastructures ([Mozilla's post-quantum transition update](https://blog.mozilla.org/en/mozilla/post-quantum-transition/)). Verify the actual browser version/build on the workstation before use; the automated Go TLS test does not replace the browser test. Compare the root certificate SHA-256 fingerprint (the DER certificate fingerprint printed by Setup) against the exact imported root before trusting it. Never bypass a certificate warning, import a leaf as a trust anchor, or proceed when the fingerprint differs. A browser that cannot negotiate/validate the ML-DSA-44 chain and hybrid group must fail closed; there is no ECDSA or classical fallback.
-
-For remote mode, save the certificate on the **browser workstation**, not on the VM. Create this Desktop file and paste only the complete certificate block printed at the end of Setup's instructions. Include both `BEGIN CERTIFICATE` and `END CERTIFICATE` lines; do not include the surrounding heading lines or add ellipses, quotes or other text:
-
-```bash
-cat > "$HOME/Desktop/euryphos-setup-root.pem" <<'EURYPHOS_SETUP_ROOT'
-[paste the complete PEM block printed by Setup here]
-EURYPHOS_SETUP_ROOT
-chmod 0600 "$HOME/Desktop/euryphos-setup-root.pem"
-```
-
-Still on the browser workstation, calculate the DER fingerprint:
-
-```bash
-openssl x509 -in "$HOME/Desktop/euryphos-setup-root.pem" -outform DER | sha256sum
-```
-
-Compare the full 64-character hash with the full SHA-256 fingerprint printed by Setup. They must match exactly. Stop if parsing fails or any character differs. Import that same Desktop file as a root CA for TLS server authentication only. Do not transfer the VM-side PEM file; SSH/scp are not needed for this trust bootstrap.
-
-In loopback mode, the PEM block is not printed and the browser runs on the same computer as Setup: use the temporary PEM file path printed by Setup instead of the Desktop-file procedure above.
-
-**Chrome on Linux:** Open `chrome://certificate-manager` and use the local-trust/Authorities area to import the verified workstation-local root CA file in remote mode or the verified local PEM path printed by Setup in loopback mode. Inspect its certificate details and confirm the SHA-256 fingerprint equals the Setup terminal value before adding trust; enable trust only for TLS server authentication. Chrome's local trust decisions apply to TCP connections, which is what this loopback Setup listener uses. On Linux Chromium uses an NSS shared database; if the built-in manager is unavailable, use the NSS procedure below. Since Chromium M146 the default is `$HOME/.local/share/pki/nssdb`; if the older `$HOME/.pki/nssdb` already exists, Chromium continues using that database. See the [Chromium Linux certificate-management instructions](https://chromium.googlesource.com/chromium/src.git/+/dd6626cdd58e0ccd306599507de9a47e5a2573e9/docs/linux/cert_management.md).
-
-```bash
-sudo apt-get install -y libnss3-tools
-if [ -f "$HOME/.pki/nssdb/cert9.db" ]; then
-  NSS_DB="$HOME/.pki/nssdb"
-else
-  NSS_DB="$HOME/.local/share/pki/nssdb"
-fi
-mkdir -p "$NSS_DB"
-if [ ! -f "$NSS_DB/cert9.db" ]; then
-  certutil -d "sql:$NSS_DB" -N --empty-password
-fi
-# Remote mode: use the workstation-local file created from the terminal PEM block.
-# Loopback mode: set ROOT_CERT to the temporary PEM file path printed by Setup.
-ROOT_CERT="$HOME/euryphos-setup-root.pem"
-ROOT_FP='<paste the 64-character SHA-256 root fingerprint printed by Setup>'
-ROOT_NICK="Euryphos-Setup-${ROOT_FP:0:16}"
-# OpenSSL 3.5+ is required here for ML-DSA X.509 parsing. Fail closed if
-# the DER fingerprint cannot be computed or differs from Setup's output.
-OPENSSL_VERSION="$(openssl version | awk '{print $2}')"
-case "$OPENSSL_VERSION" in
-  3.5.*|3.6.*|4.*) ;;
-  *) echo "ERROR: OpenSSL 3.5+ is required for ML-DSA X.509 fingerprint validation (found $OPENSSL_VERSION)" >&2; exit 1 ;;
-esac
-ACTUAL_ROOT_FP="$(openssl x509 -in "$ROOT_CERT" -outform DER | sha256sum | awk '{print $1}')"
-if [ "$ACTUAL_ROOT_FP" != "$ROOT_FP" ]; then
-  echo 'ERROR: temporary Setup root fingerprint does not match Setup output' >&2
-  exit 1
-fi
-certutil -d "sql:$NSS_DB" -A -t 'C,,' -n "$ROOT_NICK" -i "$ROOT_CERT"
-certutil -d "sql:$NSS_DB" -L -n "$ROOT_NICK"
-```
-
-The `C,,` trust flag marks this certificate as a CA trusted to issue TLS server certificates; do not use the self-signed-server `P,,` flag. This command-line fingerprint check requires OpenSSL 3.5 or newer with ML-DSA X.509 support. If unavailable, stop and use the browser certificate-details view to compare the fingerprint manually; do not skip the comparison or fall back to a classical certificate. Restart Chrome after the import. If the root cannot be imported or the resulting TLS chain is rejected, stop; do not use a warning bypass or another signature algorithm.
-
-**Firefox:** Open Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import. Select the verified workstation-local `euryphos-setup-root.pem` in remote mode or the local PEM path printed by Setup in loopback mode; enable only “Trust this CA to identify websites,” and confirm. Restart Firefox. After Setup exits, remove this exact root from Authorities and restart the browser again. Do not import the server leaf or enable email/object-signing trust.
-
-**Cleanup is mandatory:** after closing Setup, remove the temporary root from the browser trust store. For the Linux Chrome NSS database, use the same `NSS_DB` and `ROOT_NICK` values from the import shell:
-
-```bash
-certutil -d "sql:$NSS_DB" -D -n "$ROOT_NICK"
-if certutil -d "sql:$NSS_DB" -L -n "$ROOT_NICK" >/dev/null 2>&1; then
-  echo 'ERROR: temporary Euryphos Setup root is still trusted' >&2
-  exit 1
-fi
-```
-
-Setup attempts to remove the temporary PEM file on every process exit. If filesystem permissions or another OS error prevents removal, Setup prints a visible warning with the exact path; verify that path is absent before considering browser-workstation cleanup complete. The PEM contains only the public root certificate, but it is still temporary trust material and should not be left behind. Browser trust-store entries are separate and are not removed by Setup; verify removal of the exact root entry before considering browser-workstation cleanup complete.
-
-### Owner-workstation profile acceptance — mandatory; not covered by headless CI
-
-The CI script `scripts/test-setup-browser.sh` deliberately replaces `HOME` and `XDG_CONFIG_HOME`, creates a temporary NSS database and launches headless Chrome. It proves the product trust lifecycle in an isolated profile; it does **not** test the owner's real browser profile, OS certificate manager, desktop session, journal ownership or SSH reconnect.
-
-Perform this procedure on the actual administrator workstation, under the normal desktop account (never with `sudo`):
-
-1. Build the exact reviewed Setup source revision in Section 4. Verify that the default command binds only to `127.0.0.1`. Then launch `--remote` on the VM; confirm the sole non-loopback IPv4 is selected automatically, or that a numbered interface prompt is completed before listener startup when multiple interfaces exist. Separately verify that `--ipv4 <address>` selects the specified local address without interactive selection. Record the URL, selected interface/address/port, temporary root-CA DER SHA-256 fingerprint and VM-side public PEM path. Confirm the VM-side PEM is mode 0600 and contains only the public certificate.
-2. From the separate administrator browser workstation, open the complete URL printed by remote Setup. Before importing trust, the browser must reject the connection as an untrusted root. Do not click through a warning.
-3. Copy the complete PEM block from the VM terminal and paste it into `$HOME/euryphos-setup-root.pem` on the browser workstation using the here-document in Section 4. This is text copy/paste, not file transfer; SSH/scp are not needed for certificate trust bootstrapping. Compare the local certificate's DER SHA-256 fingerprint with the exact value printed by Setup, then import only that root CA into the browser/OS trust store for TLS server authentication. Restart the actual browser process and verify that the remote Setup URL loads. Do not import the leaf, enable email/object-signing trust, or add a classical fallback.
-4. Stop Setup normally. Verify the VM-side temporary PEM path no longer exists. Remove the exact root entry from the same browser profile/OS trust store, delete `$HOME/euryphos-setup-root.pem`, restart the browser and verify the former Setup URL is rejected again. Record the browser version, trust-store/profile used, fingerprint, import result, removal result and restart evidence.
-5. Restart Setup under the same OS account and profile. Verify the new root fingerprint differs from the previous run and that the removed root does not trust it. Import the new root, restart the real browser, and verify the UI loads. Stop Setup, verify PEM cleanup, remove the new root, restart the browser and verify the URL is rejected.
-6. For the reconnect portion, use the disposable target from Section 5.2. Start an approved, non-production Setup operation, interrupt the Setup process/session at a documented transaction boundary, then restart Setup on the infrastructure controller under the same controller OS account. Verify the existing `operations.json` journal is read rather than replaced; reconnect only to the original SSH host, port, account and out-of-band verified host-key fingerprint; select **Inspect first-install outcome**; and verify the consumed plan is not replayed. Preserve the journal and logs if the state is partial or uncertain.
-7. Verify that no temporary root entry remains in the actual trust store and no temporary root PEM remains on the VM or browser workstation. Do not upload the private Setup journal, private keys, passwords, bootstrap credentials or unredacted authorization material.
-
-**Pass criteria:** the actual profile rejects before import, accepts only after exact-root import, rejects again after exact-root removal, accepts a new ephemeral root only after its own verified import, and successfully restarts/reconnects to the exact original target without replaying a consumed plan. Any fingerprint mismatch, retained trust entry, missing PEM cleanup, changed SSH identity, lost journal or non-read-only recovery action is a fail. Attach redacted evidence to Server issue #22. For the owner-authorized disposable alpha, complete this workstation profile before proceeding to the full-system Server stage. Independent runbook review is not a prerequisite to this alpha; it remains required before release/production use.
-
-The Go `crypto/mldsa` package is part of the pinned Go 1.27.5 toolchain. Go documents that the package is unavailable in the Go FIPS 140-3 module v1.0.0 and available in v1.26.0 or later. Confirm the exact FIPS module/policy configuration used for the workstation build; if ML-DSA is unavailable under that policy, stop rather than substitute a classical certificate.
 
 ## 5. Connect, inspect and install the Basic profile
 
 In the Setup browser UI:
 
 1. Enter the target hostname/IP, SSH port (normally 22), and administrator account. Setup on the infrastructure controller opens the SSH connection to that target.
-2. Select **Short-lived SSH user certificate (PQC)**. Copy the public key displayed by Setup to the offline SSH User CA, obtain a short-lived signed user certificate for the selected account, then paste the certificate and User CA public key into the UI. Setup generates and retains the matching private key on the controller; no private key enters the browser. The target sshd must already trust that User CA public key. Setup clears the certificate and CA-key input fields after the connection attempt.
-3. For the first connection, compare the target's composite SSH host-key fingerprint with the value confirmed at the target console or another trusted channel. Trust it only when it matches. A changed host key is rejected; do not bypass that check. The current alpha pins each host key; shared SSH Host CA trust is a fleet-deployment enhancement under #171.
+2. The current alpha's certificate-only flow requires the target to have the SSH User CA public key preinstalled. That is an unresolved trust-bootstrap blocker, not an operator workstation task. The corrected Setup must provision the public User CA trust from the infrastructure controller through a bounded hybrid-SSH bootstrap, validate the target sshd configuration, preserve recovery access, prove certificate-authenticated reconnect, and remove bootstrap access. Do not proceed on the current candidate; see [#210](https://github.com/gitarman94/Euryphos/issues/210).
+3. The current alpha pins each target's composite SSH host-key fingerprint out-of-band. The corrected multi-node design must use the distinct SSH Host CA to validate each target's own unique host key and DNS/IP principals; never copy one node's host private key to another. Do not bypass identity validation.
 4. Inspect the target preflight. Resolve any OS, resource, package-mirror, GitHub/TCP443, sudo, systemd or management-port issue before continuing.
 5. Select **Basic · single-node Master + SQLite + required NATS**. Enter the explicit Master HTTPS management IPv4:port. Use the selected management IP; do not use a wildcard address. Confirm the same IP:port is not assigned to NATS WSS.
 6. Generate the plan, review its target, source commit, installer SHA-256, network binding and action list, then approve the exact plan.
