@@ -20,7 +20,7 @@ Administrators use the Master HTTPS Console/API. The Agent control plane is outb
 - Device records and inventory history; static and rule-based groups.
 - Job-backed execution, per-device claim/progress/result records, audit foundations and Force Cancel.
 - Device identity, NATS enrollment/presence, scoped messaging, inventory upload, work notifications, progress/results, heartbeats, certificate lifecycle and signed CRL distribution over NATS.
-- Workstation Setup foundations for remote installation, target inspection, PKI activation and recovery.
+- Infrastructure-hosted Setup controller for remote installation, target inspection, PKI activation and recovery; the administrator workstation uses only its browser UI.
 - Linux package, systemd and SELinux deployment adapters.
 
 Implementation maturity varies by subsystem. See the backlog for exact status and unfinished work.
@@ -93,14 +93,18 @@ Before connecting, prepare:
 
 - A clean disposable target with a snapshot and console recovery.
 - SELinux Enforcing for the primary host qualification. Do not switch to permissive mode.
-- OpenSSH 10.6 or later on the workstation and target, configured for the required hybrid `mlkem768x25519-sha256` key exchange and `ssh-mldsa44-ed25519` composite host/user signatures. Debian 13's standard OpenSSH package may be too old; use the documented Debian backports procedure in the [Installer Operator Runbook](docs/INSTALLER_OPERATOR_RUNBOOK.md#3-ssh-prerequisites--target-server-only).
+- OpenSSH 10.6 or later on the Setup controller and target, configured for the required hybrid `mlkem768x25519-sha256` key exchange and `ssh-mldsa44-ed25519` composite host/user signatures. Debian 13's standard OpenSSH package may be too old; use the documented Debian backports procedure in the [Installer Operator Runbook](docs/INSTALLER_OPERATOR_RUNBOOK.md#3-ssh-prerequisites--target-server-only).
 - A target administrator account with root access or working non-interactive `sudo -n`.
 - Target outbound HTTPS access to Debian package mirrors, GitHub, `proxy.golang.org` and `sum.golang.org`.
-- SSH reachability from the Setup workstation.
+- SSH reachability from the Setup infrastructure controller.
 - One IPv4 address assigned to the target for NATS Agent-facing WSS on TCP 443, and an A record for the NATS DNS name resolving to that address.
 - Firewall access to TCP 443 only from intended Agent networks. Keep native NATS TCP 4222 loopback-only; do not expose it publicly.
 
 For a one-NIC/one-IPv4 deployment, bind NATS WSS to `SERVER_IP:443` and Master HTTPS to the same IP on a different port, such as `8443`. Both services cannot bind the same IP and port. A second local IPv4 is only needed when both services must use port 443.
+
+### Current candidate status
+
+The public alpha bundle listed above predates the infrastructure-controller SSH correction. Its browser UI still labels SSH credentials as workstation-based. Do not use that published binary for a remote installation until the replacement candidate from the active Setup correction PR is published. The browser TLS trust bootstrap remains separate and still uses the workstation-local PEM copy/paste procedure.
 
 ### Quick launch for disposable testing
 
@@ -116,11 +120,11 @@ chmod u+x euryphos-setup-linux-amd64
 ./euryphos-setup-linux-amd64 --remote
 ```
 
-Run Setup as the normal workstation account that will own the Setup journal and SSH credentials. Keep the terminal open. Restrict the selected TCP port in the VM/network firewall to the browser workstation's source IP.
+Run Setup on the infrastructure controller as its dedicated, unprivileged OS account. Keep the terminal open. Restrict the selected TCP port in the VM/network firewall to the browser workstation's source IP.
 
 ### Run Setup and install the single-node profile
 
-Run Setup as the normal administrator workstation user, **not with sudo**:
+Run Setup on the infrastructure controller as its normal dedicated user, **not with sudo**:
 
 ```bash
 ./euryphos-setup-linux-amd64
@@ -130,7 +134,7 @@ For a remote VM with exactly one active IPv4 address, `--remote` selects it auto
 
 Keep the terminal open. By default, Setup binds only to IPv4 loopback and prints the HTTPS URL, temporary root CA fingerprint and local PEM path. In remote mode it also prints the public PEM block for workstation copy/paste.
 
-When Setup runs on a VM or remote Linux workstation and the browser is on another computer, explicitly enable remote browser access:
+When Setup runs on an infrastructure VM and the administrator's browser is on another computer, explicitly enable remote browser access:
 
 ```bash
 ./euryphos-setup-linux-amd64 --remote
@@ -147,15 +151,15 @@ The `--ipv4` switch implies remote mode and chooses an available TCP port. It ac
 In remote mode, Setup prints the temporary public root CA PEM block in the VM terminal. Copy the text into a local PEM file on the browser workstation; this trust bootstrap does not require SSH, scp or remote file transfer. Compare its DER SHA-256 fingerprint with the terminal value, then import only that root CA for TLS server authentication. Never bypass a browser certificate warning. Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP. After Setup exits, remove the trust entry and delete the local pasted PEM file; Setup removes its VM-side temporary PEM.
 
 1. Open the printed URL in a supported workstation browser. Verify the root CA fingerprint exactly as printed before importing that temporary public root for TLS server authentication. Never bypass a browser certificate warning or trust a certificate with a different fingerprint.
-2. Follow the browser-specific trust and cleanup instructions in [Installer Operator Runbook §4](docs/INSTALLER_OPERATOR_RUNBOOK.md#4-build-and-start-setup-on-the-workstation). Remove the temporary root from the browser trust store after Setup exits.
-3. In Setup, enter the Debian target address, SSH port and administrator account. Select the approved authentication method. Independently verify the target SSH host-key fingerprint through its console or another trusted channel before accepting it.
+2. Follow the browser-specific trust and cleanup instructions in [Installer Operator Runbook §4](docs/INSTALLER_OPERATOR_RUNBOOK.md#4-build-and-start-setup-on-the-infrastructure-controller). Remove the temporary root from the browser trust store after Setup exits.
+3. In Setup, enter the Debian target address, SSH port and administrator account. Select **Short-lived SSH user certificate (PQC)** and submit the controller's composite private key, signed user certificate and User CA public key. The target sshd must already trust that User CA. The HTTPS browser workstation does not provide an SSH agent or local key file. Independently verify the target SSH host-key fingerprint through its console or another trusted channel before accepting it.
 4. Run the target preflight and resolve any issue before proceeding. Select **Basic · single-node Master + SQLite + required NATS**. Enter the explicit Master HTTPS management IPv4 and port; do not use a wildcard bind.
 5. Review the generated plan, including target identity, pinned source, installer digest, network bindings and actions. Approve only the plan you verified.
 6. Let Setup transfer and run the pinned installer over the verified SSH connection. This base installation is not yet Ready.
 7. Complete the required NATS configuration and activation by confirming its exact certificate fingerprint. Then activate the Master NATS mTLS client using the displayed certificate fingerprints. Wait for Setup to verify Master/NATS readiness before creating the first administrator.
 8. Verify the resulting listener layout: Agent-facing NATS WSS on the selected ingress IPv4 TCP 443, Master HTTPS on its configured management address/port, and native Master-to-NATS TLS on loopback TCP 4222 only.
 
-If Setup reports an interrupted or uncertain operation, do not rerun the installation or approve a replacement plan. Restart the same Setup application as the same workstation user and use **Recent Setup operations → Inspect first-install outcome** against the original host, account and verified SSH fingerprint. Stop if the result is partial or uncertain; preserve the host and journals for inspection.
+If Setup reports an interrupted or uncertain operation, do not rerun the installation or approve a replacement plan. Restart the same Setup application on the infrastructure controller as the same controller OS user and use **Recent Setup operations → Inspect first-install outcome** against the original host, account and verified SSH fingerprint. Stop if the result is partial or uncertain; preserve the host and journals for inspection.
 
 The full procedure, exact trust lifecycle, target preflight, operation recovery and required host evidence are in the [P0-A Alpha Test Plan](docs/ALPHA_TEST_PLAN.md) and [Installer Operator Runbook](docs/INSTALLER_OPERATOR_RUNBOOK.md).
 
