@@ -15,12 +15,13 @@
 
 ## Current install-test candidate
 
-- [Direct anonymous Setup download](https://nightly.link/gitarman94/Euryphos/suites/142751731604/artifacts/18253078246) — [artifact #18253078246](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18253078246).
-- [Exact-source validation run #52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693) — **all jobs passed**, including Go tests/vet, supply-chain, Setup browser trust for loopback and remote IPv4, cross-platform Setup builds, hybrid/composite OpenSSH interoperability, Debian 13/systemd first-install/readiness, Setup-over-SSH and injected SSH-loss/read-only recovery.
-- Candidate binary source pin: `9ad29e38848713f03b6fca207091f112bfd9dbf5`; build metadata records the exact VCS revision and a clean source tree.
-- Setup ZIP SHA-256: `f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37`; Linux amd64 executable SHA-256: `1b81bda6662586a9b2c810351ed6a38827407611991699b714333a05ebc21e0c`.
-- Artifact size 25,638,278 bytes; expires 2027-03-30. The artifact is unsigned and intended for disposable alpha testing only.
-- Debian 13 CI evidence: [systemd installer #18254350551](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18254350551), [Setup-over-SSH #18254457033](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18254457033), and [SSH-loss recovery #18252994407](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18252994407). These are hosted container/CI results, not full-system VM qualification.
+- [Direct public Setup download](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip) — [public prerelease page](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-8a5edc7f0d55); no GitHub account required.
+- [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate-SHA256SUMS.txt).
+- [Exact-source validation run #52783804632](https://github.com/gitarman94/Euryphos/actions/runs/52783804632) — **all jobs passed**, including Go tests/vet, supply-chain, Setup browser trust for loopback and remote IPv4 (including terminal PEM copy/paste), cross-platform Setup builds, hybrid/composite OpenSSH interoperability, Debian 13/systemd first-install/readiness, Setup-over-SSH and injected SSH-loss/read-only recovery.
+- Candidate binary source pin: `8a5edc7f0d553ba5ecc8160054051beeffa8f991`; build metadata records this exact VCS revision and a clean source tree.
+- Release ZIP SHA-256: `47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4`; Linux amd64 executable SHA-256: `0b656d8bb7b2ca52fac75cd2bd1ecb0aee9684e67f59a62c9d03490c387c2f0f`. ZIP size 25,387,994 bytes.
+- Debian 13 CI evidence: [systemd installer #18254262993](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18254262993), [Setup-over-SSH #18255745115](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18255745115), and [SSH-loss recovery #18253478965](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18253478965). These are hosted container/CI results, not full-system VM qualification.
+- This is an unsigned tagged prerelease for disposable alpha testing, not a production release. Full-system Debian 13 VM/bare-metal qualification, owner-workstation trust/restart and real external Agent reachability remain outstanding.
 - The candidate includes the remote Setup terminal PEM copy/paste trust bootstrap. Use `--remote` or `--ipv4 VM_IP`, restrict the Setup port to the browser workstation's source IP, compare the printed PEM's DER SHA-256 fingerprint, and import only that root for TLS server authentication. Certificate trust bootstrap does not need SSH/scp; Setup-to-Server administration continues to use the separately verified SSH channel.
 
 ## Delivery order
