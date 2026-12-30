@@ -581,42 +581,131 @@ func writeSSHPrivateKeyFixture(t *testing.T, key any) string {
 	return path
 }
 
-func TestBuildAuthMethodsRejectsClassicalPrivateKey(t *testing.T) {
-	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatalf("generate classical user key: %v", err)
-	}
-	path := writeSSHPrivateKeyFixture(t, privateKey)
-	methods, closer, err := buildAuthMethods(connectRequest{
-		AuthMethod: "private_key",
-		PrivateKeyPath: path,
-	})
-	if closer != nil {
-		_ = closer.Close()
-	}
-	if err == nil {
-		t.Fatalf("classical-only private key was accepted: auth methods=%d", len(methods))
-	}
-}
-
-func TestBuildAuthMethodsAcceptsCompositePrivateKey(t *testing.T) {
+func makeSSHUserCertificateFixture(t *testing.T, principal string, validBefore time.Time) (string, string, string) {
+	t.Helper()
 	privateKey, err := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
 	if err != nil {
 		t.Fatalf("generate composite user key: %v", err)
 	}
-	path := writeSSHPrivateKeyFixture(t, privateKey)
+	privateBlock, err := ssh.MarshalPrivateKey(privateKey, "euryphos-test")
+	if err != nil {
+		t.Fatalf("marshal composite user key: %v", err)
+	}
+	userSigner, err := ssh.NewSignerFromKey(privateKey)
+	if err != nil {
+		t.Fatalf("create composite user signer: %v", err)
+	}
+	caKey, err := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
+	if err != nil {
+		t.Fatalf("generate composite SSH user CA: %v", err)
+	}
+	caSigner, err := ssh.NewSignerFromKey(caKey)
+	if err != nil {
+		t.Fatalf("create composite SSH user CA signer: %v", err)
+	}
+	certificate := &ssh.Certificate{
+		Key: userSigner.PublicKey(),
+		Serial: 1,
+		CertType: ssh.UserCert,
+		KeyId: "euryphos-setup-controller",
+		ValidPrincipals: []string{principal},
+		ValidAfter: uint64(time.Now().Add(-time.Minute).Unix()),
+		ValidBefore: uint64(validBefore.Unix()),
+	}
+	if err := certificate.SignCert(rand.Reader, caSigner); err != nil {
+		t.Fatalf("sign SSH user certificate: %v", err)
+	}
+	return string(pem.EncodeToMemory(privateBlock)),
+		string(ssh.MarshalAuthorizedKey(certificate)),
+		string(ssh.MarshalAuthorizedKey(caSigner.PublicKey()))
+}
+
+func TestBuildAuthMethodsAcceptsPQCUserCertificate(t *testing.T) {
+	privateKey, certificate, caKey := makeSSHUserCertificateFixture(t, "root", time.Now().Add(time.Hour))
 	methods, closer, err := buildAuthMethods(connectRequest{
-		AuthMethod: "private_key",
-		PrivateKeyPath: path,
+		AuthMethod: "ssh_certificate",
+		Username: "root",
+		PrivateKey: privateKey,
+		UserCertificate: certificate,
+		UserCAKey: caKey,
 	})
 	if closer != nil {
 		defer closer.Close()
 	}
 	if err != nil {
-		t.Fatalf("composite user key was rejected: %v", err)
+		t.Fatalf("valid PQC SSH user certificate was rejected: %v", err)
 	}
 	if len(methods) != 1 {
-		t.Fatalf("composite user key produced %d auth methods, want 1", len(methods))
+		t.Fatalf("valid SSH user certificate produced %d authentication methods, want 1", len(methods))
+	}
+}
+
+func TestBuildAuthMethodsRejectsUntrustedUserCA(t *testing.T) {
+	privateKey, certificate, _ := makeSSHUserCertificateFixture(t, "root", time.Now().Add(time.Hour))
+	_, wrongCA := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
+	wrongSigner, err := ssh.NewSignerFromKey(wrongCA)
+	if err != nil {
+		t.Fatalf("create untrusted CA signer: %v", err)
+	}
+	_, _, err = buildAuthMethods(connectRequest{
+		AuthMethod: "ssh_certificate",
+		Username: "root",
+		PrivateKey: privateKey,
+		UserCertificate: certificate,
+		UserCAKey: string(ssh.MarshalAuthorizedKey(wrongSigner.PublicKey())),
+	})
+	if err == nil || !strings.Contains(err.Error(), "not issued by the supplied trusted user CA") {
+		t.Fatalf("certificate signed by an untrusted CA was not rejected: %v", err)
+	}
+}
+
+func TestBuildAuthMethodsRejectsCertificateForAnotherPrincipal(t *testing.T) {
+	privateKey, certificate, caKey := makeSSHUserCertificateFixture(t, "euryphos-installer", time.Now().Add(time.Hour))
+	_, _, err := buildAuthMethods(connectRequest{
+		AuthMethod: "ssh_certificate",
+		Username: "root",
+		PrivateKey: privateKey,
+		UserCertificate: certificate,
+		UserCAKey: caKey,
+	})
+	if err == nil || !strings.Contains(err.Error(), "principal") {
+		t.Fatalf("certificate for another account was not rejected: %v", err)
+	}
+}
+
+func TestBuildAuthMethodsRejectsExpiredCertificate(t *testing.T) {
+	privateKey, certificate, caKey := makeSSHUserCertificateFixture(t, "root", time.Now().Add(-time.Minute))
+	_, _, err := buildAuthMethods(connectRequest{
+		AuthMethod: "ssh_certificate",
+		Username: "root",
+		PrivateKey: privateKey,
+		UserCertificate: certificate,
+		UserCAKey: caKey,
+	})
+	if err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("expired SSH user certificate was not rejected: %v", err)
+	}
+}
+
+func TestBuildAuthMethodsRejectsClassicalUserKey(t *testing.T) {
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate classical user key: %v", err)
+	}
+	classicalBlock, err := ssh.MarshalPrivateKey(privateKey, "euryphos-test")
+	if err != nil {
+		t.Fatalf("marshal classical user key: %v", err)
+	}
+	_, certificate, caKey := makeSSHUserCertificateFixture(t, "root", time.Now().Add(time.Hour))
+	_, _, err = buildAuthMethods(connectRequest{
+		AuthMethod: "ssh_certificate",
+		Username: "root",
+		PrivateKey: string(pem.EncodeToMemory(classicalBlock)),
+		UserCertificate: certificate,
+		UserCAKey: caKey,
+	})
+	if err == nil || !strings.Contains(err.Error(), "classical or non-composite") {
+		t.Fatalf("classical private key was not rejected: %v", err)
 	}
 }
 
