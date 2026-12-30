@@ -213,16 +213,24 @@ The repository pins Go toolchain 1.27.5. Build with that toolchain. A build may 
 
 Keep the terminal open while using Setup. For remote mode, copy the complete PEM block printed in that terminal into a local file on the browser workstation; do not transfer the VM-side PEM file. The local server leaf is signed by a temporary, path-length-zero ML-DSA-44 root CA. The root CA and server leaf each use ML-DSA-44 keys and signatures; the TLS handshake additionally requires TLS 1.3 with the configured X25519MLKEM768 hybrid key exchange. Chrome 150 or later supports ML-DSA certificates in private PKI hierarchies ([Google Chrome release notes](https://support.google.com/chrome/a/answer/10314655)); Mozilla reports Firefox post-quantum TLS authentication is usable for private certificate infrastructures ([Mozilla's post-quantum transition update](https://blog.mozilla.org/en/mozilla/post-quantum-transition/)). Verify the actual browser version/build on the workstation before use; the automated Go TLS test does not replace the browser test. Compare the root certificate SHA-256 fingerprint (the DER certificate fingerprint printed by Setup) against the exact imported root before trusting it. Never bypass a certificate warning, import a leaf as a trust anchor, or proceed when the fingerprint differs. A browser that cannot negotiate/validate the ML-DSA-44 chain and hybrid group must fail closed; there is no ECDSA or classical fallback.
 
-For remote mode, create the workstation-local file from the printed terminal block. Replace the placeholder with the complete PEM block, including both boundary lines. In loopback mode, the remote PEM block is not printed: use the local temporary PEM path printed by Setup instead. In either mode, verify the DER SHA-256 fingerprint before import:
+For remote mode, save the certificate on the **browser workstation**, not on the VM. Create this Desktop file and paste only the complete certificate block printed at the end of Setup's instructions. Include both `BEGIN CERTIFICATE` and `END CERTIFICATE` lines; do not include the surrounding heading lines or add ellipses, quotes or other text:
 
 ```bash
-cat > "$HOME/euryphos-setup-root.pem" <<'EURYPHOS_SETUP_ROOT'
+cat > "$HOME/Desktop/euryphos-setup-root.pem" <<'EURYPHOS_SETUP_ROOT'
 [paste the complete PEM block printed by Setup here]
 EURYPHOS_SETUP_ROOT
-chmod 0600 "$HOME/euryphos-setup-root.pem"
+chmod 0600 "$HOME/Desktop/euryphos-setup-root.pem"
 ```
 
-In remote mode, use the workstation-local file for browser import and fingerprint verification; do not import the VM-side path. In loopback mode, use the temporary PEM path printed by Setup.
+Still on the browser workstation, calculate the DER fingerprint:
+
+```bash
+openssl x509 -in "$HOME/Desktop/euryphos-setup-root.pem" -outform DER | sha256sum
+```
+
+Compare the full 64-character hash with the full SHA-256 fingerprint printed by Setup. They must match exactly. Stop if parsing fails or any character differs. Import that same Desktop file as a root CA for TLS server authentication only. Do not transfer the VM-side PEM file; SSH/scp are not needed for this trust bootstrap.
+
+In loopback mode, the PEM block is not printed and the browser runs on the same computer as Setup: use the temporary PEM file path printed by Setup instead of the Desktop-file procedure above.
 
 **Chrome on Linux:** Open `chrome://certificate-manager` and use the local-trust/Authorities area to import the verified workstation-local root CA file in remote mode or the verified local PEM path printed by Setup in loopback mode. Inspect its certificate details and confirm the SHA-256 fingerprint equals the Setup terminal value before adding trust; enable trust only for TLS server authentication. Chrome's local trust decisions apply to TCP connections, which is what this loopback Setup listener uses. On Linux Chromium uses an NSS shared database; if the built-in manager is unavailable, use the NSS procedure below. Since Chromium M146 the default is `$HOME/.local/share/pki/nssdb`; if the older `$HOME/.pki/nssdb` already exists, Chromium continues using that database. See the [Chromium Linux certificate-management instructions](https://chromium.googlesource.com/chromium/src.git/+/dd6626cdd58e0ccd306599507de9a47e5a2573e9/docs/linux/cert_management.md).
 
