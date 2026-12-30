@@ -163,17 +163,15 @@ Confirm the effective output includes the ML-DSA host-key path, KEX `mlkem768x25
 sudo systemctl reload ssh
 ```
 
-For the first Setup qualification, use a composite private-key file rather than assuming the workstation SSH agent supports this signature. The workstation must also have an OpenSSH 10.6+ `ssh-keygen` to create the key. Generate it on the workstation and install only its public half into the target account's `authorized_keys`:
+Setup uses a controller-owned SSH client identity. The preferred authentication is a short-lived SSH user certificate for the target account, signed by the deployment's trusted composite ML-DSA-44/Ed25519 SSH User CA. The controller presents its private key, signed user certificate and User CA public key through the verified Setup HTTPS page. Setup validates the composite key types, CA signature, account principal, validity window and key/certificate match before connecting. The target sshd must already trust that same User CA public key through `TrustedUserCAKeys`; the CA private key stays offline and is never entered into Setup.
 
-```bash
-ssh-keygen -t mldsa44-ed25519 -f ~/.ssh/euryphos-setup
-```
+For the current single-target alpha, provision the public User CA key to the target before using certificate authentication. The target's own composite host key remains unique and its fingerprint must be verified out-of-band on first connection. Do not copy a server host private key between machines. Shared CA trust and automated distribution/rotation across a fleet are part of the distributed deployment work under #171, not yet implemented.
 
-Select **Private key on this workstation** in Setup and provide that private-key path. Password authentication is also possible only when the target sshd already permits it; it is still protected inside the required hybrid SSH session. Do not enable classical host/user signatures or weaken sshd algorithms to make an old client work.
+Password authentication remains available only as a temporary bootstrap path inside the already-established hybrid SSH session with a verified composite host signature. It is not the preferred steady-state credential. Never enable classical KEX or signatures or weaken sshd policy to make an old client work.
 
-## 4. Build and start Setup on the workstation
+## 4. Build and start Setup on the infrastructure controller
 
-For owner alpha testing, download only the public GitHub Release asset linked above. Do not use an earlier Actions artifact or a moving-branch binary.
+For owner alpha testing, download the public GitHub Release asset onto the infrastructure controller host that will execute Setup. The administrator's workstation only opens the browser UI and does not need an SSH client, SSH private key file, SSH agent or network route to the target SSH port. Do not use an earlier Actions artifact or a moving-branch binary.
 
 After downloading and extracting the artifact:
 
@@ -209,7 +207,7 @@ The repository pins Go toolchain 1.27.5. Build with that toolchain. A build may 
 
 - The complete HTTPS URL for the browser workstation. In remote mode, it is displayed as a separate first step and contains a private session access token.
 - The temporary Setup root CA SHA-256 fingerprint (calculated over DER, not PEM bytes). Loopback mode also prints the VM-side public PEM path. Remote mode instead displays four numbered operator steps, the Desktop filename `euryphos-setup-root.pem`, the Linux fingerprint-check command and the complete public PEM block under separate copy headings.
-- The local SSH known-hosts path.
+- The Setup controller's SSH known-hosts path.
 
 Keep the terminal open while using Setup. In remote mode, save only the complete PEM certificate block from the end of the output into the named Desktop file on the browser workstation; do not copy the surrounding heading lines or transfer the VM-side PEM file. The local server leaf is signed by a temporary, path-length-zero ML-DSA-44 root CA. The root CA and server leaf each use ML-DSA-44 keys and signatures; the TLS handshake additionally requires TLS 1.3 with the configured X25519MLKEM768 hybrid key exchange. Chrome 150 or later supports ML-DSA certificates in private PKI hierarchies ([Google Chrome release notes](https://support.google.com/chrome/a/answer/10314655)); Mozilla reports Firefox post-quantum TLS authentication is usable for private certificate infrastructures ([Mozilla's post-quantum transition update](https://blog.mozilla.org/en/mozilla/post-quantum-transition/)). Verify the actual browser version/build on the workstation before use; the automated Go TLS test does not replace the browser test. Compare the root certificate SHA-256 fingerprint (the DER certificate fingerprint printed by Setup) against the exact imported root before trusting it. Never bypass a certificate warning, import a leaf as a trust anchor, or proceed when the fingerprint differs. A browser that cannot negotiate/validate the ML-DSA-44 chain and hybrid group must fail closed; there is no ECDSA or classical fallback.
 
@@ -304,9 +302,9 @@ The Go `crypto/mldsa` package is part of the pinned Go 1.27.5 toolchain. Go docu
 
 In the Setup browser UI:
 
-1. Enter the target hostname/IP, SSH port (normally 22), and administrator account.
-2. Select password, a workstation private key, or the workstation SSH agent. For public-key authentication, only the composite ML-DSA-44/Ed25519 key is accepted.
-3. On the first connection, compare the displayed SSH host-key fingerprint with the value confirmed at the target console. Trust it only when it matches. A changed host key is rejected; do not bypass that check.
+1. Enter the target hostname/IP, SSH port (normally 22), and administrator account. Setup on the infrastructure controller opens the SSH connection to that target.
+2. Select **Short-lived SSH user certificate (PQC)** and provide the controller's composite private key, its signed OpenSSH user certificate, and the trusted SSH User CA public key. The certificate principal must match the administrator account. Setup validates the certificate before attempting SSH. The target sshd must already trust that User CA public key. The private key, certificate and public key are submitted to the controller over the verified Setup HTTPS session; they are not read from the browser workstation's filesystem or SSH agent. Setup clears the browser credential inputs after the connection attempt.
+3. For the first connection, compare the target's composite SSH host-key fingerprint with the value confirmed at the target console or another trusted channel. Trust it only when it matches. A changed host key is rejected; do not bypass that check. The current alpha pins each host key; shared SSH Host CA trust is a fleet-deployment enhancement under #171.
 4. Inspect the target preflight. Resolve any OS, resource, package-mirror, GitHub/TCP443, sudo, systemd or management-port issue before continuing.
 5. Select **Basic · single-node Master + SQLite + required NATS**. Enter the explicit Master HTTPS management IPv4:port. Use the selected management IP; do not use a wildcard address. Confirm the same IP:port is not assigned to NATS WSS.
 6. Generate the plan, review its target, source commit, installer SHA-256, network binding and action list, then approve the exact plan.
@@ -318,7 +316,7 @@ The target-side source build is pinned by the reviewed plan. Setup currently res
 
 Do not approve a replacement plan or rerun the old operation when a Setup install ends with an uncertain outcome.
 
-1. Restart the same Workstation Setup build under the same workstation OS user/profile. Setup stores its durable journal at `<os.UserConfigDir()>/Euryphos/Setup/operations.json`; on Linux this is `${XDG_CONFIG_HOME:-$HOME/.config}/Euryphos/Setup/operations.json` (when `XDG_CONFIG_HOME` is unset, it defaults to `$HOME/.config`), and on Windows it is `%AppData%\Euryphos\Setup\operations.json`. On Unix-like workstations, Setup creates the containing directories with mode 0700 and the journal with mode 0600; on Windows, preserve the current user's profile ACLs. Do not run the restarted app under root or a different workstation user, delete/move the journal, or replace it with a backup; doing so changes or loses the operation history.
+1. Restart the same Setup controller build under the same infrastructure-controller OS user/profile. Setup stores its durable journal at `<os.UserConfigDir()>/Euryphos/Setup/operations.json`; on Linux this is `${XDG_CONFIG_HOME:-$HOME/.config}/Euryphos/Setup/operations.json` (when `XDG_CONFIG_HOME` is unset, it defaults to `$HOME/.config`), and on Windows it is `%AppData%\Euryphos\Setup\operations.json`. On Unix-like controller hosts, Setup creates the containing directories with mode 0700 and the journal with mode 0600; on Windows, preserve the controller service account's profile ACLs. Do not run the restarted app under root or a different workstation user, delete/move the journal, or replace it with a backup; doing so changes or loses the operation history.
 2. Reconnect to the original target using the same hostname/IP, SSH port, account and host-key fingerprint. If the fingerprint changed, stop and verify the host identity through the target console or another trusted channel. Confirm the supported browser validates the ML-DSA-44 server leaf through the temporary root CA and establishes TLS 1.3 X25519MLKEM768; after Setup exits, remove the exact root trust entry and verify it is gone. Never accept a classical certificate or group fallback.
 3. Open **Recent Setup operations** and select **Inspect first-install outcome** for the interrupted operation. This is a read-only inspection; the consumed plan is never replayed.
 4. Interpret the result:
