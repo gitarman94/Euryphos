@@ -120,7 +120,7 @@ func printSetupStartupInstructions(output io.Writer, setupURL, fingerprint, cert
 	if remote {
 		fmt.Fprintln(output, "============================================================")
 		fmt.Fprintln(output, "EURYPHOS SETUP — REMOTE BROWSER SESSION")
-		fmt.Fprintln(output, "========================================================")
+		fmt.Fprintln(output, "============================================================")
 		fmt.Fprintln(output)
 		fmt.Fprintln(output, "1. OPEN SETUP ON YOUR BROWSER WORKSTATION")
 		fmt.Fprintln(output, "   Copy this entire URL into the browser. Keep it private;")
