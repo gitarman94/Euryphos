@@ -1,14 +1,16 @@
 ## Current source-pinned Setup alpha candidate
 
-Use only the remote-enabled Setup candidate from exact-source validation [run #52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693):
-- Binary source pin: `9ad29e38848713f03b6fca207091f112bfd9dbf5`; `BUILD-INFO.txt` records the exact Go VCS revision, event revision and clean source tree.
-- GitHub Actions artifact: `euryphos-setup-test-candidate`, [ID `18253078246`](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18253078246), [anonymous download](https://nightly.link/gitarman94/Euryphos/suites/142751731604/artifacts/18253078246).
-- GitHub artifact ZIP SHA-256: `f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37`; 25,638,278 bytes; expires 2027-03-30.
-- Linux amd64 executable SHA-256: `1b81bda6662586a9b2c810351ed6a38827407611991699b714333a05ebc21e0c`. Windows amd64 and macOS arm64 are cross-compiled only, not native runtime-qualified.
-- Exact-source CI [#52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693) passed Go/vet, supply chain, Setup browser trust for loopback and remote IPv4 (including terminal PEM copy/paste), cross-platform Setup builds, hybrid/composite OpenSSH, Debian 13/systemd container first install, Setup-over-SSH and SSH-loss/read-only recovery.
-- Retained Debian 13 test artifacts: [installer](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18254350551), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18254457033), [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18252994407).
+Use the remote-enabled Setup candidate published as a public GitHub prerelease:
+- [Direct public download](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip) — no GitHub account required.
+- [Prerelease page](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-8a5edc7f0d55) and [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate-SHA256SUMS.txt).
+- Binary source pin: `8a5edc7f0d553ba5ecc8160054051beeffa8f991`; `BUILD-INFO.txt` records the exact Go VCS revision and clean source tree.
+- Public release ZIP SHA-256: `47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4`; 25,387,994 bytes.
+- Linux amd64 executable SHA-256: `0b656d8bb7b2ca52fac75cd2bd1ecb0aee9684e67f59a62c9d03490c387c2f0f`. Windows amd64 and macOS arm64 are cross-compiled only, not native runtime-qualified.
+- Exact-source CI [#52783804632](https://github.com/gitarman94/Euryphos/actions/runs/52783804632) passed Go/vet, supply chain, Setup browser trust for loopback and remote IPv4 (including terminal PEM copy/paste), cross-platform Setup builds, hybrid/composite OpenSSH, Debian 13/systemd container first install, Setup-over-SSH and SSH-loss/read-only recovery.
+- Retained Debian 13 CI artifacts: [installer](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18254262993), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18255745115), [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18253478965).
 
-The workflow verified the Setup VCS revision/clean-tree state, internal executable `SHA256SUMS`, binary formats and Linux help output. The archive digest is the ZIP SHA-256, not an individual executable checksum. This is an unsigned disposable alpha test candidate, not a signed release or production-approved installer. It supersedes earlier loopback-only and prior remote-enabled candidate artifacts.
+This is an unsigned tagged alpha prerelease, not a production release. The workflow verified the Setup VCS revision/clean-tree state, internal executable `SHA256SUMS`, binary formats and Linux help output. Full-system Debian 13 VM/bare-metal qualification, owner-workstation trust/restart and real external Agent reachability remain outstanding.
+
 # Euryphos Server — First-install qualification runbook
 
 **Status: ALPHA TEST ONLY — LIMITED OWNER EXECUTION ON DISPOSABLE TEST SYSTEMS; NOT APPROVED FOR PRODUCTION**
@@ -171,7 +173,7 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-For owner alpha testing, use only the exact-main `euryphos-setup-test-candidate` linked above from the current-main Go/installer workflow. Do not use an earlier artifact or a moving-branch binary.
+For owner alpha testing, download only the public GitHub Release asset linked above. Do not use an earlier Actions artifact or a moving-branch binary.
 
 After downloading and extracting the artifact:
 
@@ -182,12 +184,12 @@ file euryphos-setup-linux-amd64
 ./euryphos-setup-linux-amd64 -h
 ```
 
-Confirm the source SHA in BUILD-INFO.txt equals the immutable source SHA recorded for the selected candidate in the Alpha Test Plan (`9ad29e38848713f03b6fca207091f112bfd9dbf5` for artifact `18253078246`). Do not substitute the superseded loopback-only candidate or a moving-branch build. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This artifact is unsigned and is not a tagged release or production-approved installer.
+Confirm the source SHA in BUILD-INFO.txt equals the immutable source SHA recorded for the selected candidate in the Alpha Test Plan (`8a5edc7f0d553ba5ecc8160054051beeffa8f991`). Do not substitute the superseded loopback-only candidate or a moving-branch build. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This is an unsigned tagged prerelease for disposable alpha testing, not a production-approved installer.
 
 For a local build, pin the exact reviewed PR commit. Do not use a moving branch or omit the linker pin:
 
 ```bash
-SOURCE_SHA="9ad29e38848713f03b6fca207091f112bfd9dbf5" # exact alpha candidate source pin
+SOURCE_SHA="8a5edc7f0d553ba5ecc8160054051beeffa8f991" # exact alpha candidate source pin
 git clone https://github.com/gitarman94/Euryphos.git
 cd Euryphos
 git checkout --detach "$SOURCE_SHA"
