@@ -2,7 +2,7 @@
 
 Euryphos is a self-hosted systems-management platform. The Server maintains device inventory, groups, jobs, results and audit records; separately installed Agents report device state and execute authorized work.
 
-**Status:** active development; not production-ready. Server PR [#209](https://github.com/gitarman94/Euryphos/pull/209) is merged into `main` as `07ec85d07645300012ea868a1ae81b2669b07110`. The replacement controller-hosted Setup alpha is publicly published and source-pinned to that commit. Hosted CI validates browser trust, certificate-only controller-to-target SSH, Debian 13 first install, Setup deployment and SSH-loss recovery. Full-system Debian 13 VM/bare-metal installation, owner-workstation trust/restart, SELinux-Enforcing host acceptance, actual reboot and external Agent reachability remain unproven.
+**Status:** active development; not production-ready. Server PR [#209](https://github.com/gitarman94/Euryphos/pull/209) is merged into `main` as `07ec85d07645300012ea868a1ae81b2669b07110`. The published Setup alpha is **blocked for remote owner use** by [#210](https://github.com/gitarman94/Euryphos/issues/210): it still requires a self-signed Setup root to be imported on the browser workstation and assumes target-side SSH User CA pre-provisioning. Do not use it for remote Setup or Debian host qualification. The first acceptance gate is browser-trusted HTTPS with no workstation trust changes plus controller-managed infrastructure-node trust provisioning. Full-system Debian 13 VM/bare-metal installation, SELinux-Enforcing host acceptance, actual reboot and external Agent reachability remain unproven.
 
 ## Supported reference deployment
 
@@ -27,8 +27,8 @@ Implementation maturity varies by subsystem. See the backlog for exact status an
 
 ## Priority order
 
-1. **P0-A alpha — [PR #192](https://github.com/gitarman94/Euryphos/pull/192).** Run the controlled server-only alpha on one disposable full Debian 13 systemd VM or bare-metal host with Master + local SQLite + mandatory co-located NATS. Source implementation and hosted CI are complete enough to begin; host acceptance is pending.
-2. **Small-fleet qualification — [#22](https://github.com/gitarman94/Euryphos/issues/22), then [#53](https://github.com/gitarman94/Euryphos/issues/53).** Prove Server installation/activation first. Then qualify DNS/SAN, firewall/routing and one/five separate Agents connecting to that same NATS broker. No separate broker host is required for this profile.
+1. **P0 trust blocker — [#210](https://github.com/gitarman94/Euryphos/issues/210).** Remove browser-workstation CA import and implement browser-trusted Setup HTTPS plus controller-managed node CA trust bootstrap/distribution. The existing published candidate is blocked for remote use.
+2. **P0-A alpha — [#22](https://github.com/gitarman94/Euryphos/issues/22), then [#53](https://github.com/gitarman94/Euryphos/issues/53).** After #210 is accepted and a corrected candidate is published, prove Server installation/activation on a disposable full Debian 13 VM. Then qualify DNS/SAN, firewall/routing and one/five separate Agents connecting to that same NATS broker.
 3. **PQC Gate 0 — [#183](https://github.com/gitarman94/Euryphos/issues/183).** Open; Gate 1 remains blocked.
 4. **NATS-only transport cleanup — [#173](https://github.com/gitarman94/Euryphos/issues/173).**
 5. **CRL policy and host qualification — [#107](https://github.com/gitarman94/Euryphos/issues/107).**
@@ -53,7 +53,7 @@ Use exact-head CI as the branch validation record. Unit tests, CI and container 
 
 **This is a controlled development/alpha installation, not a production release.** Use only a disposable full Debian 13 VM or bare-metal test machine with a recoverable snapshot and console access. Do not use production or a machine with an existing/partial Euryphos installation.
 
-### Current Setup candidate
+### Existing Setup candidate — blocked for remote use
 
 The unsigned Linux amd64 Setup bundle is published as a **public GitHub prerelease**:
 
@@ -64,9 +64,9 @@ The unsigned Linux amd64 Setup bundle is published as a **public GitHub prerelea
 - Public release ZIP SHA-256: `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2`; size 25,266,866 bytes.
 - Linux amd64 executable SHA-256: `a8f45b714d413071aab062ad5448856dfc3f0d9da76f27db647da47e9b9020c8`.
 
-The exact-source [Go validation run #52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) passed all 41 validation steps. The paired [NATS/Agent lifecycle run #52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574) also passed. Validation covered Go tests/vet, package/release contracts, supply-chain checks, headless Chrome ML-DSA trust for loopback and remote Setup, cross-platform Setup builds, hybrid/composite OpenSSH interoperability, all seven installer-lock images, and Debian 13/systemd container first-install/readiness, actual Setup-over-SSH and injected SSH-loss/read-only recovery.
+**Do not use this release for remote Setup.** Its browser flow exports a self-signed ML-DSA root and requires the operator to import it into the workstation trust store. That violates the approved boundary and is tracked by [#210](https://github.com/gitarman94/Euryphos/issues/210). The target also must already trust the SSH User CA, so controller-managed trust bootstrap is incomplete.
 
-This is an unsigned disposable alpha prerelease, not a production release. Hosted Debian 13 tests use disposable systemd containers; they do not qualify a full-system VM/bare-metal host or SELinux-Enforcing host behavior. Owner-workstation trust/restart and actual reboot/recovery remain outstanding.
+The exact-source [Go validation run #52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) passed all 41 steps and [NATS/Agent lifecycle run #52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574) passed. Those results remain historical evidence for the code as built, including the now-rejected workstation-root workflow; they are not acceptance of #210. This is an unsigned disposable alpha, not a production release. Hosted Debian 13 tests used systemd containers and do not qualify a full-system VM/bare-metal host or SELinux-Enforcing behavior.
 
 Verify the public release ZIP digest before extraction:
 
@@ -102,7 +102,7 @@ For a one-NIC/one-IPv4 deployment, bind NATS WSS to `SERVER_IP:443` and Master H
 
 ### Current candidate status
 
-The current published candidate includes the infrastructure-controller SSH correction. Setup runs on the infrastructure controller; the administrator workstation uses only the authenticated browser UI. Setup creates an ephemeral composite ML-DSA-44/Ed25519 SSH client keypair in controller process memory, displays only its public key, and requires a short-lived composite SSH user certificate. The target must already trust the User CA through `TrustedUserCAKeys`; first-use host identity is approved by out-of-band fingerprint. Password SSH authentication is disabled in this alpha. The separate browser TLS trust bootstrap still uses workstation-local public-PEM copy/paste.
+The published candidate runs Setup on the infrastructure controller and keeps its SSH private key there, but its browser TLS workflow is rejected: it generates a temporary self-signed root and asks the operator to install it on the workstation. Its target also must already trust the SSH User CA. Do not use this candidate remotely. The corrected design must keep the workstation browser-only, retain the unique URL/session token, provide browser-trusted HTTPS without workstation trust changes, and provision public node trust from the controller. See [#210](https://github.com/gitarman94/Euryphos/issues/210).
 
 ### Quick launch for disposable testing
 
@@ -146,11 +146,10 @@ Setup uses the only active non-loopback IPv4 address automatically. If more than
 
 The `--ipv4` switch implies remote mode and chooses an available TCP port. It accepts only a numeric IPv4 address assigned to an active interface on this VM. Do not combine it with `--listen`. The equivalent explicit remote form is `--remote --listen 192.168.1.50:0`. Replace the example address with the VM's actual IPv4 address. Wildcard binds are rejected.
 
-In remote mode, Setup prints the temporary public root CA PEM block in the VM terminal. Copy the text into a local PEM file on the browser workstation; this trust bootstrap does not require SSH, scp or remote file transfer. Compare its DER SHA-256 fingerprint with the terminal value, then import only that root CA for TLS server authentication. Never bypass a browser certificate warning. Restrict the selected TCP port in the VM/network firewall to the administrator workstation's source IP. After Setup exits, remove the trust entry and delete the local pasted PEM file; Setup removes its VM-side temporary PEM.
+**STOP: the published candidate cannot be used for this remote workflow.** Its temporary self-signed Setup root must not be copied to, imported on, or trusted by the browser workstation. The unique URL token authorizes the session but does not authenticate the TLS server. Do not use HTTP or bypass certificate warnings. Remote Setup is blocked until [#210](https://github.com/gitarman94/Euryphos/issues/210) provides browser-trusted HTTPS for the exact URL host and controller-managed node trust bootstrap.
 
-1. Open the printed URL in a supported workstation browser. Verify the root CA fingerprint exactly as printed before importing that temporary public root for TLS server authentication. Never bypass a browser certificate warning or trust a certificate with a different fingerprint.
-2. Follow the browser-specific trust and cleanup instructions in [Installer Operator Runbook §4](docs/INSTALLER_OPERATOR_RUNBOOK.md#4-build-and-start-setup-on-the-infrastructure-controller). Remove the temporary root from the browser trust store after Setup exits.
-3. In Setup, enter the Debian target address, SSH port and administrator account. Copy the ephemeral controller public key displayed by Setup to the offline SSH User CA, obtain a short-lived signed certificate for the selected account, then paste only the certificate and User CA public key into the browser UI. The private key is generated and retained in Setup's infrastructure-controller process memory; it never enters the browser or disk. The target sshd must already trust that User CA. Independently verify the target SSH host-key fingerprint through its console or another trusted channel before accepting it.
+The corrected workflow must leave the browser workstation without Euryphos CA certificates, PEM files, SSH keys or trust-store changes. The infrastructure controller owns TLS endpoint identity, SSH sessions and infrastructure trust provisioning. For a single host, install only the trust needed by its local services. If multiple infrastructure nodes are selected in a future supported topology, Setup installs the appropriate public trust anchors on every node that must authenticate peer services; each node retains its own private keys.
+
 4. Run the target preflight and resolve any issue before proceeding. Select **Basic · single-node Master + SQLite + required NATS**. Enter the explicit Master HTTPS management IPv4 and port; do not use a wildcard bind.
 5. Review the generated plan, including target identity, pinned source, installer digest, network bindings and actions. Approve only the plan you verified.
 6. Let Setup transfer and run the pinned installer over the verified SSH connection. This base installation is not yet Ready.
@@ -163,9 +162,9 @@ The full procedure, exact trust lifecycle, target preflight, operation recovery 
 
 ### What is and is not qualified
 
-The current candidate's [exact-source Go validation #52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) passed all 41 validation steps. The paired [NATS/Agent lifecycle run #52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574) also passed. CI covered Go tests/vet, package/release contracts, supply chain, headless Chrome ML-DSA trust, hybrid/composite OpenSSH, and Debian 13/systemd container first-install, actual Setup-over-SSH and injected SSH-loss/read-only recovery. This does not replace owner-workstation or full-system VM qualification.
+The current candidate is blocked for remote owner use under [#210](https://github.com/gitarman94/Euryphos/issues/210). Its [exact-source Go validation #52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) passed all 41 validation steps. The paired [NATS/Agent lifecycle run #52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574) also passed. CI covered Go tests/vet, package/release contracts, supply chain, headless Chrome ML-DSA workstation-root import/removal, hybrid/composite OpenSSH, and Debian 13/systemd container first-install, actual Setup-over-SSH and injected SSH-loss/read-only recovery. The browser trust test exercises the rejected design and must be replaced. This does not qualify the required browser-only/no-workstation-trust workflow or a full-system VM.
 
-Those are hosted CI/container results. **No full-system Debian 13 VM or bare-metal installation, owner-workstation trust/restart test, SELinux-Enforcing host acceptance or actual reboot/recovery is claimed.** Server host qualification remains open under [issue #22](https://github.com/gitarman94/Euryphos/issues/22). Separate-host Agent enrollment and external WSS reachability remain blocked until that Server gate passes; see [issue #53](https://github.com/gitarman94/Euryphos/issues/53). This procedure is for a disposable alpha only and is not production approval.
+Those are hosted CI/container results. **No full-system Debian 13 VM or bare-metal installation, controller-managed node trust bootstrap, SELinux-Enforcing host acceptance or actual reboot/recovery is claimed.** Server host qualification remains open under [issue #22](https://github.com/gitarman94/Euryphos/issues/22). Separate-host Agent enrollment and external WSS reachability remain blocked until that Server gate passes; see [issue #53](https://github.com/gitarman94/Euryphos/issues/53). This procedure is for a disposable alpha only and is not production approval.
 
 ## Agent
 
