@@ -273,6 +273,7 @@ get_status() { api GET /api/status; }
 
 # Obtain and certify the Setup controller's ephemeral SSH identity.
 issue_controller_certificate() {
+  local expect_new_process="${1:-false}"
   get_expect 200 /api/ssh-identity
   jq -e '.algorithm == "ssh-mldsa44-ed25519" and (.public_key | startswith("ssh-mldsa44-ed25519 ")) and (.fingerprint | startswith("SHA256:"))' "$RESPONSE" >/dev/null ||
     fail "Setup did not expose the expected composite controller public identity"
@@ -281,9 +282,14 @@ issue_controller_certificate() {
   if [[ -z "${FIRST_CONTROLLER_PUBLIC_KEY:-}" ]]; then
     FIRST_CONTROLLER_PUBLIC_KEY="$CONTROLLER_PUBLIC_KEY"
     FIRST_CONTROLLER_FINGERPRINT="$CONTROLLER_FINGERPRINT"
-  elif [[ "$CONTROLLER_PUBLIC_KEY" == "$FIRST_CONTROLLER_PUBLIC_KEY" ||
-          "$CONTROLLER_FINGERPRINT" == "$FIRST_CONTROLLER_FINGERPRINT" ]]; then
-    fail "restarted Setup reused its prior process's ephemeral SSH private identity"
+  elif [[ "$expect_new_process" == "true" ]]; then
+    [[ "$CONTROLLER_PUBLIC_KEY" != "$FIRST_CONTROLLER_PUBLIC_KEY" &&
+       "$CONTROLLER_FINGERPRINT" != "$FIRST_CONTROLLER_FINGERPRINT" ]] ||
+      fail "restarted Setup reused its prior process's ephemeral SSH private identity"
+  else
+    [[ "$CONTROLLER_PUBLIC_KEY" == "$FIRST_CONTROLLER_PUBLIC_KEY" &&
+       "$CONTROLLER_FINGERPRINT" == "$FIRST_CONTROLLER_FINGERPRINT" ]] ||
+      fail "Setup changed its ephemeral SSH identity without a process restart"
   fi
   printf '%s\n' "$CONTROLLER_PUBLIC_KEY" >"$WORK/controller.pub"
   "$KEYGEN" -q -s "$WORK/user_ca" \
@@ -618,7 +624,7 @@ curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" 
 # The new process intentionally has a different in-memory SSH keypair. Fetch
 # that process's public identity and have the User CA issue a fresh certificate
 # before reconnecting to the same target host and previously approved host key.
-issue_controller_certificate
+issue_controller_certificate true
 api POST /api/connect "$CONNECT"
 [[ "$CODE" == "200" || "$CODE" == "202" ]] || fail "restarted Setup SSH reconnect returned HTTP $CODE, expected verified-connected 200 or first-contact approval 202"
 RECOVERY_PRESENTED_FP="$(jq -er '.target.fingerprint' "$RESPONSE")"
