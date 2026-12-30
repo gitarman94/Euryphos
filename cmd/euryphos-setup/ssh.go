@@ -254,6 +254,9 @@ func buildAuthMethods(req connectRequest, controllerSigner ssh.Signer) ([]ssh.Au
 		if len(certificate.Permissions.Extensions) != 0 {
 			return nil, nil, errors.New("SSH user certificate must not grant forwarding, PTY or other extension permissions")
 		}
+		if len(certificate.Permissions.CriticalOptions) != 0 {
+			return nil, nil, errors.New("SSH user certificate must not contain critical-option overrides")
+		}
 		caKey, _, _, caRest, err := ssh.ParseAuthorizedKey([]byte(req.UserCAKey))
 		if err != nil || len(bytes.TrimSpace(caRest)) != 0 || caKey.Type() != ssh.KeyAlgoMLDSA44Ed25519 {
 			return nil, nil, fmt.Errorf("the trusted SSH user CA must be one %s public key", ssh.KeyAlgoMLDSA44Ed25519)
