@@ -133,6 +133,7 @@ func printSetupStartupInstructions(output io.Writer, setupURL, fingerprint, cert
 		fmt.Fprintln(output, "   Copy only the complete certificate block shown at the end")
 		fmt.Fprintln(output, "   of these instructions, including BEGIN and END CERTIFICATE.")
 		fmt.Fprintln(output, "   Do not copy the heading lines or add any other text.")
+		fmt.Fprintln(output, "   SSH/file transfer is not required.")
 		fmt.Fprintln(output)
 		fmt.Fprintln(output, "3. VERIFY THE FINGERPRINT BEFORE IMPORTING")
 		fmt.Fprintf(output, "   Expected SHA-256 fingerprint (DER): %s\n", fingerprint)
