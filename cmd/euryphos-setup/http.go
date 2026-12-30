@@ -386,6 +386,13 @@ func (a *setupApp) connect(w http.ResponseWriter, r *http.Request) {
 	if !decodeSetupJSON(w, r, &req) {
 		return
 	}
+	defer func() {
+		req.Password = ""
+		req.PrivateKey = ""
+		req.UserCertificate = ""
+		req.UserCAKey = ""
+		req.KeyPassphrase = ""
+	}()
 	state, err := a.connectTarget(req)
 	if errors.Is(err, errHostKeyApprovalRequired) {
 		writeSetup(w, http.StatusAccepted, apiResponse{
