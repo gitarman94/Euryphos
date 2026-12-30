@@ -1,6 +1,6 @@
 # Euryphos — Pending Work Queue
 
-**Updated:****Updated:** 2026-12-30. This file contains active work only; it is not a history or implementation diary.
+**Updated:** 2026-12-30. This file contains active work only; it is not a history or implementation diary.
 
 **How to use:** Start with the first actionable item. Open only its linked issue, code and canonical design/test references. Keep this queue ordered by dependency and delivery value.
 
@@ -31,9 +31,9 @@ Setup separately provisions infrastructure trust from the infrastructure control
 
 **Next:** Full-system Server qualification #22 after #210 is accepted.
 
-# 1. P0-A — Run and qualify the installer/product alpha# 1. P0-A — Run and qualify the installer/product alpha
+# 1. P0-A — Run and qualify the installer/product alpha
 
-The required sequence is owner workstation trust/restart (W1) → full Debian 13/systemd/SELinux-Enforcing Server #22 → one, then five separate Linux Agents #53 → independent source review → production runbook approval. The superseded candidate's provenance is recorded in Task 0; its binary must not be used for the controller-originated SSH certificate flow. Do not put Agent license findings or independent reviews ahead of W1/#22; those gate an accepted Agent package, candidate-source integration and later production use. Do not start #53 before complete #22 acceptance. Direct WSS implementation is integrated; this queue requests actual installer/product qualification, not another broker. Follow [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md).
+The required sequence is #210 browser/node trust correction → full Debian 13/systemd/SELinux-Enforcing Server #22 → one, then five separate Linux Agents #53 → independent source review → production runbook approval. The superseded candidate's provenance is recorded in Task 0; its binary must not be used for remote Setup. Do not put Agent license findings or independent reviews ahead of #210/#22; those gate an accepted Agent package, candidate-source integration and later production use. Do not start #22 before #210 or #53 before complete #22 acceptance. Direct WSS implementation is integrated; this queue requests actual installer/product qualification, not another broker. Follow [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md).
 
 ## 1.1 Browser-only Setup HTTPS and controller-managed node trust — issue #210
 
@@ -51,7 +51,7 @@ The required sequence is owner workstation trust/restart (W1) → full Debian 13
 
 **Next:** Full-system Server qualification #22.
 
-## 1.2 Full-system Server qualification — issue #22## 1.2 Full-system Server qualification — issue #22
+## 1.2 Full-system Server qualification — issue #22
 
 **Next action:** Immediately after #210 acceptance and publication of the corrected source-pinned candidate, execute the approved server-only runbook using the Task 0 source-pinned candidate on one disposable **full Debian 13 systemd VM or bare-metal host** with SELinux Enforcing. This is the first owner test target: Master + local SQLite + mandatory co-located NATS, without a separate Agent. Containers, Proxmox LXC and isolated systemd fixtures are not substitutes.
 
