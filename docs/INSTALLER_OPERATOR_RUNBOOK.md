@@ -1,15 +1,15 @@
 ## Current source-pinned Setup alpha candidate
 
-Use the remote-enabled Setup candidate published as a public GitHub prerelease:
-- [Direct public download](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip) — no GitHub account required.
-- [Prerelease page](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-8a5edc7f0d55) and [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate-SHA256SUMS.txt).
-- Binary source pin: `8a5edc7f0d553ba5ecc8160054051beeffa8f991`; `BUILD-INFO.txt` records the exact Go VCS revision and clean source tree.
-- Public release ZIP SHA-256: `47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4`; 25,387,994 bytes.
-- Linux amd64 executable SHA-256: `0b656d8bb7b2ca52fac75cd2bd1ecb0aee9684e67f59a62c9d03490c387c2f0f`. Windows amd64 and macOS arm64 are cross-compiled only, not native runtime-qualified.
-- Exact-source CI [#52783804632](https://github.com/gitarman94/Euryphos/actions/runs/52783804632) passed Go/vet, supply chain, Setup browser trust for loopback and remote IPv4 (including terminal PEM copy/paste), cross-platform Setup builds, hybrid/composite OpenSSH, Debian 13/systemd container first install, Setup-over-SSH and SSH-loss/read-only recovery.
-- Retained Debian 13 CI artifacts: [installer](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18254262993), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18255745115), [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18253478965).
+Use the replacement controller-hosted Setup candidate published as a public GitHub prerelease:
+- [Direct public download](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate.zip) — no GitHub account required.
+- [Prerelease page](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-07ec85d07645) and [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate-SHA256SUMS.txt).
+- Exact binary source pin: `07ec85d07645300012ea868a1ae81b2669b07110`; `BUILD-INFO.txt` records the matching Go VCS revision, workflow event commit and a clean source tree.
+- Public release ZIP SHA-256: `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2`; 25,266,866 bytes.
+- Linux amd64 executable SHA-256: `a8f45b714d413071aab062ad5448856dfc3f0d9da76f27db647da47e9b9020c8`.
+- Exact-source validation [#52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) passed all 41 validation steps, including tests/vet, browser ML-DSA trust, OpenSSH 10.6p1 hybrid/composite certificate interoperability, release/package checks, supply-chain checks and Debian 13/systemd first-install, Setup-over-SSH and SSH-loss/read-only recovery. Paired [NATS/Agent lifecycle #52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574) passed.
+- Retained Debian 13 CI artifacts: [first installer](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18276788196), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277827938), and [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277147575).
 
-This is an unsigned tagged alpha prerelease, not a production release. The workflow verified the Setup VCS revision/clean-tree state, internal executable `SHA256SUMS`, binary formats and Linux help output. Full-system Debian 13 VM/bare-metal qualification, owner-workstation trust/restart and real external Agent reachability remain outstanding.
+This is an unsigned alpha prerelease for disposable testing, not a production release. Hosted CI/container results do not qualify a full-system Debian 13 VM/bare-metal host, SELinux-Enforcing host behavior, owner-workstation trust/restart or actual reboot.
 
 # Euryphos Server — First-install qualification runbook
 
@@ -21,7 +21,7 @@ PR #190 merged as `b01436660bb398701aef135eeb3dd0265e383f25`; P0-A PR #192 merge
 
 The validated source checkpoint `fb829a5a` passed push Go [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR Go [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live Agent/NATS lifecycle [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796). Before this documentation synchronization, branch tip `7c4e00763e6034ea81d4aa5b99dce18d1365293e` also passed exact-head push Go [#50868874445](https://github.com/gitarman94/Euryphos/actions/runs/50868874445), PR Go [#50868886487](https://github.com/gitarman94/Euryphos/actions/runs/50868886487) and paired live Agent/NATS lifecycle [#50868886288](https://github.com/gitarman94/Euryphos/actions/runs/50868886288). Hosted CI covered Go tests/vet, supply-chain, hybrid/composite OpenSSH, seven installer-lock images, clean-source Setup build, Debian 13/systemd container first install/readiness, Setup-over-SSH and SSH-loss/read-only recovery. These are hosted CI/container results only; they do not qualify an owner workstation or full-system host. Independent review remains deferred as the owner directed.
 
-- Setup remote-workstation PR #207 merged into `main` as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`. The current remote-enabled candidate is artifact `18253078246` from exact-source run [#52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693), source-pinned to `9ad29e38848713f03b6fca207091f112bfd9dbf5`. It adds numbered active-interface selection, `--ipv4` non-interactive selection, IP-SAN TLS identity and token-authenticated remote browser access. Its CI browser/installer results are in the candidate section above; owner workstation and full-system host testing remain pending.
+- Setup remote-browser PR #207 remains merged in `main`; it provides numbered active-interface selection, `--ipv4` non-interactive selection, IP-SAN TLS identity and token-authenticated remote browser access. The controller-originated certificate-only SSH flow from PR #209 is merged as `07ec85d`; use only the current public candidate documented above.
 
 The first real-host test is **one full Debian 13 systemd VM or bare-metal Server**, with Master + local SQLite + co-located NATS. This is also the intended small-fleet topology: separate Agents connect outbound to the NATS WSS listener on that same Server; they do not need a separate broker host. The merged Server `main` implementation already provides the explicit local-interface WSS bind on TCP4/443. First pass the Server install/activation/readiness stage, then qualify the selected DNS, firewall/routing and remote Agent connection under [#53](https://github.com/gitarman94/Euryphos/issues/53). The merged direct-ingress code is implemented; external host/network qualification remains outstanding. Do not hand-edit the generated NATS config or use a wildcard bind.
 
@@ -179,7 +179,7 @@ Use the actual target account in `-n`; use a short validity period and `-O clear
 
 ## 4. Build and start Setup on the infrastructure controller
 
-**BLOCKED pending PR #209:** The only published GitHub Release asset predates the infrastructure-controller SSH correction and must not be used for installation or SSH certificate testing. After PR #209 passes exact-head CI and a replacement release is published, download that replacement onto the infrastructure controller host that will execute Setup. The administrator's workstation only opens the browser UI and does not need an SSH client, SSH private key file, SSH agent or network route to the target SSH port. Do not use an earlier Actions artifact or a moving-branch binary.
+**Current candidate — controller-hosted Setup:** PR #209 is merged and the replacement alpha is published at https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-07ec85d07645. Download it onto the infrastructure controller that will execute Setup. The administrator workstation opens only the authenticated browser UI; it does not need an SSH client, SSH private-key file, SSH agent or network route to the target SSH port. Use the exact release ZIP and SHA-256 manifest above, not an earlier Actions artifact or moving-branch build.
 
 After downloading and extracting the artifact:
 
@@ -190,12 +190,12 @@ file euryphos-setup-linux-amd64
 ./euryphos-setup-linux-amd64 -h
 ```
 
-Confirm the source SHA in BUILD-INFO.txt equals the immutable source SHA recorded for the selected candidate in the Alpha Test Plan (`8a5edc7f0d553ba5ecc8160054051beeffa8f991`). Do not substitute the superseded loopback-only candidate or a moving-branch build. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This is an unsigned tagged prerelease for disposable alpha testing, not a production-approved installer.
+Confirm the source SHA in BUILD-INFO.txt equals the immutable source SHA recorded for the selected candidate in the Alpha Test Plan (`07ec85d07645300012ea868a1ae81b2669b07110`). Do not substitute the superseded loopback-only candidate or a moving-branch build. Linux amd64 is built natively in CI. Windows amd64 and macOS arm64 are cross-compiled only; they are not native runtime qualifications. This is an unsigned tagged prerelease for disposable alpha testing, not a production-approved installer.
 
 For a local build, pin the exact reviewed PR commit. Do not use a moving branch or omit the linker pin:
 
 ```bash
-SOURCE_SHA="8a5edc7f0d553ba5ecc8160054051beeffa8f991" # exact alpha candidate source pin
+SOURCE_SHA="07ec85d07645300012ea868a1ae81b2669b07110" # exact alpha candidate source pin
 git clone https://github.com/gitarman94/Euryphos.git
 cd Euryphos
 git checkout --detach "$SOURCE_SHA"
@@ -547,37 +547,34 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 **Owner alpha execution is allowed only on disposable test systems under the scope below. Production execution is not authorized.** Do not use a production host, a host with an existing/partial Euryphos footprint, or a target without a recoverable snapshot.
 
 Current state:
-- PR #190 is merged to `main` as `b01436660bb398701aef135eeb3dd0265e383f25`; its numeric NATS/Master listener-port collision regression passed exact-head CI.
-- Setup remote-workstation PR #207 is merged as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`; use current candidate artifact `18253078246` from run `52781644693`, not any earlier candidate.
-- PR #192 is merged into `main` as `ac9dc419aca4eb577fabba177a8d456b46a95dcc`; its installer/source checkpoint is `fb829a5a1760c7d841981454899b30e2b79f3f39`.
-- Installer source-head push [#50835896804](https://github.com/gitarman94/Euryphos/actions/runs/50835896804), PR [#50835907829](https://github.com/gitarman94/Euryphos/actions/runs/50835907829), and paired live NATS [#50835907796](https://github.com/gitarman94/Euryphos/actions/runs/50835907796) passed.
-- Exact-source Setup test candidate: exact-source workflow [#52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693), artifact [18253078246](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18253078246). It is source-pinned to `9ad29e38848713f03b6fca207091f112bfd9dbf5`; archive digest and internal checksum instructions are recorded above.
-- The controlled owner sequence is in [docs/ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md). First target is one full Debian 13 systemd VM or bare-metal host with Master + local SQLite + mandatory co-located NATS, no separate Agent.
+- Server PR #209 is merged into `main` as `07ec85d07645300012ea868a1ae81b2669b07110`; the current controller-hosted Setup alpha is publicly available at [setup-alpha-07ec85d07645](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-07ec85d07645).
+- The release ZIP SHA-256 is `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2`; Linux amd64 Setup SHA-256 is `a8f45b714d413071aab062ad5448856dfc3f0d9da76f27db647da47e9b9020c8`. The immutable source pin and public manifest are recorded at the top of this runbook.
+- Exact-source [Go validation #52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) passed all 41 validation steps, including browser trust, OpenSSH 10.6p1 hybrid/composite certificate mode and Debian 13/systemd install, Setup-over-SSH and SSH-loss recovery. Paired [NATS/Agent integration #52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574) passed.
+- Hosted Debian 13 artifacts: [first install](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18276788196), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277827938), [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277147575). These are container results only.
+- PR #209 uses the controller-generated ephemeral composite key and short-lived User CA certificate. The target must already trust that User CA; password SSH authentication is disabled. The browser workstation remains SSH-free.
 
 **Alpha execution order:**
 
-1. Read [the P0-A Alpha Test Plan](ALPHA_TEST_PLAN.md) and use only its exact-source GitHub Actions candidate. Verify `SHA256SUMS`, Setup source pin, candidate binary and Linux `-h`.
-2. Verify the owner workstation's temporary browser root fingerprint and trust import/removal lifecycle. Never bypass certificate warnings. Use Linux amd64 for the first alpha; Windows/macOS have not been natively runtime-qualified.
-3. Connect to one disposable full Debian 13 target through the documented OpenSSH 10.6+ hybrid/composite profile. Independently verify the host fingerprint; do not weaken KEX or signatures.
-4. Review and approve the clean single-node plan, run the first installation, then complete PKI, exact-fingerprint NATS activation, Master mTLS activation/readiness and first-admin gating through Setup.
-5. Retain redacted evidence and record results against issue #22. Stop on errors or ambiguity and use only Setup's exact-host read-only inspection/recovery path; do not manually mutate protected state.
+1. Read [the P0-A Alpha Test Plan](ALPHA_TEST_PLAN.md). Download only the current public release, verify the public ZIP checksum and internal `SHA256SUMS`, and confirm `BUILD-INFO.txt` is pinned to `07ec85d07645300012ea868a1ae81b2669b07110`.
+2. Verify the owner workstation's temporary browser root fingerprint and trust import/removal/restart lifecycle. Never bypass certificate warnings. Use Linux amd64 for the first alpha; Windows/macOS have not been natively runtime-qualified.
+3. Run Setup on the infrastructure controller. Verify its ephemeral public SSH identity and obtain a short-lived composite user certificate from the offline SSH User CA. Independently verify the target's composite SSH host fingerprint; do not weaken KEX or signatures.
+4. Review and approve the clean single-node plan, run the first installation on a disposable full Debian 13 systemd VM/bare-metal host, then complete PKI, exact-fingerprint NATS activation, Master mTLS activation/readiness and first-admin gating through Setup.
+5. Retain redacted evidence and record results against issue #22. Complete SELinux-Enforcing checks, failure/rollback, injected SSH-loss recovery and actual reboot. Stop on errors or ambiguity and use only Setup's exact-host read-only inspection/recovery path; do not manually mutate protected state.
 
 **Later gates, not alpha prerequisites:**
+- Independent review of the merged #190/#192 source and explicit production runbook approval remain deferred until after alpha and remain release/production gates.
+- Full-system host evidence under issue #22 is required before production qualification. Hosted containers do not close #22.
+- External Agent WSS reachability and separate-host enrollment under #53 follow #22; one co-located NATS broker serves the single-node profile.
+- Gate 0 remains open; Gate 1 remains blocked. No production readiness, multi-node/HA support or PQC Gate 0 closure is implied.
 
-- Independent review of the merged #190/#192 source and explicit runbook approval are deferred until after alpha and remain release/production gates. They do not block integration merge or the owner-directed disposable alpha.
-- Full-system host evidence under issue #22 is required before production qualification.
-- The merged PR #192 implementation provides explicit NATS WSS binding to a selected local ingress IPv4:443, with native NATS TCP/TLS remaining loopback-only. DNS, routing/firewall, one-NIC layout and separate-host Agent connectivity still require owner qualification under #53 after #22.
-- Separate-host Agent enrollment #53 remains a real-host/package/network qualification gate; it does not require another NATS server or a cluster.
-- Gate 0 remains open; Gate 1 remains blocked. No production readiness, external Agent reachability, multi-node/HA support or PQC Gate 0 closure is implied.
+**Current known limits:** No owner-workstation alpha result or full-system Debian 13 host result has been recorded yet. Production execution is not authorized.
 
-**Current known limits:** No owner-workstation alpha result or owner full-system host result has been recorded yet. Hosted Debian 13/systemd container CI is useful automation evidence but is not the full-system VM/bare-metal test. Production execution is not authorized.
-
-## Approval and qualification evidence register — 2026-12-27
+## Approval and qualification evidence register — 2026-12-30
 
 | Gate | Required evidence | Status | Reviewer / evidence reference |
 |---|---|---|---|
-| Source-pinned Setup candidate | Remote-enabled exact-source pin, clean build, internal checksums, formats, Linux help | **PASS — UNSIGNED ALPHA CANDIDATE** | Run [#52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693), artifact [18253078246](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18253078246); source `9ad29e38848713f03b6fca207091f112bfd9dbf5`; ZIP digest `sha256:f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37`. |
-| Installer source-head automation | Go/vet, supply-chain, Setup browser trust (loopback and remote IPv4, including terminal PEM copy/paste), hybrid/composite SSH, cross-platform Setup builds, Debian 13/systemd, Setup-over-SSH and SSH-loss recovery | **PASS — HOSTED CI ONLY** | Exact-source run [#52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693). This does not replace owner separate-workstation network access or full-VM qualification. |
+| Source-pinned Setup candidate | Remote-enabled exact-source pin, clean build, public/internal checksums, formats, Linux help | **PASS — UNSIGNED ALPHA CANDIDATE** | Run [#52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621); source `07ec85d07645300012ea868a1ae81b2669b07110`; ZIP digest `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2`; binary digest `a8f45b714d413071aab062ad5448856dfc3f0d9da76f27db647da47e9b9020c8`. |
+| Installer source-head automation | Go/vet, browser trust, hybrid/composite OpenSSH, release/package, supply-chain, Debian 13/systemd install/Setup-over-SSH/recovery | **PASS — HOSTED CI ONLY** | [#52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621); paired NATS [#52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574). This does not replace owner separate-workstation or full-VM qualification. |
 | Owner workstation alpha | Browser trust import/removal, fingerprint, Setup restart/reconnect | **PENDING — ALPHA** | Owner test; record results. |
 | Full Debian 13/systemd Server | Full-system VM/bare metal, SELinux Enforcing, activation/failure/rollback/interruption and reboot/recovery | **PENDING — ISSUE #22** | Hosted container CI is not a substitute. |
 | Independent review and production runbook approval | Review #190 then #192; approve exact source/runbook for production use | **DEFERRED UNTIL AFTER ALPHA** | No independent review submitted. |

@@ -1,19 +1,22 @@
 # Euryphos P0-A — Single-server / small-fleet Alpha Test Plan
 
-**Status:** Alpha candidate available for controlled testing. This is not a production release or production-readiness approval.
+**Status:** Replacement alpha candidate is available for controlled owner testing. This is not a production release or production-readiness approval.
 
-**Integration order:** Server PR #190 and P0-A PR #192 are merged. Setup remote-workstation PR #207 is merged as Server main `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`. The current remote-enabled Setup candidate is source-pinned to `8a5edc7f0d553ba5ecc8160054051beeffa8f991` and was built from a clean checkout of that exact commit. This is a disposable alpha build, not production authorization.
+**Integration order:** Server PR #190, P0-A PR #192, remote-browser PR #207, and controller-originated certificate SSH PR #209 are merged. PR #209 is merged into Server `main` as `07ec85d07645300012ea868a1ae81b2669b07110`. The current Setup candidate was built from a clean checkout of that exact source commit; this is an unsigned disposable alpha, not production authorization.
 
-**Candidate source:** Server main / binary source pin `8a5edc7f0d553ba5ecc8160054051beeffa8f991`. This is an unsigned tagged alpha prerelease only.
+**Candidate source:** Server `main` / binary source pin `07ec85d07645300012ea868a1ae81b2669b07110`.
 
 ## Current public Setup candidate
 
-- [Direct public download](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip) — no GitHub account required.
-- [Public prerelease page](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-8a5edc7f0d55) and [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate-SHA256SUMS.txt).
-- Release ZIP SHA-256: `47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4`.
-- Linux amd64 executable SHA-256: `0b656d8bb7b2ca52fac75cd2bd1ecb0aee9684e67f59a62c9d03490c387c2f0f`.
-- [Exact-source validation run #52783804632](https://github.com/gitarman94/Euryphos/actions/runs/52783804632) passed all jobs. It is hosted-CI evidence only; full-system Debian 13 VM/bare-metal qualification remains required.
+- [Direct public download](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate.zip) — no GitHub account required.
+- [Public prerelease page](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-07ec85d07645) and [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate-SHA256SUMS.txt).
+- Public release ZIP SHA-256: `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2`; size 25,266,866 bytes.
+- Linux amd64 executable SHA-256: `a8f45b714d413071aab062ad5448856dfc3f0d9da76f27db647da47e9b9020c8`.
+- Exact-source [Go validation #52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) passed all 41 validation steps, including Go tests/vet, release/package checks, headless Chrome remote/loopback trust, Setup builds, hybrid/composite OpenSSH 10.6p1 interoperability and Debian 13/systemd first-install, Setup-over-SSH and SSH-loss/read-only recovery.
+- Paired [NATS/Agent lifecycle #52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574) passed.
+- Retained artifacts: [candidate bundle](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277682654), [Debian 13 installer](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18276788196), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277827938), [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277147575).
 
+This is hosted CI/container evidence only. Full-system Debian 13 VM/bare-metal qualification, SELinux-Enforcing host acceptance, actual reboot, owner-workstation browser trust/restart and external Agent reachability remain pending.
 
 ## Intended topology
 
@@ -47,15 +50,17 @@ The remaining work is real network/host qualification and Agent installer/packag
 
 ## Exact candidate and CI evidence
 
-Use the remote-enabled Setup candidate from exact-source validation [run #52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693):
-- GitHub Actions artifact: `euryphos-setup-test-candidate`, [artifact ID 18253078246](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18253078246), [direct anonymous download](https://nightly.link/gitarman94/Euryphos/suites/142751731604/artifacts/18253078246).
-- Binary source pin: `9ad29e38848713f03b6fca207091f112bfd9dbf5`; `BUILD-INFO.txt` confirms the VCS revision and clean source tree.
-- GitHub artifact ZIP SHA-256: `f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37`; 25,638,278 bytes; expires 2027-03-30.
-- Internal Linux amd64 executable SHA-256: `1b81bda6662586a9b2c810351ed6a38827407611991699b714333a05ebc21e0c`. The internal `SHA256SUMS` was verified for Linux, Windows and macOS binaries; Windows/macOS are cross-compiled and not native runtime-qualified.
-- Exact-source CI [#52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693) passed Go tests/vet, supply-chain checks, Setup browser trust tests for loopback and remote IPv4 (including terminal PEM copy/paste), cross-platform Setup builds, OpenSSH hybrid/composite interoperability, Debian 13/systemd container first-install/readiness, Setup-over-SSH and SSH-loss/read-only recovery.
-- Retained Debian 13 evidence: [systemd installer #18254350551](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18254350551), [Setup-over-SSH #18254457033](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18254457033), and [SSH-loss recovery #18252994407](https://github.com/gitarman94/Euryphos/actions/runs/52781644693/artifacts/18252994407). These are hosted container results, not full-system VM qualification.
+Use only the current public release from exact-source [run #52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621), built from `07ec85d07645300012ea868a1ae81b2669b07110`.
 
-The workflow built Setup from a clean checkout of the pinned source, verified the VCS revision and clean-tree flag, checked the binaries against the included `SHA256SUMS`, confirmed formats and ran Linux Setup help. The archive digest is the ZIP SHA-256, not the executable checksum. This is an unsigned disposable test candidate, not a signed release or production-approved installer.
+- Public prerelease: [setup-alpha-07ec85d07645](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-07ec85d07645).
+- Anonymous download: [euryphos-setup-test-candidate.zip](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate.zip).
+- SHA-256 manifest: [euryphos-setup-test-candidate-SHA256SUMS.txt](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate-SHA256SUMS.txt).
+- Public ZIP SHA-256: `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2`; Linux amd64 executable SHA-256: `a8f45b714d413071aab062ad5448856dfc3f0d9da76f27db647da47e9b9020c8`.
+- `BUILD-INFO.txt` records the exact Server source pin, workflow event commit, clean-tree flag and test-candidate-only status.
+- Main validation [#52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) passed all 41 steps. Paired NATS/Agent lifecycle [#52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574) passed. Hosted checks include remote browser trust, certificate-only controller SSH, OpenSSH 10.6p1 hybrid/composite interoperability, seven distro lock checks, supply-chain checks, package/build validations and Debian 13/systemd install, Setup-over-SSH and injected SSH-loss/recovery.
+- Retained evidence: [first install](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18276788196), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277827938), and [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277147575).
+
+The public release ZIP and GitHub Actions candidate artifact are distinct archives and do not share a checksum. Verify the downloaded public ZIP against the public manifest, then verify extracted binaries with the included `SHA256SUMS`. The candidate is unsigned and is not production-approved. Hosted CI containers do not replace owner workstation or full-system host qualification.
 
 ## Alpha prerequisites
 
@@ -77,7 +82,7 @@ This checklist is for the owner on disposable hosts, not authorization for this 
 
 **Order:** actual browser-workstation HTTPS trust acceptance and controller/target SSH qualification → full Server #22 acceptance (including failures and reboot) → one separate Linux Agent → five separate Linux Agents under #53. Activation/readiness alone is not #22 acceptance. Independent source review and production runbook approval remain post-alpha gates. The runbook approval register is unchanged.
 
-1. **Do not use the previously published alpha bundle for an installation.** It predates the infrastructure-controller SSH correction and labels SSH credentials as workstation-based. The replacement candidate will be published only after the controller-originated SSH certificate path passes exact-source CI. Until then, this test is BLOCKED.
+1. Use only the current source-pinned replacement candidate documented above. The earlier `setup-alpha-8a5edc7f0d55` release is superseded and must not be used for remote installation or SSH testing. Do not use a moving-branch build or an earlier Actions artifact.
 2. Install and execute the replacement Setup binary on the Linux amd64 **infrastructure controller host**. Open its authenticated HTTPS UI from the separate administrator browser workstation. The browser workstation must not provide an SSH agent, SSH private-key file or network route to target SSH.
 3. Verify the replacement's build metadata and SHA256SUMS against its immutable release manifest before execution. Record the exact release URL, source pin, ZIP and executable checksums. Do not use a moving branch build or any prior Actions artifact.
 
@@ -105,7 +110,7 @@ The separate [W2 interruption procedure review draft](W2-REVIEW-DRAFT.md) is **n
 ### Stage 1 — Install and qualify the single Server
 
 1. Snapshot the clean target. Confirm there is no prior release, protected configuration/data, Euryphos service or partial install. Stop if clean-target detection is ambiguous.
-2. On the infrastructure controller, obtain the remote-enabled candidate from run #52781644693, verify the ZIP digest and internal `SHA256SUMS`, and run `./euryphos-setup-linux-amd64 -h`. Start Setup and keep its terminal open.
+2. On the infrastructure controller, download the public candidate from https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate.zip, verify its public ZIP digest `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2`, extract it, verify `BUILD-INFO.txt` records `07ec85d07645300012ea868a1ae81b2669b07110`, check the internal `SHA256SUMS`, and run `./euryphos-setup-linux-amd64 -h`. Start Setup and keep its terminal open.
 3. In remote mode, copy the public PEM block printed in the VM terminal into a workstation-local file. Compare its DER SHA-256 fingerprint with the terminal value before importing only that root into the local browser trust store. No SSH/scp transfer is required for this trust step. Never bypass a browser certificate warning. Remove the temporary trust entry and local PEM file when Setup exits.
 4. Connect to the Server through Setup. Independently verify the SSH host fingerprint and confirm hybrid KEX/composite host signature; reject classical fallback.
 5. Generate and review the single-node plan: one Master, local SQLite and mandatory co-located NATS. Confirm the management IP:port, NATS ingress IP:443, target, account and host-key fingerprint before approving.
