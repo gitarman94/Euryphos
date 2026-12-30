@@ -55,34 +55,35 @@ Use exact-head CI as the branch validation record. Unit tests, CI and container 
 
 ### Current Setup candidate
 
-The current unsigned Linux amd64 Setup bundle is published as a public GitHub Actions artifact:
+The unsigned Linux amd64 Setup bundle is published as a **public GitHub prerelease**:
 
-- [Direct anonymous download — `euryphos-setup-test-candidate.zip`](https://nightly.link/gitarman94/Euryphos/suites/142751731604/artifacts/18253078246) (no GitHub account required)
-- [Exact-source validation run #52781644693](https://github.com/gitarman94/Euryphos/actions/runs/52781644693) — all jobs passed.
-- Setup source pin: `9ad29e38848713f03b6fca207091f112bfd9dbf5`; the candidate was built from a clean checkout of this exact Server source commit.
-- Artifact ID: `18253078246`; 25,638,278 bytes; expires 2027-03-30.
-- ZIP SHA-256: `f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37`.
-- Linux amd64 executable SHA-256: `1b81bda6662586a9b2c810351ed6a38827407611991699b714333a05ebc21e0c`.
+- [Direct public download — `euryphos-setup-test-candidate.zip`](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip) (no GitHub account required).
+- [Prerelease page](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-8a5edc7f0d55).
+- [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate-SHA256SUMS.txt).
+- [Exact-source validation run #52783804632](https://github.com/gitarman94/Euryphos/actions/runs/52783804632) — all jobs passed.
+- Binary source pin: `8a5edc7f0d553ba5ecc8160054051beeffa8f991`; the build metadata records this exact clean source revision.
+- Release ZIP SHA-256: `47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4`; size 25,387,994 bytes.
+- Linux amd64 executable SHA-256: `0b656d8bb7b2ca52fac75cd2bd1ecb0aee9684e67f59a62c9d03490c387c2f0f`.
 
-The exact-source run passed Go tests/vet, supply-chain checks, Setup's headless Chrome ML-DSA trust lifecycle for loopback and remote IPv4 (including terminal PEM copy/paste), Linux/macOS/Windows Setup builds, hybrid/composite OpenSSH interoperability, and Debian 13/systemd container first-install/readiness, Setup-over-SSH and injected SSH-loss/read-only recovery. This is an unsigned disposable alpha candidate, not a tagged release or production-approved build. The hosted systemd container tests are not full-system VM qualification.
+The exact-source run passed Go tests/vet, supply-chain checks, Setup's headless Chrome ML-DSA trust lifecycle for loopback and remote IPv4 (including terminal PEM copy/paste), Linux/macOS/Windows Setup builds, hybrid/composite OpenSSH interoperability, and Debian 13/systemd container first-install/readiness, Setup-over-SSH and injected SSH-loss/read-only recovery. This is an unsigned tagged alpha prerelease, not a production release. Full-system Debian 13 VM/bare-metal qualification, owner-workstation trust/restart and real external Agent reachability remain unproven.
 
-After downloading the ZIP, verify its archive digest before extraction. Then, in the extracted directory:
+After downloading, verify the release ZIP digest before extraction:
 
 ```bash
-printf '%s  %s\n' \
-  'f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37' \
+printf '%s  %s\\n' \
+  '47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4' \
   euryphos-setup-test-candidate.zip | sha256sum --check
 
 unzip -q euryphos-setup-test-candidate.zip
 cat BUILD-INFO.txt
-grep -Fq '9ad29e38848713f03b6fca207091f112bfd9dbf5' BUILD-INFO.txt
+grep -Fq '8a5edc7f0d553ba5ecc8160054051beeffa8f991' BUILD-INFO.txt
 sha256sum --check SHA256SUMS
 file euryphos-setup-linux-amd64
 chmod u+x euryphos-setup-linux-amd64
 ./euryphos-setup-linux-amd64 -h
 ```
 
-The bundle archive is the checksum target in the first command; use the actual downloaded ZIP filename if your browser saved it under a different name. The internal `SHA256SUMS` verifies the executables. Stop if any digest or source pin does not match. The candidate is unsigned and is not a tagged release.
+The release ZIP and internal executable checksums are separate checks. Stop if any digest or source pin does not match.
 
 ### Prepare the Debian 13 target
 
@@ -103,13 +104,13 @@ For a one-NIC/one-IPv4 deployment, bind NATS WSS to `SERVER_IP:443` and Master H
 
 ### Quick launch for disposable testing
 
-For the disposable Debian 13 VM test, install download prerequisites as root with `apt-get update && apt-get install -y curl unzip ca-certificates openssl`. Download and verify the exact candidate before executing it:
+For the disposable Debian 13 VM test, install download prerequisites as root with `apt-get update && apt-get install -y curl unzip ca-certificates openssl`. Download and verify the public GitHub Release asset:
 
 ```bash
-curl -fL "https://nightly.link/gitarman94/Euryphos/suites/142751731604/artifacts/18253078246" -o euryphos-setup-test-candidate.zip
-printf '%s  %s\n' 'f719e11e5ee5a05face8aa14ecfe63ffa01c5df387e62636f4d2888eceb15e37' euryphos-setup-test-candidate.zip | sha256sum --check
+curl -fL "https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip" -o euryphos-setup-test-candidate.zip
+printf '%s  %s\\n' '47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4' euryphos-setup-test-candidate.zip | sha256sum --check
 unzip -q euryphos-setup-test-candidate.zip
-grep -Fq '9ad29e38848713f03b6fca207091f112bfd9dbf5' BUILD-INFO.txt
+grep -Fq '8a5edc7f0d553ba5ecc8160054051beeffa8f991' BUILD-INFO.txt
 sha256sum --check SHA256SUMS
 chmod u+x euryphos-setup-linux-amd64
 ./euryphos-setup-linux-amd64 --remote
