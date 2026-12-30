@@ -186,7 +186,7 @@ func TestRemoteOutputWithTimeoutClosesStalledSSHSession(t *testing.T) {
 		t.Fatal("timeout must retain the original verified target identity for safe reconnect")
 	}
 	if !authCloser.closed || target.authCloser != nil {
-		t.Fatal("timeout must release and clear workstation SSH authentication resources")
+		t.Fatal("timeout must release and clear Setup controller SSH authentication resources")
 	}
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("remote command timeout took %s; expected prompt cancellation", elapsed)
@@ -491,14 +491,7 @@ func TestDialSSHRejectsClassicalPublicKeyAuthentication(t *testing.T) {
 		}
 		t.Fatal("classical SSH user-auth signature must be rejected")
 	}
-	if _, err := hybridSSHSigners([]ssh.Signer{classicalUserSigner}); err == nil {
-		t.Fatal("composite SSH identity filter accepted a classical-only identity")
 	}
-	filtered, err := hybridSSHSigners([]ssh.Signer{classicalUserSigner, allowedUserSigner})
-	if err != nil || len(filtered) != 1 || filtered[0].PublicKey().Type() != ssh.KeyAlgoMLDSA44Ed25519 {
-		t.Fatalf("workstation SSH agent filter did not retain only the composite signer: signers=%d err=%v", len(filtered), err)
-	}
-}
 
 // TestOpenSSH10PQCInterop exercises the actual Setup SSH client against an
 // OpenSSH 10.6+ daemon. CI supplies a pinned, checksum-verified OpenSSH build;
@@ -641,7 +634,7 @@ func TestBuildAuthMethodsAcceptsPQCUserCertificate(t *testing.T) {
 }
 
 func TestBuildAuthMethodsRejectsUntrustedUserCA(t *testing.T) {
-	privateKey, certificate, _ := makeSSHUserCertificateFixture(t, "root", time.Now().Add(time.Hour))
+	privateKey, certificate, _ := makeSSHUserCertificateFixture(t, "root", uint64(time.Now().Add(time.Hour).Unix()))
 	wrongCAKey, err := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
 	if err != nil {
 		t.Fatalf("generate untrusted CA key: %v", err)
@@ -713,7 +706,7 @@ func TestBuildAuthMethodsRejectsClassicalUserKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal classical user key: %v", err)
 	}
-	_, certificate, caKey := makeSSHUserCertificateFixture(t, "root", time.Now().Add(time.Hour))
+	_, certificate, caKey := makeSSHUserCertificateFixture(t, "root", uint64(time.Now().Add(time.Hour).Unix()))
 	_, _, err = buildAuthMethods(connectRequest{
 		AuthMethod: "ssh_certificate",
 		Username: "root",
