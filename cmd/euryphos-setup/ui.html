@@ -29,8 +29,6 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="field"><label for="host">Hostname or IP address</label><input id="host" placeholder="server01.example.com" autocomplete="off"></div>
 <div class="field"><label for="port">SSH port</label><input id="port" type="number" value="22" min="1" max="65535"></div>
 <div class="field"><label for="username">SSH administrator username</label><input id="username" value="root" autocomplete="username"></div>
-<div class="field"><label for="auth">Authentication method</label><select id="auth"><option value="ssh_certificate" selected>Short-lived SSH user certificate (PQC)</option><option value="password">Password (temporary bootstrap)</option></select></div>
-<div class="field full hidden" id="password-field"><label for="password">SSH password</label><input id="password" type="password" autocomplete="current-password"></div>
 <div class="field full" id="certificate-fields"><label for="ssh-controller-public-key">Setup controller SSH public key · this session</label><textarea id="ssh-controller-public-key" rows="3" readonly spellcheck="false" placeholder="Loading ephemeral controller public key…"></textarea><p id="ssh-controller-fingerprint" class="help">Setup generates a composite ML-DSA-44/Ed25519 private key on the infrastructure controller and keeps it only in process memory. This public key is unique to this Setup process; it changes when Setup restarts. Have the offline SSH User CA sign this exact public key for the account below, then paste the signed certificate here. The private key is never sent to the browser.</p><label for="ssh-user-certificate">Signed SSH user certificate for this controller key</label><textarea id="ssh-user-certificate" rows="3" autocomplete="off" spellcheck="false" placeholder="ssh-mldsa44-ed25519-cert-v01@openssh.com ..."></textarea><label for="ssh-user-ca">Trusted SSH user CA public key</label><textarea id="ssh-user-ca" rows="2" autocomplete="off" spellcheck="false" placeholder="ssh-mldsa44-ed25519 ..."></textarea><p class="help">The target server must already trust this User CA public key through sshd <code>TrustedUserCAKeys</code>. The same User CA public key may be trusted by every target; each server retains its own host key. Keep the CA private key offline. Use a short-lived certificate with the SSH account as its principal.</p></div>
 </div>
 <div class="notice">Requirements: Debian 13 or RHEL, Rocky Linux or AlmaLinux 9/10; SSH, systemd, root or non-interactive sudo. Red Hat-family targets require SELinux Enforcing or Permissive. The Setup controller must be able to reach the target SSH endpoint. First-time host keys are shown for out-of-band verification; changed host keys are rejected. The current alpha configures one target host; multi-host component placement remains a separate deployment-profile gate.</div>
@@ -365,16 +363,10 @@ async function loadSSHIdentity(){
 }
 function show(id){for(const x of ["connect","layout","review","progress","admin"])document.getElementById(x).classList.toggle("hidden",x!==id)}
 function step(n){for(let i=1;i<=4;i++)document.getElementById("step-"+i).classList.toggle("active",i===n)}
-document.getElementById("auth").addEventListener("change",()=>{
- const method=document.getElementById("auth").value;
- const certificate=method==="ssh_certificate";
- document.getElementById("password-field").classList.toggle("hidden",certificate);
- document.getElementById("certificate-fields").classList.toggle("hidden",!certificate);
-});
 async function connectTarget(){
  const button=document.getElementById("connect-button");button.disabled=true;
  document.getElementById("host-key").classList.add("hidden");document.getElementById("connect-result").classList.add("hidden");
- const body={host:document.getElementById("host").value,port:Number(document.getElementById("port").value),username:document.getElementById("username").value,auth_method:document.getElementById("auth").value,password:document.getElementById("password").value,user_certificate:document.getElementById("ssh-user-certificate").value,user_ca_key:document.getElementById("ssh-user-ca").value};
+ const body={host:document.getElementById("host").value,port:Number(document.getElementById("port").value),username:document.getElementById("username").value,auth_method:"ssh_certificate",user_certificate:document.getElementById("ssh-user-certificate").value,user_ca_key:document.getElementById("ssh-user-ca").value};
  try{
   const result=await api("/api/connect",body);
   if(result.status===202 && result.data.status==="host_key_confirmation_required"){
@@ -692,7 +684,7 @@ async function buildExistingDeploymentPlan(){
   button.disabled=false;button.textContent="Re-read live server and generate review";
  }
 }
-function clearCredentials(){for(const id of ["password","ssh-user-certificate","ssh-user-ca"])document.getElementById(id).value=""}
+function clearCredentials(){for(const id of ["ssh-user-certificate","ssh-user-ca"])document.getElementById(id).value=""}
 async function goReview(){
  if(!targetState){showConnectError("Connect to a remote server first.");return}
  const button=document.getElementById("review-plan-button");

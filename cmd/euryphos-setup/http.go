@@ -404,7 +404,6 @@ func (a *setupApp) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() {
-		req.Password = ""
 		req.UserCertificate = ""
 		req.UserCAKey = ""
 	}()

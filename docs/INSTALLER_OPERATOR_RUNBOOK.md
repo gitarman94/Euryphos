@@ -108,7 +108,7 @@ The current Setup branch requires:
 - KEX: `mlkem768x25519-sha256`
 - Host signature: `ssh-mldsa44-ed25519`
 - If public-key user authentication is selected, the user key must also be `ssh-mldsa44-ed25519`.
-- Password authentication is supported only inside the already-established hybrid-protected SSH session.
+- Password authentication is disabled in this alpha. Use the short-lived composite SSH user certificate; the target must already trust the User CA. A separate bounded password path may be added only for the dedicated User CA trust-bootstrap operation under #171.
 
 Debian 13 stable OpenSSH 10.0p1 is below the composite-signature requirement. Debian `trixie-backports` currently publishes OpenSSH 10.6p2. Use the official Debian backports instructions and package metadata:
 
@@ -175,7 +175,7 @@ ssh-keygen -s /secure/offline/ssh-user-ca \
   -n root -V +10m -O clear euryphos-controller.pub
 ```
 
-Use the actual target account in `-n`; use a short validity period and `-O clear` so the certificate grants no agent/port/X11 forwarding or interactive-PTY extensions. Keep the CA private key offline. Transfer only the signed `euryphos-controller-cert.pub` and CA public key back into the authenticated Setup browser UI. Password authentication remains available only as a temporary bootstrap path inside the already-established hybrid SSH session with a verified composite host signature. Never enable classical KEX or signatures or weaken sshd policy to make an old client work.
+Use the actual target account in `-n`; use a short validity period and `-O clear` so the certificate grants no agent/port/X11 forwarding or interactive-PTY extensions. Keep the CA private key offline. Transfer only the signed `euryphos-controller-cert.pub` and CA public key back into the authenticated Setup browser UI. The current alpha does not expose password authentication: the target must already trust the User CA, and all Setup operations require the controller's short-lived composite user certificate. A separate bounded bootstrap path may be added only with the dedicated CA-trust provisioning flow under #171. Never enable classical KEX or signatures or weaken sshd policy to make an old client work.
 
 ## 4. Build and start Setup on the infrastructure controller
 

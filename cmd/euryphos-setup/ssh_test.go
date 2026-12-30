@@ -830,14 +830,21 @@ func TestSSHCompatibilityErrorExplainsMinimumPeerCapability(t *testing.T) {
 	}
 }
 
-func TestPasswordSSHAuthIsReportedAsMethodNotSignature(t *testing.T) {
-	state := targetState{}
-	applySSHUserAuthentication(&state, "password")
-	if state.SSHUserAuthMethod != "password" {
-		t.Fatalf("SSH authentication method = %q, want password", state.SSHUserAuthMethod)
+func TestBuildAuthMethodsRejectsPasswordAuthenticationInCurrentAlpha(t *testing.T) {
+	_, _, err := buildAuthMethods(connectRequest{AuthMethod: "password", Username: "root"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "password bootstrap is not enabled in this alpha") {
+		t.Fatalf("password SSH authentication was not rejected by the current alpha: %v", err)
 	}
-	if state.SSHUserAuthAlgorithm != "" {
-		t.Fatalf("password authentication must not be reported as a signature algorithm: %q", state.SSHUserAuthAlgorithm)
+}
+
+func TestSSHCertificateAuthIsReportedAsCompositeSignature(t *testing.T) {
+	state := targetState{}
+	applySSHUserAuthentication(&state, "ssh_certificate")
+	if state.SSHUserAuthMethod != "publickey" {
+		t.Fatalf("SSH authentication method = %q, want publickey", state.SSHUserAuthMethod)
+	}
+	if state.SSHUserAuthAlgorithm != ssh.KeyAlgoMLDSA44Ed25519 {
+		t.Fatalf("SSH user authentication algorithm = %q, want %q", state.SSHUserAuthAlgorithm, ssh.KeyAlgoMLDSA44Ed25519)
 	}
 }
 

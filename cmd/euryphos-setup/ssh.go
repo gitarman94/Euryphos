@@ -81,7 +81,6 @@ type connectRequest struct {
 	Port            int    `json:"port"`
 	Username        string `json:"username"`
 	AuthMethod      string `json:"auth_method"`
-	Password        string `json:"password"`
 	UserCertificate string `json:"user_certificate"`
 	UserCAKey       string `json:"user_ca_key"`
 }
@@ -215,11 +214,6 @@ func (a *setupApp) controllerSSHSigner() (ssh.Signer, error) {
 // buildAuthMethods validates the controller's short-lived user certificate.
 func buildAuthMethods(req connectRequest, controllerSigner ssh.Signer) ([]ssh.AuthMethod, io.Closer, error) {
 	switch req.AuthMethod {
-	case "password":
-		if req.Password == "" || len(req.Password) > 4096 {
-			return nil, nil, errors.New("enter the SSH account password")
-		}
-		return []ssh.AuthMethod{ssh.Password(req.Password)}, nil, nil
 	case "ssh_certificate":
 		if controllerSigner == nil || controllerSigner.PublicKey().Type() != ssh.KeyAlgoMLDSA44Ed25519 {
 			return nil, nil, fmt.Errorf("Setup controller identity must use %s", ssh.KeyAlgoMLDSA44Ed25519)
@@ -277,7 +271,7 @@ func buildAuthMethods(req connectRequest, controllerSigner ssh.Signer) ([]ssh.Au
 		}
 		return []ssh.AuthMethod{ssh.PublicKeys(certificateSigner)}, nil, nil
 	default:
-		return nil, nil, errors.New("select SSH user-certificate or temporary password authentication")
+		return nil, nil, errors.New("Setup requires a short-lived composite SSH user certificate; password bootstrap is not enabled in this alpha")
 	}
 }
 
@@ -367,18 +361,13 @@ func applySSHNegotiatedAlgorithms(state *targetState, negotiated ssh.NegotiatedA
 	state.SSHServerToClientMAC = negotiated.Read.MAC
 }
 
-// applySSHUserAuthentication records the authentication mode used by a
-// successful SSH connection. Public-key auth is composite ML-DSA/Ed25519;
-// password auth is protected by the already-established hybrid KEX.
+// applySSHUserAuthentication records the composite user-certificate authentication method.
 func applySSHUserAuthentication(state *targetState, method string) {
-	switch method {
-	case "ssh_certificate":
-		state.SSHUserAuthMethod = "publickey"
-		state.SSHUserAuthAlgorithm = ssh.KeyAlgoMLDSA44Ed25519
-	case "password":
-		state.SSHUserAuthMethod = "password"
-		state.SSHUserAuthAlgorithm = ""
+	if method != "ssh_certificate" {
+		return
 	}
+	state.SSHUserAuthMethod = "publickey"
+	state.SSHUserAuthAlgorithm = ssh.KeyAlgoMLDSA44Ed25519
 }
 
 // knownHostCallback verifies the target host key against the known-hosts store.
