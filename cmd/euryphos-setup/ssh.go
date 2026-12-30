@@ -133,9 +133,10 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 
 	var controllerSigner ssh.Signer
 	if req.AuthMethod == "ssh_certificate" {
-		controllerSigner, err = a.controllerSSHSigner()
-		if err != nil {
-			return targetState{}, fmt.Errorf("initialize Setup controller SSH identity: %w", err)
+		var signerErr error
+		controllerSigner, signerErr = a.controllerSSHSigner()
+		if signerErr != nil {
+			return targetState{}, fmt.Errorf("initialize Setup controller SSH identity: %w", signerErr)
 		}
 	}
 	auth, authCloser, err := buildAuthMethods(req, controllerSigner)
