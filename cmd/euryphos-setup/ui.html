@@ -42,7 +42,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <p>Inspect the Master-held manifest and live service state through the verified SSH connection. Checks are read-only; repair, reconfiguration and upgrades remain disabled.</p>
 <button id="inspect-deployment-button" onclick="inspectExistingDeployment()">Inspect deployment manifest over SSH</button>
 <div class="notice">
-<h3>Pair this workstation with Maintenance</h3>
+<h3>Pair the Setup controller with Maintenance</h3>
 <p>Generate a one-time Setup handoff code from Main Server → Maintenance → Deployment, then enter it here. Setup redeems the code only through this verified SSH connection. The code expires after five minutes and can be used once.</p>
 <div class="field"><label for="maintenance-handoff-code">One-time handoff code</label><input id="maintenance-handoff-code" type="text" maxlength="64" autocomplete="one-time-code" spellcheck="false" placeholder="64-character code"></div>
 <div class="actions"><button id="redeem-maintenance-handoff" onclick="redeemMaintenanceHandoff()">Pair with Main Server</button></div>
@@ -63,7 +63,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <p class="help">The recovery snapshot is created on the target server using SQLite's online backup API, then checked for integrity, foreign-key violations, required schema tables and the active primary administrator. It is a same-host recovery copy only. Store a verified copy off-host before any future upgrade approval.</p>
 <div class="actions"><button id="existing-backup-button" onclick="createExistingDeploymentBackup()" disabled>Create verified same-host SQLite backup</button></div>
 <div id="existing-backup-status" class="notice hidden"></div>
-<div class="notice">Signed release verification requires GitHub CLI 2.63.0 or newer on this workstation. Setup verifies the selected Linux archive and SHA256SUMS separately before it records approval. This step does not change the target server.</div>
+<div class="notice">Signed release verification requires GitHub CLI 2.63.0 or newer on the Setup controller. Setup verifies the selected Linux archive and SHA256SUMS separately before it records approval. This step does not change the target server.</div>
 <div class="field">
 <label for="existing-release-tag">Exact published version tag</label>
 <input id="existing-release-tag" type="text" maxlength="64" placeholder="v1.2.3" autocomplete="off">
@@ -203,9 +203,9 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 
 <hr>
 <h2>Optional: Euryphos two-tier private CA</h2>
-<p class="help">Use this path only when the deployment will use an Euryphos-managed CA. Customer PKI users can skip it. Run Setup on a trusted administrator workstation that is separate from the Master; do not create the offline root while running Setup on the Master host. The root is generated and signed locally by this Setup workstation; only its public certificate and the signed issuing chain are sent to the Master. The encrypted root-key export must be backed up offline with its passphrase stored separately.</p>
+<p class="help">Use this path only when the deployment will use an Euryphos-managed CA. Customer PKI users can skip it. Setup must run on a dedicated infrastructure controller separate from the Master. The controller generates the root key in process memory and returns the public certificate plus an encrypted root-key export for the operator to download and back up offline. When signing the online intermediate CSR, the operator submits the encrypted export and passphrase through this authenticated UI; the controller decrypts the key in process memory, signs the CSR, and returns only the public issuing chain. The plaintext root key is never persisted or copied to the Master.</p>
 <div class="notice warn">The online intermediate signing key remains root-only on the Master. The offline root private key is never sent to the Master. Installing this chain stores trust material only; it does not activate TLS or start signing leaf certificates.</div>
-<h3>1. Create the offline root on this workstation</h3>
+<h3>1. Create the offline root on the Setup controller</h3>
 <div class="grid">
 <div class="field"><label for="pki-root-passphrase">Offline root passphrase (minimum 16 characters)</label><input id="pki-root-passphrase" type="password" minlength="16" maxlength="4096" autocomplete="new-password"></div>
 <div class="field"><label for="pki-root-passphrase-confirm">Confirm offline root passphrase</label><input id="pki-root-passphrase-confirm" type="password" minlength="16" maxlength="4096" autocomplete="new-password"></div>
@@ -217,13 +217,13 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="actions"><button id="pki-intermediate-csr-button" onclick="createIntermediatePKICSR()">Generate / retrieve intermediate CSR</button><button class="secondary" id="pki-intermediate-csr-download" onclick="downloadIntermediatePKICSR()" disabled>Download intermediate CSR</button></div>
 <div id="pki-intermediate-csr-status" class="notice hidden"></div>
 <div class="field"><label for="pki-intermediate-csr-output">Online intermediate CSR (public; signing key remains on Master)</label><textarea id="pki-intermediate-csr-output" rows="8" readonly spellcheck="false"></textarea></div>
-<h3>3. Sign the intermediate CSR locally with the offline root</h3>
+<h3>3. Sign the intermediate CSR on the Setup controller with the offline root export</h3>
 <div class="grid">
 <div class="field"><label for="pki-root-certificate-file">Offline root certificate file (root-ca.crt)</label><input id="pki-root-certificate-file" type="file" accept=".crt,.pem,application/x-pem-file"></div>
 <div class="field"><label for="pki-root-encrypted-key-file">Encrypted offline root key file (root-ca.key.age)</label><input id="pki-root-encrypted-key-file" type="file" accept=".age,text/plain"></div>
 <div class="field full"><label for="pki-root-sign-passphrase">Offline root passphrase</label><input id="pki-root-sign-passphrase" type="password" maxlength="4096" autocomplete="off"></div>
 </div>
-<div class="actions"><button id="pki-sign-intermediate-button" onclick="signIntermediateLocally()">Sign intermediate CSR locally</button></div>
+<div class="actions"><button id="pki-sign-intermediate-button" onclick="signIntermediateLocally()">Sign intermediate CSR on Setup controller</button></div>
 <div id="pki-sign-intermediate-status" class="notice hidden"></div>
 <div class="field"><label for="pki-ca-chain-output">Public issuing chain (intermediate followed by root)</label><textarea id="pki-ca-chain-output" rows="10" readonly spellcheck="false"></textarea></div>
 <div class="actions"><button id="pki-install-intermediate-button" onclick="installIntermediateChain()" disabled>Install public issuing chain on Master</button></div>
@@ -683,7 +683,7 @@ async function buildExistingDeploymentPlan(){
   const result=await api("/api/plan-existing-deployment",{operation:document.getElementById("existing-operation").value});
   renderExistingDeploymentPlan(result.data.plan);
   if(result.data.journaled===true){
-   status.textContent+=" A read-only review record was saved in this workstation's private operation journal.";
+   status.textContent+=" A read-only review record was saved in the Setup controller's private operation journal.";
    await refreshStatus();
   }
  }catch(e){
@@ -776,7 +776,7 @@ function renderOperationHistory(items,available,error){
  if(!available){
   const p=document.createElement("p");p.textContent="Durable operation journal unavailable: "+(error||"local persistence could not be initialized")+". Plan approval is disabled until this is corrected.";root.append(p);refreshExistingOperationControls();return;
  }
- if(!items.length){root.textContent="No previous Setup operations are recorded on this workstation.";refreshExistingOperationControls();return}
+ if(!items.length){root.textContent="No previous Setup operations are recorded on the Setup controller.";refreshExistingOperationControls();return}
  for(const op of items){
   const entry=document.createElement("div");
   const heading=document.createElement("strong");
@@ -820,7 +820,7 @@ function renderOperationHistory(items,available,error){
      entry.append(verified);
     }else{
      const instructions=document.createElement("p");
-     instructions.textContent="Download this backup from Main Server → Maintenance → Database, move it to separate storage, then browse to and select the copy from that separate location below. Setup streams the selected file through the local workstation app to compare its exact size and SHA-256; it discards the file data and does not save another copy. The destination label is your attestation; Setup cannot inspect the physical storage location.";
+     instructions.textContent="Download this backup from Main Server → Maintenance → Database, move it to separate storage, then browse to and select the copy from that separate location below. Setup streams the selected file through the infrastructure controller process to compare its exact size and SHA-256; it discards the file data and does not save another copy. The destination label is your attestation; Setup cannot inspect the physical storage location.";
      entry.append(instructions);
      const file=document.createElement("input");
      file.type="file";file.accept=".sqlite,application/octet-stream";
@@ -1544,7 +1544,7 @@ async function inspectExistingDeploymentActivationTransactionFromUI(operation,st
    if(allowed.includes(data.status)&&data.final_backup_verified===true&&data.rollback_inputs_verified===true){
     const panel=document.createElement("div");panel.setAttribute("data-activation-reconcile","1");panel.className="detail-item";
     const expected="RECONCILE EURYPHOS OPERATION "+operation.id+" AS "+data.status;
-    const note=document.createElement("p");note.textContent="The read-only inspector verified this state and both target-side rollback inputs. To accept only this observed state into the workstation journal, select the exact off-host snapshot again and type: "+expected+". This action does not change the remote host.";
+    const note=document.createElement("p");note.textContent="The read-only inspector verified this state and both target-side rollback inputs. To accept only this observed state into the Setup controller journal, select the exact off-host snapshot again and type: "+expected+". This action does not change the remote host.";
     const file=document.createElement("input");file.type="file";file.accept=".sqlite,application/octet-stream";file.setAttribute("aria-label","Reselect exact off-host final SQLite rollback snapshot for journal reconciliation");
     const destination=document.createElement("input");destination.type="text";destination.maxLength=128;destination.value=(operation.existing_operation||{}).final_rollback_offhost_destination||"";destination.placeholder="Previously verified off-host destination label";
     const confirmation=document.createElement("input");confirmation.type="text";confirmation.maxLength=220;confirmation.placeholder=expected;confirmation.setAttribute("aria-label","Type exact activation reconciliation phrase");
@@ -1926,7 +1926,7 @@ async function refreshPKIRenewals(){
   const result=await api("/api/pki/renewals");
   const records=result.data.records||[];
   if(!result.data.journal_available){root.textContent="Durable PKI renewal journal unavailable: "+(result.data.journal_error||"unknown error");return}
-  if(records.length===0){root.textContent="No pending or previously approved renewal operations are recorded on this workstation.";return}
+  if(records.length===0){root.textContent="No pending or previously approved renewal operations are recorded on the Setup controller.";return}
   for(const record of records){
    const card=document.createElement("div");
    const heading=document.createElement("strong");
@@ -2047,7 +2047,7 @@ async function createMasterPKICSR(){
   output.value=result.data.csr_pem;
   document.getElementById("pki-download-csr-button").disabled=false;
   document.getElementById("pki-issue-internal-ca-button").disabled=false;
-  status.className="notice good";status.textContent="CSR generated. The private key is stored on the target and was not transferred to this workstation. This key slot is create-once; use a reviewed replacement workflow rather than overwriting it.";
+  status.className="notice good";status.textContent="CSR generated. The private key is stored on the target and was not transferred to the Setup controller or browser workstation. This key slot is create-once; use a reviewed replacement workflow rather than overwriting it.";
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
 }

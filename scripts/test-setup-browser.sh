@@ -30,7 +30,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-command -v go >/dev/null 2>&1 || fail "Go is required to build Workstation Setup"
+command -v go >/dev/null 2>&1 || fail "Go is required to build the Setup controller"
 command -v certutil >/dev/null 2>&1 || fail "NSS certutil is required; install libnss3-tools"
 command -v python3 >/dev/null 2>&1 || fail "Python 3 is required to verify the DER certificate fingerprint"
 playwright_python="${EURYPHOS_PLAYWRIGHT_PYTHON:-python3}"
@@ -61,7 +61,7 @@ else
   (
     cd "$repo_root"
     go build -trimpath -o "$setup_bin" ./cmd/euryphos-setup
-  ) || fail "could not build Workstation Setup"
+  ) || fail "could not build Setup controller"
 fi
 
 nss_db="$HOME/.local/share/pki/nssdb"
@@ -209,7 +209,7 @@ with sync_playwright() as playwright:
         if title != "Euryphos Setup":
             raise SystemExit(f"Chrome loaded an unexpected page after trust import: {title!r}")
         body = page.locator("body").inner_text(timeout=5000)
-        if "Install to a remote server" not in body:
+        if "Infrastructure deployment controller" not in body:
             raise SystemExit("Chrome did not render the expected Setup UI body")
         expected_token = url.partition("#access=")[2]
         if not expected_token or page.url.find("#access=") >= 0:
@@ -250,7 +250,7 @@ remove_setup_root() {
   fi
 }
 
-echo "Starting default Workstation Setup with a fresh temporary ML-DSA root CA."
+echo "Starting default local Setup controller with a fresh temporary ML-DSA root CA."
 expected_setup_ipv4="127.0.0.1"
 start_setup "$tmp_root/setup.log" "$expected_setup_ipv4"
 first_fingerprint="$ROOT_FINGERPRINT"
@@ -271,7 +271,7 @@ echo "PASS: default Setup shutdown removes its temporary public root PEM and tru
 
 remote_ipv4="$(ip -o -4 address show scope global | awk '{split($4, address, "/"); print address[1]; exit}')"
 [[ "$remote_ipv4" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "could not discover a non-loopback IPv4 address for remote Setup browser qualification"
-echo "Starting remote Workstation Setup bound to $remote_ipv4."
+echo "Starting remote Setup controller bound to $remote_ipv4."
 start_setup "$tmp_root/setup-remote.log" "$remote_ipv4" --ipv4 "$remote_ipv4"
 second_fingerprint="$ROOT_FINGERPRINT"
 second_pem="$ROOT_PEM"
