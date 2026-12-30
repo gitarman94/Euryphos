@@ -1,10 +1,19 @@
 # Euryphos — Project Handoff
 
+## Corrected Setup deployment model — active implementation branch
+
+The owner has clarified that Setup is an infrastructure-hosted deployment controller. The administrator's workstation runs only the browser UI; it is not an SSH client or target. Setup initiates SSH from its infrastructure host to each target machine.
+
+- Implementation is in progress on branch `fix/infrastructure-setup-ssh-certificate`; it is not merged to `main` and the published alpha binary below still contains the incorrect workstation SSH labels/authentication flow. Do not use that old binary for SSH certificate validation.
+- The branch replaces workstation key paths and `SSH_AUTH_SOCK` usage with a composite SSH user-certificate flow. The HTTPS UI submits the controller private key, signed user certificate and User CA public key to Setup; Setup validates the CA signature, account principal, validity and key match before initiating hybrid SSH. UI credential fields clear after the request.
+- Current alpha still connects to one target. The target must already trust the User CA public key via `TrustedUserCAKeys`; target host keys are still approved individually by out-of-band fingerprint. No component placement or multi-target support is claimed.
+- Fleet trust architecture is defined in [Crypto Transport Profile](CRYPTO_TRANSPORT_PROFILE.md): distinct SSH User CA and SSH Host CA; public trust keys distributed to the appropriate machines; CA private keys remain offline; each server has its own host key; Setup client user certs are short-lived and scoped. Automated trust distribution, rotation and multi-host role orchestration remain under #171.
+
 **Updated:** 2026-12-30  
 **Server source baseline:** `9ad29e38848713f03b6fca207091f112bfd9dbf5`  
 **Reviewed Agent product-code baseline:** `cac3b073c716fa82346a267fe6e4a4790ab4a3e4`
 
-## Setup remote-workstation correction — implemented and CI-validated
+## Browser access to the infrastructure Setup controller — implemented and CI-validated
 
 - The first VM attempt exposed that the previous Setup candidate bound to `127.0.0.1` and rejected remote browser clients. Do not use that old candidate for a separate browser workstation.
 - Server PR [#207](https://github.com/gitarman94/Euryphos/pull/207) is merged as `2d99e1c1e5ea855d078ac6c673cbc2bf03acfd09`.
@@ -22,7 +31,7 @@
 - Release ZIP SHA-256: `47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4`; Linux amd64 executable SHA-256: `0b656d8bb7b2ca52fac75cd2bd1ecb0aee9684e67f59a62c9d03490c387c2f0f`. ZIP size 25,387,994 bytes.
 - Debian 13 CI evidence: [systemd installer #18254262993](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18254262993), [Setup-over-SSH #18255745115](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18255745115), and [SSH-loss recovery #18253478965](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18253478965). These are hosted container/CI results, not full-system VM qualification.
 - This is an unsigned tagged prerelease for disposable alpha testing, not a production release. Full-system Debian 13 VM/bare-metal qualification, owner-workstation trust/restart and real external Agent reachability remain outstanding.
-- The candidate includes the remote Setup terminal PEM copy/paste trust bootstrap. Use `--remote` or `--ipv4 VM_IP`, restrict the Setup port to the browser workstation's source IP, compare the printed PEM's DER SHA-256 fingerprint, and import only that root for TLS server authentication. Certificate trust bootstrap does not need SSH/scp; Setup-to-Server administration continues to use the separately verified SSH channel.
+- The candidate includes the remote Setup terminal PEM copy/paste trust bootstrap. Use `--remote` or `--ipv4 VM_IP`, restrict the Setup port to the browser workstation's source IP, compare the printed PEM's DER SHA-256 fingerprint, and import only that root for TLS server authentication. Certificate trust bootstrap does not need SSH/scp; Setup-to-target administration uses SSH from the infrastructure controller. The admin workstation does not initiate SSH.
 
 ## Delivery order
 
@@ -36,8 +45,8 @@
 - PQC Gate 0 remains open and Gate 1 blocked under [#183](https://github.com/gitarman94/Euryphos/issues/183).
 - Agent [PR #97](https://github.com/gitarman94/Euryphos-Agent/pull/97) remains open/draft with the Agent package license disposition unresolved. This does not block the Server-only alpha; it blocks accepting an Agent package for #53/release.
 - Single-node topology: Master + local SQLite + one required co-located NATS. Agent WSS terminates directly in NATS on the selected local IPv4/TCP 443; native Master-to-NATS TCP/TLS remains loopback-only.
-- Agent remains SSH-free, outbound NATS WSS only, with no inbound management listener or HTTPS management fallback. SSH is for workstation-to-Server administration only.
-- Multi-node/multi-NATS/HA remains [#171](https://github.com/gitarman94/Euryphos/issues/171), after the single-node product path.
+- Agent remains SSH-free, outbound NATS WSS only, with no inbound management listener or HTTPS management fallback. SSH is controller-to-target infrastructure administration only; the browser workstation is never an SSH endpoint.
+- Multi-node component placement, multiple NATS, shared/replicated database, HA, controller-managed SSH CA trust distribution and per-target role orchestration remain under [#171](https://github.com/gitarman94/Euryphos/issues/171). The single-node alpha does not provide these capabilities.
 
 ## Canonical references
 
