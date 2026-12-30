@@ -72,10 +72,14 @@ certutil -N -d "sql:$nss_db" --empty-password
 read_setup_identity() {
   local log_file="$1"
   local attempt
+  local url_line=""
   for attempt in $(seq 1 100); do
+    url_line="$(grep -Eo '^https://([0-9]{1,3}\\.){3}[0-9]{1,3}:[0-9]+/#access=[a-f0-9]{64}$' "$log_file" | tail -n 1 || true)"
     if { grep -Fq "Open this address in the browser on this computer:" "$log_file" ||
          grep -Fq "Open this complete HTTPS address from the browser workstation:" "$log_file" ||
-         grep -Eq '^https://([0-9]{1,3}\\.){3}[0-9]{1,3}:[0-9]+/#access=[a-f0-9]{64}
+         [[ -n "$url_line" ]]; } &&
+       grep -Fq "Temporary Setup root CA SHA-256 fingerprint:" "$log_file" &&
+       grep -Fq "Temporary public Setup root CA certificate file:" "$log_file"; then
       break
     fi
     if [[ -n "$setup_pid" ]] && ! kill -0 "$setup_pid" 2>/dev/null; then
@@ -86,15 +90,16 @@ read_setup_identity() {
   done
 
   SETUP_URL="$(sed -n -e 's/^Open this address in the browser on this computer: //p' \
-    -e 's/^Open this complete HTTPS address from the browser workstation: //p' \
-    -e '/^https:\/\/\([0-9]\{1,3\}\.\)\{3\}[0-9]\{1,3\}:[0-9]\+\/#access=[a-f0-9]\{64\}$/p' "$log_file" | tail -n 1)"
+    -e 's/^Open this complete HTTPS address from the browser workstation: //p' "$log_file" | tail -n 1)"
+  [[ -n "$SETUP_URL" ]] || SETUP_URL="$url_line"
   ROOT_FINGERPRINT="$(sed -n 's/^Temporary Setup root CA SHA-256 fingerprint: //p' "$log_file" | tail -n 1)"
   ROOT_PEM="$(sed -n 's/^Temporary public Setup root CA certificate file: //p' "$log_file" | tail -n 1)"
 
-  [[ "$SETUP_URL" =~ ^https://[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+/#access=[a-f0-9]{64}$ ]] || {
+  [[ "$SETUP_URL" =~ ^https://[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+:[0-9]+/#access=[a-f0-9]{64}$ ]] || {
     cat "$log_file" >&2
     fail "Setup did not print an IPv4 HTTPS URL with a 256-bit token fragment"
   }
+  
   actual_url_host="${SETUP_URL#https://}"
   actual_url_host="${actual_url_host%%:*}"
   [[ "$actual_url_host" == "$expected_setup_ipv4" ]] || {
