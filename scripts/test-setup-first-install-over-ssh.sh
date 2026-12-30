@@ -276,7 +276,16 @@ issue_controller_certificate() {
   get_expect 200 /api/ssh-identity
   jq -e '.algorithm == "ssh-mldsa44-ed25519" and (.public_key | startswith("ssh-mldsa44-ed25519 ")) and (.fingerprint | startswith("SHA256:"))' "$RESPONSE" >/dev/null ||
     fail "Setup did not expose the expected composite controller public identity"
-  jq -er '.public_key' "$RESPONSE" >"$WORK/controller.pub"
+  CONTROLLER_PUBLIC_KEY="$(jq -er '.public_key' "$RESPONSE")"
+  CONTROLLER_FINGERPRINT="$(jq -er '.fingerprint' "$RESPONSE")"
+  if [[ -z "${FIRST_CONTROLLER_PUBLIC_KEY:-}" ]]; then
+    FIRST_CONTROLLER_PUBLIC_KEY="$CONTROLLER_PUBLIC_KEY"
+    FIRST_CONTROLLER_FINGERPRINT="$CONTROLLER_FINGERPRINT"
+  elif [[ "$CONTROLLER_PUBLIC_KEY" == "$FIRST_CONTROLLER_PUBLIC_KEY" ||
+          "$CONTROLLER_FINGERPRINT" == "$FIRST_CONTROLLER_FINGERPRINT" ]]; then
+    fail "restarted Setup reused its prior process's ephemeral SSH private identity"
+  fi
+  printf '%s\n' "$CONTROLLER_PUBLIC_KEY" >"$WORK/controller.pub"
   "$KEYGEN" -q -s "$WORK/user_ca" \
     -I "euryphos-setup-ci-$SSH_USER" -n "$SSH_USER" -V -1m:+14m -O clear "$WORK/controller.pub"
   [[ -s "$WORK/controller-cert.pub" ]] || fail "User CA did not issue the Setup controller certificate"
@@ -606,6 +615,10 @@ TOKEN="${SETUP_URL##*#access=}"
 curl --silent --show-error --noproxy '*' --tlsv1.3 --tls-max 1.3 --cacert "$CA" \
   --output "$WORK/setup-recovery.html" "$BASE/"
 ! grep -Fq "$TOKEN" "$WORK/setup-recovery.html" || fail "restarted Setup served its session token in the HTML page"
+# The new process intentionally has a different in-memory SSH keypair. Fetch
+# that process's public identity and have the User CA issue a fresh certificate
+# before reconnecting to the same target host and previously approved host key.
+issue_controller_certificate
 api POST /api/connect "$CONNECT"
 [[ "$CODE" == "200" || "$CODE" == "202" ]] || fail "restarted Setup SSH reconnect returned HTTP $CODE, expected verified-connected 200 or first-contact approval 202"
 RECOVERY_PRESENTED_FP="$(jq -er '.target.fingerprint' "$RESPONSE")"
