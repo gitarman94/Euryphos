@@ -1,0 +1,87 @@
+name: Publish Setup alpha candidate
+
+on:
+  workflow_run:
+    workflows: ["Go validation"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download the candidate from this exact successful validation run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -m 0700 -p "$RUNNER_TEMP/euryphos-setup-candidate"
+          gh run download "$SOURCE_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name euryphos-setup-test-candidate \
+            --dir "$RUNNER_TEMP/euryphos-setup-candidate"
+
+      - name: Verify candidate source pin and internal checksums
+        env:
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -Eeuo pipefail
+          bundle="$RUNNER_TEMP/euryphos-setup-candidate"
+          test -s "$bundle/euryphos-setup-linux-amd64"
+          grep -Fxq "Installer source commit pinned by the binary: $SOURCE_SHA" "$bundle/BUILD-INFO.txt"
+          grep -Fxq "Build source commit (Go VCS revision): $SOURCE_SHA" "$bundle/BUILD-INFO.txt"
+          grep -Fq "Status: TEST CANDIDATE ONLY — NOT A SIGNED RELEASE OR PRODUCTION-APPROVED BUILD" "$bundle/BUILD-INFO.txt"
+          (cd "$bundle" && sha256sum --check SHA256SUMS)
+          "$bundle/euryphos-setup-linux-amd64" -h >/dev/null 2>&1
+
+      - name: Package the public download and checksums
+        run: |
+          set -Eeuo pipefail
+          bundle="$RUNNER_TEMP/euryphos-setup-candidate"
+          (
+            cd "$bundle"
+            zip -q -r "$RUNNER_TEMP/euryphos-setup-test-candidate.zip" .
+          )
+          (
+            cd "$RUNNER_TEMP"
+            sha256sum euryphos-setup-test-candidate.zip > euryphos-setup-test-candidate-SHA256SUMS.txt
+            sha256sum euryphos-setup-candidate/euryphos-setup-linux-amd64 | \
+              awk '{ print $1 "  euryphos-setup-linux-amd64" }' >> euryphos-setup-test-candidate-SHA256SUMS.txt
+          )
+
+      - name: Publish immutable, public alpha prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -Eeuo pipefail
+          short_sha="${SOURCE_SHA:0:12}"
+          tag="setup-alpha-${short_sha}"
+          notes="$(cat <<EOF
+          Disposable Debian 13 Setup test candidate.
+
+          Source commit: ${SOURCE_SHA}
+          Validation run: ${{ github.event.workflow_run.html_url }}
+
+          This is an unsigned alpha test candidate, not a production release.
+          Full-system Debian 13 VM/bare-metal qualification remains outstanding.
+          EOF
+          )"
+          gh release create "$tag" \
+            "$RUNNER_TEMP/euryphos-setup-test-candidate.zip#euryphos-setup-test-candidate.zip" \
+            "$RUNNER_TEMP/euryphos-setup-test-candidate-SHA256SUMS.txt#SHA256SUMS.txt" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_SHA" \
+            --title "Euryphos Setup alpha candidate (${short_sha})" \
+            --notes "$notes" \
+            --prerelease
