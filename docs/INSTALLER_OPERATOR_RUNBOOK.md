@@ -29,7 +29,7 @@ The first real-host test is **one full Debian 13 systemd VM or bare-metal Server
 
 There are two different programs involved:
 
-- **Workstation Setup:** `cmd/euryphos-setup`, a temporary HTTPS browser UI that runs on the administrator's workstation or a remote Linux VM. It connects to the target Linux server over SSH. By default the UI is loopback-only; remote browser access is an explicit, token-authenticated mode described below. It is not installed as a permanent service.
+- **Setup controller:** `cmd/euryphos-setup` runs on an infrastructure host or VM and serves a temporary HTTPS configuration UI. The administrator's workstation runs only the browser. The Setup controller originates SSH connections to infrastructure targets. By default the UI is loopback-only; remote browser access is an explicit, token-authenticated mode described below. Setup is not installed as a permanent service.
 - **Target installer:** `scripts/install.sh`, which Setup transfers to the target over the verified SSH session. Setup pins the Server source commit and the exact installer-script SHA-256 in the reviewed plan. The target source-builds the Server.
 
 This is a development/qualification source-build workflow, not a signed downloadable release.
@@ -80,13 +80,13 @@ Starting resource baseline: 2 vCPU, 2 GiB RAM, 10 GB total disk and 5 GB free. M
 
 Prepare the following before Setup:
 
-- The target is reachable from the workstation over SSH.
+- The target SSH endpoint is reachable from the infrastructure controller host. The administrator's browser workstation does not need target SSH network access.
 - The target can reach the Debian package mirrors, GitHub over HTTPS/TCP 443, and the configured Go module proxy/checksum services over HTTPS. With the default Go settings these are `proxy.golang.org` and `sum.golang.org`; allow the corresponding endpoints through your outbound policy. The source installer uses the Go package from the distribution only as a bootstrap (Go 1.23 or later), then selects the exact toolchain declared by the pinned Server `go.mod` (Go 1.27.5 on this PR branch) using `GOTOOLCHAIN=auto`. Go's normal module checksum verification must remain enabled: do not set `GOSUMDB=off` or force `GOTOOLCHAIN=local`.
 - The operator has root access or a non-root account with non-interactive `sudo -n` privileges. Setup does not retain an interactive sudo prompt for remote commands.
 - Choose one local IPv4 address for the single-node host. A second local IPv4 is optional and is needed only when Master HTTPS and NATS WSS must both bind TCP 443 on the same host.
 - Preferred simple layout for one NIC/one IPv4: NATS WSS on `<server-ip>:443` and Master HTTPS on the same `<server-ip>` using a different port such as `8443`. If Master HTTPS must also use TCP 443, assign a second local IPv4 (which may be an IP alias on the same NIC) and bind each process to its own IP. The two processes cannot share one local IP:443.
 - Create one DNS A record for the NATS ingress FQDN, resolving exclusively to the selected Agent-ingress IPv4. For this initial run, do not publish extra A/AAAA records that point elsewhere. Create/confirm the Master HTTPS DNS name separately.
-- Allow inbound TCP 443 to the target's NATS ingress IP and inbound SSH from the administrator workstation. Allow the test Agent host outbound TCP 443 to the NATS ingress. Do not expose native NATS TCP 4222 or other internal listeners publicly.
+- Allow inbound TCP 443 to the target's NATS ingress IP and inbound SSH from the Setup infrastructure controller. Allow the test Agent host outbound TCP 443 to the NATS ingress. Do not expose native NATS TCP 4222 or other internal listeners publicly.
 
 Example address plan (replace every documentation address/name):
 
@@ -101,7 +101,7 @@ The example IPs above are documentation-only and must not be copied literally.
 
 ## 3. SSH prerequisites — target server only
 
-Setup's SSH client is used only for administrator workstation → Server infrastructure installation/maintenance. **Agents never use SSH and receive no SSH keys, credentials or trust material.**
+Setup's SSH client runs on the infrastructure controller and is used only for controller → target-server installation/maintenance. The administrator's browser workstation is never an SSH endpoint. **Agents never use SSH and receive no SSH keys, credentials or trust material.**
 
 The current Setup branch requires:
 
