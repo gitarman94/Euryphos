@@ -231,6 +231,9 @@ func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
 			certificate.SignatureKey.Type() != ssh.KeyAlgoMLDSA44Ed25519 {
 			return nil, nil, fmt.Errorf("SSH user certificates require %s subject and CA signatures", ssh.KeyAlgoMLDSA44Ed25519)
 		}
+		if certificate.ValidBefore == ssh.CertTimeInfinity {
+			return nil, nil, errors.New("SSH user certificate must have a finite expiration time")
+		}
 
 		caKey, _, _, caRest, err := ssh.ParseAuthorizedKey([]byte(req.UserCAKey))
 		if err != nil || len(bytes.TrimSpace(caRest)) != 0 || caKey.Type() != ssh.KeyAlgoMLDSA44Ed25519 {
