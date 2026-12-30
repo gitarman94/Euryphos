@@ -22,6 +22,16 @@ func TestRemoteSetupStartupInstructionsPrintCopyableRootPEM(t *testing.T) {
 	)
 
 	text := output.String()
+	for _, line := range []string{
+		"Open this complete HTTPS address from the browser workstation:",
+		"Temporary Setup root CA SHA-256 fingerprint:",
+		"Temporary public Setup root CA certificate file:",
+		"Remote listener: 192.0.2.10:443 only.",
+	} {
+		if !strings.Contains(text, "\\n"+line) {
+			t.Fatalf("remote Setup label is not on its own terminal line (%q): %s", line, text)
+		}
+	}
 	for _, expected := range []string{
 		"Open this complete HTTPS address from the browser workstation:",
 		"Temporary Setup root CA SHA-256 fingerprint:",
@@ -30,7 +40,7 @@ func TestRemoteSetupStartupInstructionsPrintCopyableRootPEM(t *testing.T) {
 		"Copy the PEM block below into a local file on the browser workstation.",
 		"SSH/file transfer is not required.",
 		"Never bypass browser certificate warnings.",
-		"the access token remains in the URL fragment",
+		"its access token remains in the URL fragment",
 	} {
 		if !strings.Contains(text, expected) {
 			t.Fatalf("remote Setup output is missing %q: %s", expected, text)
