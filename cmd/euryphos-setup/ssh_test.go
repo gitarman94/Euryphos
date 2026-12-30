@@ -503,9 +503,11 @@ func TestOpenSSH10PQCInterop(t *testing.T) {
 	}
 	username := os.Getenv("EURY_OPENSSH_PQC_USER")
 	privateKeyPath := os.Getenv("EURY_OPENSSH_PQC_PRIVATE_KEY")
+	certificatePath := os.Getenv("EURY_OPENSSH_PQC_USER_CERT")
+	userCAPath := os.Getenv("EURY_OPENSSH_PQC_USER_CA")
 	knownHostsPath := os.Getenv("EURY_OPENSSH_PQC_KNOWN_HOSTS")
-	if username == "" || privateKeyPath == "" || knownHostsPath == "" {
-		t.Fatal("OpenSSH interoperability fixture is incomplete")
+	if username == "" || privateKeyPath == "" || certificatePath == "" || userCAPath == "" || knownHostsPath == "" {
+		t.Fatal("OpenSSH certificate interoperability fixture is incomplete")
 	}
 
 	keyBytes, err := os.ReadFile(privateKeyPath)
@@ -520,6 +522,26 @@ func TestOpenSSH10PQCInterop(t *testing.T) {
 	if got := signer.PublicKey().Type(); got != ssh.KeyAlgoMLDSA44Ed25519 {
 		t.Fatalf("OpenSSH user key type = %q, want %q", got, ssh.KeyAlgoMLDSA44Ed25519)
 	}
+	certificateBytes, err := os.ReadFile(certificatePath)
+	if err != nil {
+		t.Fatalf("read signed OpenSSH composite user certificate: %v", err)
+	}
+	userCABytes, err := os.ReadFile(userCAPath)
+	if err != nil {
+		t.Fatalf("read trusted SSH User CA public key: %v", err)
+	}
+	auth, authCloser, err := buildAuthMethods(connectRequest{
+		AuthMethod: "ssh_certificate",
+		Username: username,
+		UserCertificate: string(certificateBytes),
+		UserCAKey: string(userCABytes),
+	}, signer)
+	if authCloser != nil {
+		defer authCloser.Close()
+	}
+	if err != nil {
+		t.Fatalf("validate Setup controller's short-lived composite SSH user certificate: %v", err)
+	}
 
 	hostKeyCallback, err := knownhosts.New(knownHostsPath)
 	if err != nil {
@@ -527,12 +549,12 @@ func TestOpenSSH10PQCInterop(t *testing.T) {
 	}
 	client, negotiated, err := dialSSH(address, &ssh.ClientConfig{
 		User: username,
-		Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		Auth: auth,
 		HostKeyCallback: hostKeyCallback,
 		Timeout: 15 * time.Second,
 	})
 	if err != nil {
-		t.Fatalf("connect to OpenSSH 10.6+ with hybrid KEX and composite signatures: %v", err)
+		t.Fatalf("connect to OpenSSH 10.6+ with hybrid KEX and a composite SSH user certificate: %v", err)
 	}
 	defer client.Close()
 
@@ -558,7 +580,7 @@ func TestOpenSSH10PQCInterop(t *testing.T) {
 	if err := session.Run("true"); err != nil {
 		t.Fatalf("run authenticated OpenSSH command: %v", err)
 	}
-	t.Logf("OpenSSH accepted public-key authentication: signature_algorithm=%s; authenticated command=true", signer.PublicKey().Type())
+	t.Logf("OpenSSH accepted Setup's short-lived composite SSH user certificate: signature_algorithm=%s; authenticated command=true", signer.PublicKey().Type())
 }
 
 func writeSSHPrivateKeyFixture(t *testing.T, key any) string {
