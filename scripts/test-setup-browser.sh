@@ -75,11 +75,11 @@ read_setup_identity() {
   local url_line=""
   for attempt in $(seq 1 100); do
     url_line="$(grep -Eo 'https://([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]+/#access=[a-f0-9]{64}' "$log_file" | tail -n 1 || true)"
-    if { grep -Fq "Open this address in the browser on this computer:" "$log_file" ||
-         grep -Fq "Open this complete HTTPS address from the browser workstation:" "$log_file" ||
-         [[ -n "$url_line" ]]; } &&
-       grep -Fq "Temporary Setup root CA SHA-256 fingerprint:" "$log_file" &&
-       grep -Fq "Temporary public Setup root CA certificate file:" "$log_file"; then
+    if [[ -n "$url_line" ]] &&
+       { grep -Fq "Temporary Setup root CA SHA-256 fingerprint:" "$log_file" ||
+         grep -Fq "Expected SHA-256 fingerprint (DER):" "$log_file"; } &&
+       { grep -Fq "Temporary public Setup root CA certificate file:" "$log_file" ||
+         [[ -n "$(find "$tmp_root" -maxdepth 1 -type f -name 'euryphos-setup-https-*.pem' -print -quit)" ]]; }; then
       break
     fi
     if [[ -n "$setup_pid" ]] && ! kill -0 "$setup_pid" 2>/dev/null; then
@@ -92,8 +92,10 @@ read_setup_identity() {
   SETUP_URL="$(sed -n -e 's/^Open this address in the browser on this computer: //p' \
     -e 's/^Open this complete HTTPS address from the browser workstation: //p' "$log_file" | tail -n 1)"
   [[ -n "$SETUP_URL" ]] || SETUP_URL="$url_line"
-  ROOT_FINGERPRINT="$(sed -n 's/^Temporary Setup root CA SHA-256 fingerprint: //p' "$log_file" | tail -n 1)"
+  ROOT_FINGERPRINT="$(sed -n -e 's/^Temporary Setup root CA SHA-256 fingerprint: //p' \
+    -e 's/^[[:space:]]*Expected SHA-256 fingerprint (DER): //p' "$log_file" | tail -n 1)"
   ROOT_PEM="$(sed -n 's/^Temporary public Setup root CA certificate file: //p' "$log_file" | tail -n 1)"
+  [[ -n "$ROOT_PEM" ]] || ROOT_PEM="$(find "$tmp_root" -maxdepth 1 -type f -name 'euryphos-setup-https-*.pem' -print -quit)"
 
   [[ "$SETUP_URL" =~ ^https://[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+/#access=[a-f0-9]{64}$ ]] || {
     cat "$log_file" >&2
