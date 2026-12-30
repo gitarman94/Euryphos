@@ -534,10 +534,10 @@ Do not turn an unresolved row into a default without owner approval.
 
 - Current selectable Server profile is one host: Master + local SQLite + mandatory NATS. Unsupported separated roles, multi-NATS, multi-Master, clustering and HA stay disabled in Setup.
 - Agent management is outbound per-device NATS WSS/TLS on TCP 443. No Agent HTTPS enrollment/management fallback. Agents never use SSH.
-- SSH is only workstation Setup → Server infrastructure installation/maintenance. Require hybrid ML-KEM/X25519 KEX and composite ML-DSA/Ed25519 host/user signatures; reject classical-only fallback.
+- SSH is only infrastructure Setup controller → target-server installation/maintenance. The browser workstation is never an SSH endpoint. Require hybrid ML-KEM/X25519 KEX and composite ML-DSA/Ed25519 host signatures plus short-lived User CA-signed controller certificates; reject classical-only fallback.
 - Require TLS 1.3 with approved standardized hybrid key establishment on every Euryphos TLS leg, including private/inter-server links. No downgrade, silent fallback or unapproved termination.
 - TCP4 preferred. NATS WSS uses dedicated ingress IPv4/TCP 443. Master and NATS share TCP 443 only on distinct local IPs; one-NIC layouts use distinct IP aliases or a distinct Master port.
-- Private keys stay on destination hosts. Never copy private keys between workstations/server nodes.
+- Each target retains its own unique host private key; never copy host private keys between servers. Setup's client private key is ephemeral and remains in controller process memory only. Keep User CA and Host CA signing keys offline or in dedicated signing services; distribute public trust anchors only.
 - No live CA/device/NKEY/JWT/XKey identity migration without reviewed interoperability and rollback.
 - Agent Linux service identity is root; Windows is SYSTEM. Agent operational data is encrypted locally; encryption does not protect against a privileged local administrator.
 - Do not execute Policy definitions until policy semantics and execution security are approved.
