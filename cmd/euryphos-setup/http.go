@@ -1483,6 +1483,8 @@ func (a *setupApp) close() {
 	a.pending = nil
 	a.pendingKey = nil
 	a.pendingKeyHost = ""
+	// Drop the ephemeral SSH private identity when this Setup session exits.
+	a.sshUserSigner = nil
 }
 
 // writeSetup writes a JSON response from the Setup interface.
