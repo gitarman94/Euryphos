@@ -176,6 +176,7 @@ func printSetupStartupInstructions(output io.Writer, setupURL, fingerprint, cert
 func newSetupMux(app *setupApp) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", app.page)
+	mux.HandleFunc("GET /api/ssh-identity", app.requireLocalToken(app.sshIdentity))
 	mux.HandleFunc("POST /api/connect", app.requireLocalToken(app.connect))
 	mux.HandleFunc("POST /api/pki/create-master-csr", app.requireLocalToken(app.createMasterPKICSR))
 	mux.HandleFunc("POST /api/pki/import-master-certificate", app.requireLocalToken(app.importMasterPKICertificate))
