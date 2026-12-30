@@ -574,7 +574,7 @@ func writeSSHPrivateKeyFixture(t *testing.T, key any) string {
 	return path
 }
 
-func makeSSHUserCertificateFixture(t *testing.T, principal string, validBefore uint64, extensions ...map[string]string) (ssh.Signer, string, string) {
+func makeSSHUserCertificateFixture(t *testing.T, principal string, validBefore uint64, permissionOverrides ...ssh.Permissions) (ssh.Signer, string, string) {
 	t.Helper()
 	privateKey, err := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
 	if err != nil {
@@ -593,8 +593,8 @@ func makeSSHUserCertificateFixture(t *testing.T, principal string, validBefore u
 		t.Fatalf("create composite SSH user CA signer: %v", err)
 	}
 	permissions := ssh.Permissions{}
-	if len(extensions) > 0 {
-		permissions.Extensions = extensions[0]
+	if len(permissionOverrides) > 0 {
+		permissions = permissionOverrides[0]
 	}
 	certificate := &ssh.Certificate{
 		Key: userSigner.PublicKey(),
@@ -749,7 +749,7 @@ func TestBuildAuthMethodsRejectsCertificateLongerThan15Minutes(t *testing.T) {
 
 func TestBuildAuthMethodsRejectsCertificateWithExtensionPermissions(t *testing.T) {
 	controllerSigner, certificate, caKey := makeSSHUserCertificateFixture(t, "root",
-		uint64(time.Now().Add(10*time.Minute).Unix()), map[string]string{"permit-port-forwarding": ""})
+		uint64(time.Now().Add(10*time.Minute).Unix()), ssh.Permissions{Extensions: map[string]string{"permit-port-forwarding": ""}})
 	_, _, err := buildAuthMethods(connectRequest{
 		AuthMethod: "ssh_certificate",
 		Username: "root",
@@ -758,6 +758,20 @@ func TestBuildAuthMethodsRejectsCertificateWithExtensionPermissions(t *testing.T
 	}, controllerSigner)
 	if err == nil || !strings.Contains(err.Error(), "must not grant forwarding") {
 		t.Fatalf("SSH user certificate with extension permissions was not rejected: %v", err)
+	}
+}
+
+func TestBuildAuthMethodsRejectsCriticalOptionOverrides(t *testing.T) {
+	controllerSigner, certificate, caKey := makeSSHUserCertificateFixture(t, "root",
+		uint64(time.Now().Add(10*time.Minute).Unix()), ssh.Permissions{CriticalOptions: map[string]string{"force-command": "sh"}})
+	_, _, err := buildAuthMethods(connectRequest{
+		AuthMethod: "ssh_certificate",
+		Username: "root",
+		UserCertificate: certificate,
+		UserCAKey: caKey,
+	}, controllerSigner)
+	if err == nil || !strings.Contains(err.Error(), "critical-option overrides") {
+		t.Fatalf("SSH user certificate with critical-option overrides was not rejected: %v", err)
 	}
 }
 
