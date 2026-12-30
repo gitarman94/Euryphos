@@ -15,51 +15,49 @@
 
 ---
 
-## 0. First installer and Server product test — P0-A alpha
+## 0. Browser and infrastructure trust bootstrap — P0 blocker #210
 
-**Next action:** Use the current replacement Setup alpha on the infrastructure controller. Complete the owner-workstation browser trust/restart check (W1), then perform the first real single-node installation on a disposable full Debian 13/systemd VM or bare-metal host with Master + local SQLite + mandatory co-located NATS under issue #22. Follow [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md) and [INSTALLER_OPERATOR_RUNBOOK.md](INSTALLER_OPERATOR_RUNBOOK.md).
+**Next action:** Complete Server [#210](https://github.com/gitarman94/Euryphos/issues/210) before any owner remote Setup or Debian host installation. The published alpha source pin `07ec85d07645300012ea868a1ae81b2669b07110` creates a self-signed Setup HTTPS root and tells the operator to install it in the browser workstation. It also requires the target SSH User CA to be preinstalled. Both violate the approved controller-managed trust model. The current release is retained for provenance only; do not use it for remote Setup or owner host qualification.
 
-**Current public candidate:** [Direct public download](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate.zip); [public prerelease](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-07ec85d07645); [SHA-256 manifest](https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-07ec85d07645/euryphos-setup-test-candidate-SHA256SUMS.txt). Source pin `07ec85d07645300012ea868a1ae81b2669b07110`. Public ZIP SHA-256 `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2` (25,266,866 bytes); Linux amd64 executable SHA-256 `a8f45b714d413071aab062ad5448856dfc3f0d9da76f27db647da47e9b9020c8`. This is an unsigned disposable alpha candidate, not a signed or production-approved release.
+**Required implementation:** Preserve the unique Setup URL and high-entropy fragment session token, but serve the UI over HTTPS with an identity already trusted by ordinary supported browsers for the exact URL host. The browser workstation must not import or store any Euryphos CA certificate or other infrastructure trust material. A URL bearer token authorizes a session but does not authenticate the TLS server; do not replace the root import with HTTP or a certificate-warning bypass. If the controller cannot provide browser-trusted HTTPS, Setup fails closed.
 
-**Validation evidence:** Exact-source [Go validation #52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) passed all 41 validation steps, including tests/vet, package/release contracts, browser ML-DSA trust, hybrid/composite OpenSSH, supply chain and Debian 13/systemd first-install, real Setup-over-SSH and injected SSH-loss/read-only recovery. Paired [NATS/Agent lifecycle #52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574) passed. Retained artifacts: [candidate](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277682654), [first install](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18276788196), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277827938), and [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277147575). These are hosted CI/container results; they do not replace owner workstation or full-system host acceptance.
+Setup separately provisions infrastructure trust from the infrastructure controller over hybrid/composite SSH. For one physical host, install only the public trust material needed locally; do not create unnecessary inter-node trust. For multi-host layouts, distribute only the appropriate public service/SSH CA anchors to each node that must authenticate peer nodes/services. Every node retains its own unique private service and SSH host keys. Keep the deployment service-identity CA, SSH User CA and SSH Host CA distinct; never distribute CA private keys. A bounded initial bootstrap may install public trust, validate sshd configuration, preserve recovery access, prove certificate-based reconnect, then remove bootstrap access. Agents remain SSH-free.
 
-**Missing:** Owner-workstation trust/restart evidence and full-system Debian 13/systemd/SELinux-Enforcing host installation, service activation/readiness, failure rollback, actual reboot and recovery. External Agent WSS reachability remains downstream of #22.
+**Validation:** Test a fresh browser profile with no trust-store changes; browser-trusted HTTPS, TLS 1.3/hybrid policy, URL token lifecycle and Host/origin controls; no root PEM output or workstation file/trust-store changes; controller-originated trust provisioning on one node and on multiple nodes; correct public CA placement, unique node private keys, certificate reconnect, rollback, restart and SSH-loss recovery. Update browser CI to assert the intended workflow rather than importing a generated root.
 
-**Dependencies/owner:** Owner workstation and a disposable full-system Debian 13 VM/bare-metal host with snapshot and console recovery. Do not use production or a host with an existing/partial Euryphos footprint.
+**Dependencies/owner:** Server #210, deployment architecture issue [#171](https://github.com/gitarman94/Euryphos/issues/171), controller and disposable target(s), ordinary supported browser. Do not require the administrator workstation to run SSH, copy files, store keys or administer certificates.
 
-**Acceptance:** Record exact release/source/checksums and complete the owner alpha matrix on Server #22. Container CI does not close #22.
+**Acceptance:** #210 implementation and security review complete; exact-source CI passes; replacement public alpha candidate and checksums published; README, alpha plan, runbook, crypto profile and handoff all match the tested behavior. Only then resume the owner Debian 13 host gate #22.
 
-**Next:** Fix blockers found in the first real installation. After #22 passes, proceed to one then five separate Agents under #53.
+**Next:** Full-system Server qualification #22 after #210 is accepted.
 
----
-
-# 1. P0-A — Run and qualify the installer/product alpha
+# 1. P0-A — Run and qualify the installer/product alpha# 1. P0-A — Run and qualify the installer/product alpha
 
 The required sequence is owner workstation trust/restart (W1) → full Debian 13/systemd/SELinux-Enforcing Server #22 → one, then five separate Linux Agents #53 → independent source review → production runbook approval. The superseded candidate's provenance is recorded in Task 0; its binary must not be used for the controller-originated SSH certificate flow. Do not put Agent license findings or independent reviews ahead of W1/#22; those gate an accepted Agent package, candidate-source integration and later production use. Do not start #53 before complete #22 acceptance. Direct WSS implementation is integrated; this queue requests actual installer/product qualification, not another broker. Follow [ALPHA_TEST_PLAN.md](ALPHA_TEST_PLAN.md).
 
-## 1.1 Owner-workstation Setup trust and restart/reconnect
+## 1.1 Browser-only Setup HTTPS and controller-managed node trust — issue #210
 
-**Next action:** Run the trust lifecycle on the actual owner Linux amd64 workstation/browser using the current Task 0 candidate, source-pinned to `07ec85d07645300012ea868a1ae81b2669b07110`. For remote mode, copy the root PEM block from the infrastructure controller terminal into a workstation-local file; this trust bootstrap does not require SSH/scp or remote file transfer.
+**Next action:** Implement and validate Server [#210](https://github.com/gitarman94/Euryphos/issues/210). The unique Setup URL remains the browser access mechanism; no Euryphos CA certificate, PEM file, SSH key, SSH agent or infrastructure trust material is installed or stored on the administrator workstation.
 
-**Missing:** No owner-workstation record exists. Headless Chromium CI does not prove the real browser/OS trust manager, local PEM cleanup, SSH agent or restart behavior.
+**Current blocker:** The published alpha at source pin `07ec85d07645300012ea868a1ae81b2669b07110` generates an ad-hoc ML-DSA root for the Setup page and requires a workstation trust-store import. Its Setup browser CI tests that rejected workflow. Its SSH path also requires the User CA public key preinstalled on the target. Do not use this candidate remotely and do not claim W1 complete.
 
-**Validation:** Verify default listener remains loopback-only; test `--remote` auto-selection with one active IPv4 and numbered interface selection when multiple addresses exist, confirming selection completes before listener startup, and direct `--ipv4` selection without interactive input/output; verify only the selected IPv4 is bound and present in the TLS SAN; test Host/origin checks, 256-bit URL-fragment token authentication, token absence from served HTML/HTTP referrer, TLS 1.3 hybrid/ML-DSA, terminal PEM copy/paste, exact temporary-root fingerprint/import/removal and VM/workstation PEM cleanup on normal/forced exit. Connect to disposable Debian 13 using approved hybrid/composite SSH and exact host fingerprint; interrupt/restart Setup in initial-CRL journal flow; verify fresh proof rotation, no bearer persistence, same-host/account/fingerprint reconnect, correct reconciliation and no blind install replay.
+**Required behavior:** Setup presents the unique URL over HTTPS using a certificate already trusted by the browser for the exact URL host; the URL token is authorization, not TLS server authentication. Keep TLS 1.3 and the approved hybrid key-establishment policy. Do not downgrade to HTTP or recommend warning bypasses. If the controller cannot provide browser-trusted HTTPS, fail closed. Separately, Setup uses controller-originated hybrid/composite SSH to bootstrap the public SSH User CA and other required service trust on infrastructure nodes. On a single node, provision only local trust necessary for that profile. For multiple nodes, distribute public trust anchors to each node needing peer authentication, while each node retains unique private keys. Distinguish deployment service CA, SSH User CA and SSH Host CA. Validate staged config before reload; preserve recovery access; verify certificate reconnect; remove bounded bootstrap credentials; rollback safely.
 
-**Dependencies/owner:** Merged PRs #192 and #207 and the exact-source remote-enabled Setup candidate; actual owner workstation/browser; disposable target for the restart/reconnect portion. Independent review and production runbook approval are not alpha prerequisites.
+**Validation:** Fresh browser profile with no Euryphos trust changes; token lifecycle/Host/origin/cross-site controls; browser-trusted TLS identity; no workstation PEM or trust-store mutation; single-node and multi-node public CA placement; negative identity tests; certificate-only reconnect; restart, SSH-loss, interrupted-bootstrap rollback and audit/redaction. Keep Agents out of SSH trust.
 
-**Acceptance evidence:** Redacted OS/browser versions, Setup binary/source SHA, fingerprints, trust import/removal, restart/reconnect logs and pass/fail record on owning issue.
+**Dependencies/owner:** Server #210 and #171; disposable controller/target host(s) and supported browser. No admin workstation filesystem or SSH setup is a dependency.
+
+**Acceptance evidence:** Exact-source workflow, source tests, public alpha with verified provenance, updated operator docs and node trust topology records. This is the only W1 acceptance path; it replaces the former workstation-root import/restart task.
 
 **Next:** Full-system Server qualification #22.
 
-**Relevant locations:** Server #22, `cmd/euryphos-setup/{main,ssh,initial_install_recovery}.go`, initial-CRL audit journal/workflow, runbook §4/owner-workstation acceptance and alpha rows W1/W2.
+## 1.2 Full-system Server qualification — issue #22## 1.2 Full-system Server qualification — issue #22
 
-## 1.2 Full-system Server qualification — issue #22
-
-**Next action:** Immediately after W1, execute the approved server-only runbook using the Task 0 source-pinned candidate on one disposable **full Debian 13 systemd VM or bare-metal host** with SELinux Enforcing. This is the first owner test target: Master + local SQLite + mandatory co-located NATS, without a separate Agent. Containers, Proxmox LXC and isolated systemd fixtures are not substitutes.
+**Next action:** Immediately after #210 acceptance and publication of the corrected source-pinned candidate, execute the approved server-only runbook using the Task 0 source-pinned candidate on one disposable **full Debian 13 systemd VM or bare-metal host** with SELinux Enforcing. This is the first owner test target: Master + local SQLite + mandatory co-located NATS, without a separate Agent. Containers, Proxmox LXC and isolated systemd fixtures are not substitutes.
 
 **Missing:** No full-system target evidence for installed service accounts/permissions, SELinux labels/AVCs, real listener/network behavior, persistent state across reboot and full transaction recovery.
 
-**Dependencies/owner:** Owner-workstation alpha acceptance in Task 1.1; current owner-authorized runbook; disposable VM/bare metal with snapshot/console recovery and package/GitHub access. Independent review and production runbook approval remain release/production gates, not prerequisites to this alpha. Host executor must inspect SELinux, systemd, firewall, DNS and filesystem state.
+**Dependencies/owner:** Browser/node trust correction accepted under #210 (Task 1.1); current owner-authorized runbook; disposable VM/bare metal with snapshot/console recovery and package/GitHub access. Independent review and production runbook approval remain release/production gates, not prerequisites to this alpha. Host executor must inspect SELinux, systemd, firewall, DNS and filesystem state.
 
 **Relevant locations:** Server #22, `scripts/install.sh`, `cmd/euryphos-setup`, `cmd/euryphos-pki`, `deploy`, runbook §§5–6.7 and alpha rows S1–S3.
 
