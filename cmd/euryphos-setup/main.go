@@ -118,11 +118,11 @@ func run() error {
 
 func printSetupStartupInstructions(output io.Writer, setupURL, fingerprint, certificateFile, host string, port int, remote bool, rootPEM []byte) {
 	fmt.Fprintln(output, "Euryphos Setup is running.")
-	fmt.Fprintf(output, "Open this complete HTTPS address from the browser workstation: %s\\n", setupURL)
-	fmt.Fprintf(output, "Temporary Setup root CA SHA-256 fingerprint: %s\\n", fingerprint)
-	fmt.Fprintf(output, "Temporary public Setup root CA certificate file: %s\\n", certificateFile)
+	fmt.Fprintf(output, "Open this complete HTTPS address from the browser workstation: %s\n", setupURL)
+	fmt.Fprintf(output, "Temporary Setup root CA SHA-256 fingerprint: %s\n", fingerprint)
+	fmt.Fprintf(output, "Temporary public Setup root CA certificate file: %s\n", certificateFile)
 	if remote {
-		fmt.Fprintf(output, "Remote listener: %s:%d only. Restrict this TCP port to the administrator workstation's source IP.\\n", host, port)
+		fmt.Fprintf(output, "Remote listener: %s:%d only. Restrict this TCP port to the administrator workstation's source IP.\n", host, port)
 		fmt.Fprintln(output, "Copy the PEM block below into a local file on the browser workstation. Verify its DER SHA-256 fingerprint before importing only this root CA for TLS server authentication. SSH/file transfer is not required.")
 		fmt.Fprintln(output, "Never bypass browser certificate warnings. Remove this temporary CA trust when Setup exits.")
 		fmt.Fprintln(output, "Public root CA PEM:")
