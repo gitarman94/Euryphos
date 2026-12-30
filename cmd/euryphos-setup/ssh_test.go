@@ -420,7 +420,7 @@ func TestDialSSHRequiresHybridKEXAndCompositeSignatures(t *testing.T) {
 
 	state := targetState{}
 	applySSHNegotiatedAlgorithms(&state, negotiated)
-	applySSHUserAuthentication(&state, "private_key")
+	applySSHUserAuthentication(&state, "ssh_certificate")
 	if state.SSHKeyExchange != ssh.KeyExchangeMLKEM768X25519 ||
 		state.SSHHostKeyAlgorithm != ssh.KeyAlgoMLDSA44Ed25519 ||
 		state.SSHUserAuthAlgorithm != ssh.KeyAlgoMLDSA44Ed25519 ||
