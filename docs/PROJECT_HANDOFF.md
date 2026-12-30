@@ -4,8 +4,6 @@
 **Server product-code baseline:** `07ec85d07645300012ea868a1ae81b2669b07110`  
 **Reviewed Agent product-code baseline:** `a5498e440870d3c3e855d3ec470e47c92f06dc66`
 
-
-
 ## P0 blocker — browser-only Setup access and controller-managed node trust (#210)
 
 Server issue [#210](https://github.com/gitarman94/Euryphos/issues/210) is now the first deployment blocker. The currently published Setup alpha (source `07ec85d07645300012ea868a1ae81b2669b07110`) generates a self-signed temporary HTTPS root and instructs the operator to import it into the browser workstation. This is rejected: the workstation is configuration-only and must not receive Euryphos certificates, keys or trust material. The existing alpha also assumes that the target already has the SSH User CA public key installed. Do not use this candidate for remote owner testing or claim the browser trust path is accepted.
@@ -54,7 +52,7 @@ Do not repeat the previous terminal-PEM, workstation trust-store import/removal 
 - Release ZIP SHA-256: `47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4`; Linux amd64 executable SHA-256: `0b656d8bb7b2ca52fac75cd2bd1ecb0aee9684e67f59a62c9d03490c387c2f0f`. ZIP size 25,387,994 bytes.
 - Debian 13 CI evidence: [systemd installer #18254262993](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18254262993), [Setup-over-SSH #18255745115](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18255745115), and [SSH-loss recovery #18253478965](https://github.com/gitarman94/Euryphos/actions/runs/52783804632/artifacts/18253478965). These are hosted container/CI results, not full-system VM qualification.
 - This is an unsigned tagged prerelease for disposable alpha testing, not a production release. Full-system Debian 13 VM/bare-metal qualification, owner-workstation trust/restart and real external Agent reachability remain outstanding.
-- The candidate includes the remote Setup terminal PEM copy/paste trust bootstrap. Use `--remote` or `--ipv4 VM_IP`, restrict the Setup port to the browser workstation's source IP, compare the printed PEM's DER SHA-256 fingerprint, and import only that root for TLS server authentication. Certificate trust bootstrap does not need SSH/scp; Setup-to-target administration uses SSH from the infrastructure controller. The admin workstation does not initiate SSH.
+- Historical implementation note only: this superseded release used terminal PEM copy/paste and workstation trust-store import. Those steps are rejected by #210 and must not be followed. Keep this section only as provenance for the retired candidate.
 
 ## Delivery order
 
