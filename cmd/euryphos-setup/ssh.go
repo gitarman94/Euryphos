@@ -247,6 +247,13 @@ func buildAuthMethods(req connectRequest, controllerSigner ssh.Signer) ([]ssh.Au
 		if certificate.ValidBefore == ssh.CertTimeInfinity {
 			return nil, nil, errors.New("SSH user certificate must have a finite expiration time")
 		}
+		if certificate.ValidBefore < certificate.ValidAfter ||
+			certificate.ValidBefore-certificate.ValidAfter > uint64((15*time.Minute)/time.Second) {
+			return nil, nil, errors.New("SSH user certificate validity must not exceed 15 minutes")
+		}
+		if len(certificate.Permissions.Extensions) != 0 {
+			return nil, nil, errors.New("SSH user certificate must not grant forwarding, PTY or other extension permissions")
+		}
 		caKey, _, _, caRest, err := ssh.ParseAuthorizedKey([]byte(req.UserCAKey))
 		if err != nil || len(bytes.TrimSpace(caRest)) != 0 || caKey.Type() != ssh.KeyAlgoMLDSA44Ed25519 {
 			return nil, nil, fmt.Errorf("the trusted SSH user CA must be one %s public key", ssh.KeyAlgoMLDSA44Ed25519)
