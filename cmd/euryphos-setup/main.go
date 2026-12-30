@@ -117,24 +117,58 @@ func run() error {
 }
 
 func printSetupStartupInstructions(output io.Writer, setupURL, fingerprint, certificateFile, host string, port int, remote bool, rootPEM []byte) {
+	if remote {
+		fmt.Fprintln(output, "============================================================")
+		fmt.Fprintln(output, "EURYPHOS SETUP — REMOTE BROWSER SESSION")
+		fmt.Fprintln(output, "========================================================")
+		fmt.Fprintln(output)
+		fmt.Fprintln(output, "1. OPEN SETUP ON YOUR BROWSER WORKSTATION")
+		fmt.Fprintln(output, "   Copy this entire URL into the browser. Keep it private;")
+		fmt.Fprintln(output, "   the access token in it grants control of this Setup session:")
+		fmt.Fprintf(output, "   %s\n", setupURL)
+		fmt.Fprintln(output)
+		fmt.Fprintln(output, "2. SAVE THE ROOT CERTIFICATE ON YOUR BROWSER WORKSTATION")
+		fmt.Fprintln(output, "   Create a plain-text file on the workstation Desktop named:")
+		fmt.Fprintln(output, "   euryphos-setup-root.pem")
+		fmt.Fprintln(output, "   Copy only the complete certificate block shown at the end")
+		fmt.Fprintln(output, "   of these instructions, including BEGIN and END CERTIFICATE.")
+		fmt.Fprintln(output, "   Do not copy the heading lines or add any other text.")
+		fmt.Fprintln(output)
+		fmt.Fprintln(output, "3. VERIFY THE FINGERPRINT BEFORE IMPORTING")
+		fmt.Fprintf(output, "   Expected SHA-256 fingerprint (DER): %s\n", fingerprint)
+		fmt.Fprintln(output, "   On a Linux browser workstation, run:")
+		fmt.Fprintln(output, "   openssl x509 -in ~/Desktop/euryphos-setup-root.pem -outform DER | sha256sum")
+		fmt.Fprintln(output, "   The 64-character hash must match the expected fingerprint exactly.")
+		fmt.Fprintln(output, "   If it differs, stop. Do not import the certificate.")
+		fmt.Fprintln(output)
+		fmt.Fprintln(output, "4. TRUST THE ROOT, THEN OPEN THE URL")
+		fmt.Fprintln(output, "   Import this certificate as a root CA for website identification")
+		fmt.Fprintln(output, "   in the browser, restart the browser, then open the URL from step 1.")
+		fmt.Fprintln(output, "   Never bypass a browser certificate warning.")
+		fmt.Fprintln(output)
+		fmt.Fprintln(output, "NETWORK: restrict this TCP port to the browser workstation's source IP.")
+		fmt.Fprintf(output, "          Setup listens only on %s:%d.\n", host, port)
+		fmt.Fprintln(output, "CLEANUP: when Setup exits, remove the temporary root CA from the")
+		fmt.Fprintln(output, "         browser trust store and delete the Desktop PEM file.")
+		fmt.Fprintln(output, "Keep this terminal open while using Setup.")
+		fmt.Fprintln(output)
+		fmt.Fprintln(output, "---------------- BEGIN PUBLIC ROOT CA CERTIFICATE ----------------")
+		fmt.Fprint(output, string(rootPEM))
+		if len(rootPEM) > 0 && rootPEM[len(rootPEM)-1] != '\n' {
+			fmt.Fprintln(output)
+		}
+		fmt.Fprintln(output, "----------------- END PUBLIC ROOT CA CERTIFICATE -----------------")
+		return
+	}
+
 	fmt.Fprintln(output, "Euryphos Setup is running.")
-	fmt.Fprintf(output, "Open this complete HTTPS address from the browser workstation: %s\n", setupURL)
+	fmt.Fprintf(output, "Open this address in the browser on this computer: %s\n", setupURL)
 	fmt.Fprintf(output, "Temporary Setup root CA SHA-256 fingerprint: %s\n", fingerprint)
 	fmt.Fprintf(output, "Temporary public Setup root CA certificate file: %s\n", certificateFile)
-	if remote {
-		fmt.Fprintf(output, "Remote listener: %s:%d only. Restrict this TCP port to the administrator workstation's source IP.\n", host, port)
-		fmt.Fprintln(output, "Copy the PEM block below into a local file on the browser workstation. Verify its DER SHA-256 fingerprint before importing only this root CA for TLS server authentication. SSH/file transfer is not required.")
-		fmt.Fprintln(output, "Never bypass browser certificate warnings. Remove this temporary CA trust when Setup exits.")
-		fmt.Fprintln(output, "Public root CA PEM:")
-		fmt.Fprint(output, string(rootPEM))
-		fmt.Fprintln(output, "The complete URL grants control of this Setup session; its access token remains in the URL fragment and this browser tab's session storage.")
-	} else {
-		fmt.Fprintln(output, "The Setup UI is bound to IPv4 loopback only. The remote target is managed separately through SSH.")
-		fmt.Fprintln(output, "Import only the temporary root CA from the path above after verifying its DER SHA-256 fingerprint. Never bypass a browser certificate warning.")
-	}
+	fmt.Fprintln(output, "The Setup UI is bound to IPv4 loopback only. The remote target is managed separately through SSH.")
+	fmt.Fprintln(output, "Import only the temporary root CA from the path above after verifying its DER SHA-256 fingerprint. Never bypass a browser certificate warning.")
 	fmt.Fprintln(output, "Keep this terminal open while using Setup.")
 }
-
 // newSetupMux constructs all local Setup UI routes. Keeping registration in one
 // testable constructor prevents duplicate Go 1.22+ ServeMux patterns from
 // panicking only when the workstation process starts.
