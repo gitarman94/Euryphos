@@ -1,0 +1,38 @@
+name: Verify public Setup alpha download
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/verify-setup-alpha-public-download.yml
+
+permissions: {}
+
+jobs:
+  verify-public-download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download the public release asset without credentials
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          archive="$RUNNER_TEMP/euryphos-setup-test-candidate.zip"
+          url="https://github.com/gitarman94/Euryphos/releases/download/setup-alpha-8a5edc7f0d55/euryphos-setup-test-candidate.zip"
+          curl --fail --location --retry 2 --retry-all-errors "$url" -o "$archive"
+          printf '%s  %s\n' \
+            '47a916a66cf213a854564417ca27459126df0d73661b0f5be27558ae4d61bcc4' \
+            "$archive" | sha256sum --check
+          unzip -t "$archive"
+
+      - name: Verify embedded source pin and binary checksums
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          extracted="$RUNNER_TEMP/euryphos-setup-test-candidate"
+          mkdir -m 0700 "$extracted"
+          unzip -q "$RUNNER_TEMP/euryphos-setup-test-candidate.zip" -d "$extracted"
+          grep -Fxq 'Installer source commit pinned by the binary: 8a5edc7f0d553ba5ecc8160054051beeffa8f991' "$extracted/BUILD-INFO.txt"
+          grep -Fxq 'Build source commit (Go VCS revision): 8a5edc7f0d553ba5ecc8160054051beeffa8f991' "$extracted/BUILD-INFO.txt"
+          (cd "$extracted" && sha256sum --check SHA256SUMS)
+          "$extracted/euryphos-setup-linux-amd64" -h >/dev/null 2>&1
