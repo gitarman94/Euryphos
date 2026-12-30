@@ -139,7 +139,7 @@ PY
     sed -n '/^-----BEGIN CERTIFICATE-----$/,/^-----END CERTIFICATE-----$/p' "$log_file" > "$printed_root"
     cmp -s "$printed_root" "$ROOT_PEM" || fail "remote Setup did not print the exact public root PEM"
     grep -Fq "SSH/file transfer is not required." "$log_file" || fail "remote Setup did not explain the terminal copy/paste trust path"
-    grep -Fq "Never bypass browser certificate warnings." "$log_file" || fail "remote Setup did not warn against bypassing browser certificate warnings"
+    grep -Fq "Never bypass a browser certificate warning." "$log_file" || fail "remote Setup did not warn against bypassing browser certificate warnings"
   fi
 }
 
