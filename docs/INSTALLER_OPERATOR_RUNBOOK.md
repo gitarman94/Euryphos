@@ -100,7 +100,7 @@ The current Setup branch requires:
 - KEX: `mlkem768x25519-sha256`
 - Host signature: `ssh-mldsa44-ed25519`
 - If public-key user authentication is selected, the user key must also be `ssh-mldsa44-ed25519`.
-- Password authentication is disabled in this alpha. Use the short-lived composite SSH user certificate; the target must already trust the User CA. A separate bounded password path may be added only for the dedicated User CA trust-bootstrap operation under #171.
+- The current candidate disables password authentication and requires the target to pre-trust the User CA; this is an unresolved blocker, not the accepted trust workflow. Under #210, implement a bounded bootstrap over the required hybrid SSH transport to install only the public User CA trust, validate the staged sshd configuration, preserve recovery access, verify composite certificate reconnect and remove bootstrap access. Do not use the current candidate for owner remote testing.
 
 Debian 13 stable OpenSSH 10.0p1 is below the composite-signature requirement. Debian `trixie-backports` currently publishes OpenSSH 10.6p2. Use the official Debian backports instructions and package metadata:
 
@@ -167,7 +167,7 @@ ssh-keygen -s /secure/offline/ssh-user-ca \
   -n root -V +10m -O clear euryphos-controller.pub
 ```
 
-Use the actual target account in `-n`; use a short validity period and `-O clear` so the certificate grants no agent/port/X11 forwarding or interactive-PTY extensions. Keep the CA private key offline. Transfer only the signed `euryphos-controller-cert.pub` and CA public key back into the authenticated Setup browser UI. The current alpha does not expose password authentication: the target must already trust the User CA, and all Setup operations require the controller's short-lived composite user certificate. A separate bounded bootstrap path may be added only with the dedicated CA-trust provisioning flow under #171. Never enable classical KEX or signatures or weaken sshd policy to make an old client work.
+Use the actual target account in `-n`; use a short validity period and `-O clear` so the certificate grants no agent/port/X11 forwarding or interactive-PTY extensions. Keep the CA private key offline. The current certificate-only alpha requires the User CA public key to be preinstalled on the target; this is not the owner-approved bootstrap flow and blocks remote qualification under #210. The corrected Setup must provision the public CA trust from the infrastructure controller, validate sshd configuration, preserve recovery access, prove certificate reconnect and remove the bounded bootstrap path. Never transfer private CA keys or node private keys to the browser or target fleet. Never enable classical KEX or signatures or weaken sshd policy to make an old client work.
 
 ## 4. Build and start Setup on the infrastructure controller
 
@@ -423,38 +423,39 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 
 ## 10. Current execution instruction
 
-**Owner alpha execution is allowed only on disposable test systems under the scope below. Production execution is not authorized.** Do not use a production host, a host with an existing/partial Euryphos footprint, or a target without a recoverable snapshot.
+**Owner alpha execution is BLOCKED pending Server issue [#210](https://github.com/gitarman94/Euryphos/issues/210).** Do not use the currently published source pin `07ec85d07645300012ea868a1ae81b2669b07110` for remote owner testing: it asks the browser workstation to trust an ad-hoc root and requires the target to pre-trust the SSH User CA. No owner workstation trust-store change, PEM copy, root import/removal or certificate-warning bypass is permitted.
 
-Current state:
-- Server PR #209 is merged into `main` as `07ec85d07645300012ea868a1ae81b2669b07110`; the current controller-hosted Setup alpha is publicly available at [setup-alpha-07ec85d07645](https://github.com/gitarman94/Euryphos/releases/tag/setup-alpha-07ec85d07645).
-- The release ZIP SHA-256 is `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2`; Linux amd64 Setup SHA-256 is `a8f45b714d413071aab062ad5448856dfc3f0d9da76f27db647da47e9b9020c8`. The immutable source pin and public manifest are recorded at the top of this runbook.
-- Exact-source [Go validation #52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) passed all 41 validation steps, including browser trust, OpenSSH 10.6p1 hybrid/composite certificate mode and Debian 13/systemd install, Setup-over-SSH and SSH-loss recovery. Paired [NATS/Agent integration #52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574) passed.
-- Hosted Debian 13 artifacts: [first install](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18276788196), [Setup-over-SSH](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277827938), [SSH-loss recovery](https://github.com/gitarman94/Euryphos/actions/runs/52839179621/artifacts/18277147575). These are container results only.
-- PR #209 uses the controller-generated ephemeral composite key and short-lived User CA certificate. The target must already trust that User CA; password SSH authentication is disabled. The browser workstation remains SSH-free.
+**Current state:**
+- The published release and its checksum/build evidence remain available for provenance only. They are not an approved remote Setup candidate.
+- Historical exact-source CI [#52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621) exercised the old browser-root import design. The Debian 13 results are hosted-container tests, not full-system host qualification.
+- The controller-to-target composite SSH user-certificate primitive passed OpenSSH 10.6p1 interoperability, but target-side User CA pre-provisioning remains a bootstrap gap.
+- The workstation is browser-only. The unique URL/token remains session authorization; Setup must separately authenticate its HTTPS identity using trust already present in the supported browser. If trusted HTTPS cannot be established for the URL host, fail closed.
+- Setup must provision only required public trust anchors from the controller. One physical node receives only local service trust needed for its profile; multiple infrastructure nodes receive the public anchors necessary for peer authentication. Node private keys stay unique and local. No Agent receives SSH trust.
 
-**Alpha execution order:**
+**Next acceptance sequence after #210 is merged and a corrected release is published:**
 
-1. Read [the P0-A Alpha Test Plan](ALPHA_TEST_PLAN.md). Download only the current public release, verify the public ZIP checksum and internal `SHA256SUMS`, and confirm `BUILD-INFO.txt` is pinned to `07ec85d07645300012ea868a1ae81b2669b07110`.
-2. Verify the owner workstation's temporary browser root fingerprint and trust import/removal/restart lifecycle. Never bypass certificate warnings. Use Linux amd64 for the first alpha; Windows/macOS have not been natively runtime-qualified.
-3. Run Setup on the infrastructure controller. Verify its ephemeral public SSH identity and obtain a short-lived composite user certificate from the offline SSH User CA. Independently verify the target's composite SSH host fingerprint; do not weaken KEX or signatures.
-4. Review and approve the clean single-node plan, run the first installation on a disposable full Debian 13 systemd VM/bare-metal host, then complete PKI, exact-fingerprint NATS activation, Master mTLS activation/readiness and first-admin gating through Setup.
-5. Retain redacted evidence and record results against issue #22. Complete SELinux-Enforcing checks, failure/rollback, injected SSH-loss recovery and actual reboot. Stop on errors or ambiguity and use only Setup's exact-host read-only inspection/recovery path; do not manually mutate protected state.
+1. Verify the replacement source pin, build metadata, archive checksum and executable checksums. Confirm there is no root PEM export or workstation trust-store procedure.
+2. Run Setup on the infrastructure controller. Open the unique URL in a fresh browser profile; verify browser-trusted HTTPS, TLS 1.3/hybrid policy, token fragment removal, token exclusion from HTML/referrers, and Host/origin checks without any workstation certificate/file/trust-store changes.
+3. Configure the deployment inventory and target roles. Verify controller-originated hybrid/composite SSH, target identity and preflight before any mutation.
+4. Bootstrap the required public deployment/SSH CA trust on the selected infrastructure nodes. Validate sshd/service configuration before reload, preserve recovery access, prove certificate-authenticated reconnect, remove bounded bootstrap access and verify rollback on interrupted/failed steps.
+5. For the currently supported one-node profile, confirm that no unnecessary inter-node trust is installed. Multi-node role placement remains disabled until #171 acceptance; its future tests must verify public trust placement on each node requiring peer authentication and unique per-node private keys.
+6. Only after those checks pass, execute the first-install runbook on a disposable full Debian 13/systemd VM or bare-metal Server under #22. Complete NATS/Master activation, all failure cases, SELinux Enforcing, interruption, reboot and recovery.
+7. Record exact host/source/package evidence and redacted results against #22. Only after #22 passes may separate Agent qualification under #53 begin.
 
-**Later gates, not alpha prerequisites:**
-- Independent review of the merged #190/#192 source and explicit production runbook approval remain deferred until after alpha and remain release/production gates.
-- Full-system host evidence under issue #22 is required before production qualification. Hosted containers do not close #22.
-- External Agent WSS reachability and separate-host enrollment under #53 follow #22; one co-located NATS broker serves the single-node profile.
+**Later gates, not prerequisites to #210 or #22:**
+- Independent review of merged #190/#192 source and explicit production runbook approval remain deferred until after the alpha and remain production gates.
+- External Agent WSS reachability and separate-host enrollment under #53 follow #22. One co-located NATS broker serves the supported single-node profile.
 - Gate 0 remains open; Gate 1 remains blocked. No production readiness, multi-node/HA support or PQC Gate 0 closure is implied.
 
-**Current known limits:** No owner-workstation alpha result or full-system Debian 13 host result has been recorded yet. Production execution is not authorized.
+**Current known limits:** No corrected browser-only Setup run or controller-managed node trust bootstrap has passed. No full-system Debian 13 host result has been recorded. Production execution is not authorized.
 
-## Approval and qualification evidence register — 2026-12-30
+## Approval and qualification evidence register — 2026-12-30## Approval and qualification evidence register — 2026-12-30
 
 | Gate | Required evidence | Status | Reviewer / evidence reference |
 |---|---|---|---|
-| Source-pinned Setup candidate | Remote-enabled exact-source pin, clean build, public/internal checksums, formats, Linux help | **PASS — UNSIGNED ALPHA CANDIDATE** | Run [#52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621); source `07ec85d07645300012ea868a1ae81b2669b07110`; ZIP digest `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2`; binary digest `a8f45b714d413071aab062ad5448856dfc3f0d9da76f27db647da47e9b9020c8`. |
-| Installer source-head automation | Go/vet, browser trust, hybrid/composite OpenSSH, release/package, supply-chain, Debian 13/systemd install/Setup-over-SSH/recovery | **PASS — HOSTED CI ONLY** | [#52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621); paired NATS [#52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574). This does not replace owner separate-workstation or full-VM qualification. |
-| Owner workstation alpha | Browser trust import/removal, fingerprint, Setup restart/reconnect | **PENDING — ALPHA** | Owner test; record results. |
+| Existing Setup candidate | Remote-enabled exact-source pin, clean build, public/internal checksums, formats, Linux help | **PASS — PROVENANCE ONLY; BLOCKED FOR REMOTE USE** | Run [#52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621); source `07ec85d07645300012ea868a1ae81b2669b07110`; ZIP digest `3a44279eb04a18a040f1079b81a7b5d01db6ec6ecd2bee4c8e52acb321c983f2`; binary digest `a8f45b714d413071aab062ad5448856dfc3f0d9da76f27db647da47e9b9020c8`. |
+| Installer source-head automation | Go/vet, browser trust, hybrid/composite OpenSSH, release/package, supply-chain, Debian 13/systemd install/Setup-over-SSH/recovery | **PASS — HOSTED CI ONLY** | [#52839179621](https://github.com/gitarman94/Euryphos/actions/runs/52839179621); paired NATS [#52839179574](https://github.com/gitarman94/Euryphos/actions/runs/52839179574). This does not validate #210 or replace full-system VM qualification. |
+| Browser-only Setup + node trust bootstrap | Browser-trusted HTTPS with no workstation trust changes; controller provisions required node public CA trust and proves certificate reconnect/rollback | **BLOCKED — ISSUE #210** | No workstation PEM, CA import or trust-store modification. |
 | Full Debian 13/systemd Server | Full-system VM/bare metal, SELinux Enforcing, activation/failure/rollback/interruption and reboot/recovery | **PENDING — ISSUE #22** | Hosted container CI is not a substitute. |
 | Independent review and production runbook approval | Review #190 then #192; approve exact source/runbook for production use | **DEFERRED UNTIL AFTER ALPHA** | No independent review submitted. |
 | Direct NATS WSS configuration | Source binds selected local ingress IPv4:443; native NATS TLS remains loopback; identity SAN and IP:port separation are validated | **IMPLEMENTED — PR #192** | `internal/natsconfig` direct-ingress renderer; Setup configure/activation path; unit tests. |
