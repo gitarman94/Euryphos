@@ -28,7 +28,7 @@ func TestRemoteSetupStartupInstructionsPrintCopyableRootPEM(t *testing.T) {
 		"Temporary public Setup root CA certificate file:",
 		"Remote listener: 192.0.2.10:443 only.",
 	} {
-		if !strings.Contains(text, "\\n"+line) {
+		if !strings.Contains(text, "\n"+line) {
 			t.Fatalf("remote Setup label is not on its own terminal line (%q): %s", line, text)
 		}
 	}
